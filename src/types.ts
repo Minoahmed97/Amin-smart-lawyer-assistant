@@ -41,6 +41,7 @@ export interface LegalCaseContext {
 }
 
 export interface DraftingFormData {
+  caseTitle?: string;
   courtType: string;
   circuit: string;
   briefType: string;
