@@ -9,13 +9,13 @@ import { CommunityWallView } from './CommunityWallView.tsx';
 import { BroadcastBanner } from './BroadcastBanner.tsx';
 import { AdminApiModal } from './AdminApiModal.tsx';
 import { DraftingFormData, LegalCaseContext, LegalCaseResult } from '../types.ts';
-import { listLegalCases, saveLegalCase, LegalCaseRecord } from '../services/legalCaseService.ts';
+import { listLegalCases, saveLegalCase, deleteLegalCase, LegalCaseRecord } from '../services/legalCaseService.ts';
 import { getAllLawModels } from '../utils/legalVaultService.ts';
 import { UserRole } from '../utils/deviceFingerprint.ts';
 import { persistentStorage } from '../utils/persistentStorage.ts';
 import { initAnalyticsTracking, stopAnalyticsTracking, recordAnalyticsEvent } from '../services/analyticsService.ts';
 import { enableCompletionPushNotifications } from '../services/aiService.ts';
-import { Scale, Shield, FolderArchive, AlertTriangle, Megaphone } from 'lucide-react';
+import { Scale, Shield, FolderArchive, AlertTriangle, Megaphone, Save, Trash2 } from 'lucide-react';
 
 interface MainAppProps {
   user: any;
@@ -198,13 +198,53 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
     setDraftingData((prev) => prev.caseContext?.caseId === currentContext.caseId ? { ...prev, caseContext: nextContext } : prev);
   };
 
+  const handleSaveCurrentCase = async () => {
+    const currentContext = draftingData.caseContext;
+    if (!currentContext?.caseId || currentContext.caseId !== activeCaseId) {
+      window.alert('أنشئ ملف قضية أو اختر قضية محفوظة أولاً.');
+      return;
+    }
+    const caseTitle = String(draftingData.caseTitle ?? currentContext.caseTitle ?? '').trim();
+    const updatedContext: LegalCaseContext = { ...currentContext, caseTitle, updatedAt: new Date().toISOString() };
+    setDraftingData((previous) => previous.caseContext?.caseId === updatedContext.caseId
+      ? { ...previous, caseTitle, caseContext: updatedContext }
+      : previous);
+    const { cases, cloudSaved } = await saveLegalCase(userId, updatedContext);
+    setLegalCases(cases);
+    setCaseStorageStatus(cloudSaved ? 'cloud' : 'local');
+    setActiveCaseId(updatedContext.caseId);
+    persistentStorage.setItem(`amin_active_legal_case_${String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`, updatedContext.caseId);
+    window.alert(cloudSaved
+      ? 'تم حفظ القضية والنتائج والمستندات المرتبطة بها في التخزين السحابي.'
+      : 'تم حفظ القضية والنتائج والمستندات على هذا الجهاز مؤقتًا؛ تعذر الاتصال بالتخزين السحابي.');
+  };
+
+  const handleDeleteCurrentCase = async () => {
+    if (!activeCaseId || !selectedLegalCase) return;
+    const caseName = String(selectedLegalCase.case_data.caseTitle || 'القضية المحددة').trim();
+    if (!window.confirm(`هل تريد حذف "${caseName}"؟ سيُحذف ملف القضية وما يتضمنه من نتائج ومستندات محفوظة.`)) return;
+    const deletedCaseId = activeCaseId;
+    const { cases, cloudDeleted } = await deleteLegalCase(userId, deletedCaseId);
+    setLegalCases(cases);
+    setCaseStorageStatus(cloudDeleted ? 'cloud' : 'local');
+    setActiveCaseId('');
+    persistentStorage.removeItem(`amin_active_legal_case_${String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`);
+    setDraftingData((previous) => previous.caseContext?.caseId === deletedCaseId
+      ? { ...previous, caseTitle: '', caseContext: undefined }
+      : previous);
+    setCaseSelectionRevision((value) => value + 1);
+    window.alert(cloudDeleted
+      ? 'تم حذف ملف القضية المحفوظ.'
+      : 'تم إخفاء القضية وحذف نسختها المحلية. سيُعاد محاولة حذف النسخة السحابية عند توفر الاتصال.');
+  };
+
   const createCaseId = () => `case-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
   const createNewCase = () => {
     const now = new Date().toISOString();
     const caseId = createCaseId();
     const context: LegalCaseContext = {
-      schemaVersion: 1, caseId, caseTitle: 'قضية جديدة', updatedAt: now,
+      schemaVersion: 1, caseId, caseTitle: '', updatedAt: now,
       court: '', circuit: '', caseNumber: '', clientName: '', clientRole: '',
       opponentName: '', caseNature: '', selectedDocumentType: '', sessionDate: '',
       defenses: '', requests: '', proceduralStage: '',
@@ -451,6 +491,8 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
           <div className="flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-black/10 p-3">
             <label htmlFor="amin-active-legal-case" className="text-sm font-semibold">ملف القضية النشط</label>
             <button type="button" onClick={createNewCase} className="rounded-lg border border-emerald-500/40 bg-emerald-800 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700">إنشاء ملف قضية</button>
+            <button type="button" onClick={() => void handleSaveCurrentCase()} disabled={!draftingData.caseContext || draftingData.caseContext.caseId !== activeCaseId} className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-800 px-3 py-2 text-xs font-bold text-white hover:bg-sky-700 disabled:opacity-40"><Save className="h-3.5 w-3.5" /> حفظ القضية والنتائج والمستندات</button>
+            {selectedLegalCase && <button type="button" onClick={() => void handleDeleteCurrentCase()} className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-900 px-3 py-2 text-xs font-bold text-white hover:bg-rose-800"><Trash2 className="h-3.5 w-3.5" /> حذف القضية</button>}
             <select
               id="amin-active-legal-case"
               value={activeCaseId}
@@ -476,7 +518,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
             <span className="text-xs text-slate-400">
               {caseStorageStatus === 'cloud' ? 'محفوظ سحابيًا' : caseStorageStatus === 'local' ? 'حفظ محلي مؤقت' : caseStorageStatus === 'loading' ? 'جارٍ تحميل الملفات…' : 'تعذر تحميل التخزين'}
             </span>
-            <span className="w-full text-[11px] text-slate-400">أنشئ أو اختر ملف قضية قبل إجراء التفنيد أو الصياغة أو التكييف؛ ستُحفظ النتائج تلقائيًا داخل الملف.</span>
+            <span className="w-full text-[11px] text-slate-400">أنشئ أو اختر ملف قضية قبل إجراء التفنيد أو الصياغة أو التكييف؛ النتائج تُحفظ تلقائيًا بعد اكتمالها، ويمكنك الضغط على زر الحفظ لحفظ القضية والنتائج والمستندات فورًا.</span>
           </div>
           {selectedLegalCase && (
             <div className="mt-2 text-xs">
@@ -484,7 +526,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
               <input
                 id="amin-case-title"
                 type="text"
-                value={draftingData.caseTitle || selectedLegalCase.case_data.caseTitle || ''}
+                value={draftingData.caseTitle ?? selectedLegalCase.case_data.caseTitle ?? ''}
                 onChange={(event) => {
                   const caseTitle = event.target.value;
                   setDraftingData((previous) => {
@@ -493,7 +535,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
                     return { ...previous, caseTitle, caseContext: { ...context, caseTitle, updatedAt: new Date().toISOString() } };
                   });
                 }}
-                placeholder="اكتب اسمًا واضحًا للقضية لتمييزها عن غيرها"
+                placeholder="قضية جديدة — اكتب اسم القضية أو اتركه فارغًا"
                 className="w-full rounded-lg border border-amber-500/30 bg-slate-900 px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:border-amber-500 focus:outline-none"
               />
             </div>
