@@ -332,7 +332,7 @@ function compactDraftingSource(value: unknown, maxChars: number, label: string):
   const source = typeof value === 'string' ? value.trim() : '';
   if (!source) return '';
   if (source.length <= maxChars) return source;
-  const blocks = source.split(/\\n\\s*\\n|(?<=\\n)(?=\\S)/u)
+  const blocks = source.split(/\n\s*\n|(?<=\n)(?=\S)/u)
     .map((text, index) => ({ text: text.trim(), index })).filter((item) => item.text);
   const critical = /(?:موكل|الموكل|مدعي|مدعى|خصم|طرف|صفة|طلب|دفع|واقعة|مستند|إقرار|تاريخ|جلسة|مبلغ|جنيه|قيمة|رقم\\s*(?:الدعوى|القضية|الطعن)|طعن\\s*رقم|المادة\\s*\\d|قانون\\s*رقم|حكم\\s*رقم|محكمة|إعلان|تسليم|سداد|عقد|إنذار|فسخ|تعويض|استئناف|نقض|تنفيذ|إثبات|رفض|قبول|بطلان|تعارض|تناقض)/iu;
   const numeric = /(?:\\d{1,4}[\\/.-]\\d{1,2}[\\/.-]\\d{2,4}|\\d[\\d,،.]*\\s*(?:جنيه|ج\\.م|مليم|٪|%|يوم|شهر|سنة)|(?:قضية|دعوى|طعن|حكم|المادة)\\s*(?:رقم)?\\s*\\d+)/iu;
@@ -361,7 +361,7 @@ function compactDraftingSource(value: unknown, maxChars: number, label: string):
     }
   }
   selected.sort((a, b) => a.index - b.index);
-  return `[مقتطف انتقائي من ${label}; تم حذف أجزاء بسبب حد السياق، فلا تفترض أن المقتطف يتضمن كل تفاصيل المصدر.\\n\\n${selected.map((item) => item.text).join('\\n\\n')}`;
+  return `[مقتطف انتقائي من ${label}; تم حذف أجزاء بسبب حد السياق، فلا تفترض أن المقتطف يتضمن كل تفاصيل المصدر.\\n\\n${selected.map((item) => item.text).join('\n\n')}`;
 }
 export default async function handler(req: any, res: any) {
   if (req.method !== 'POST') {
@@ -475,7 +475,7 @@ ${vaultContext}
       compactDraftingSource(draftingPriorAnalysisContext, 250, 'التحليل'),
       compactDraftingSource(draftingVaultContext, 200, 'البصمة الأسلوبية'),
       'استكمل من آخر موضع في النص السابق. لا تكرر النص المكتمل، ولا تضف وقائع أو طلبات أو أسانيد غير واردة. إذا لم يتوفر نموذج أسلوبي، استخدم أسلوباً قانونياً مهنياً عاماً.'
-    ].filter(Boolean).join('\\n\\n');
+    ].filter(Boolean).join('\n\n');
 
     if (body?.stream === true) {
       res.statusCode = 200;
