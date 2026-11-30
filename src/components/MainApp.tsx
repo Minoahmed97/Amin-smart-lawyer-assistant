@@ -245,6 +245,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
       proceduralStage: existingCase?.proceduralStage || '',
       proceduralStageSource: existingCase?.proceduralStageSource || 'not_provided',
       clientGoals: clientGoals.trim() || existingCase?.clientGoals || '',
+      results: existingCase?.results || [],
       materials: [...(existingCase?.materials || []), ...(facts.trim() ? [{
         id: `material-${Date.now()}`,
         kind: 'case_facts',
@@ -344,6 +345,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
       proceduralStage: existingCase?.proceduralStage || '',
       proceduralStageSource: existingCase?.proceduralStageSource || 'not_provided',
       clientGoals: existingCase?.clientGoals || '',
+      results: existingCase?.results || [],
       materials: [...(existingCase?.materials || []), ...(opponentFacts.trim() ? [{
         id: `material-${Date.now()}`,
         kind: 'opponent_pleading',
