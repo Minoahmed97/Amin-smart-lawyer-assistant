@@ -125,6 +125,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
   const [templateMode, setTemplateMode] = useState<'auto' | 'manual'>('auto');
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
   const resultCaseIdRef = useRef<string | null>(null);
+  const caseResultIdRef = useRef<string | null>(null);
   const resultOperationRef = useRef(0);
   const clearPersistenceRef = useRef(false);
 
@@ -136,7 +137,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     const caseId = formData.caseContext?.caseId;
     if (!caseId || resultCaseIdRef.current !== caseId || !generatedBrief.trim()) return;
     onSaveCaseResult?.({
-      id: `result-${caseId}-drafting`,
+      id: caseResultIdRef.current || `result-${caseId}-drafting`,
       kind: 'drafting',
       title: `الصياغة القانونية — ${formData.judicialWorkType || formData.briefType || 'مذكرة'}`,
       content: generatedBrief,
@@ -487,6 +488,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     }
 
     resultCaseIdRef.current = formData.caseContext?.caseId || null;
+    caseResultIdRef.current = formData.caseContext?.caseId ? `result-${formData.caseContext.caseId}-draft-${Date.now()}` : null;
     const operationId = ++resultOperationRef.current;
     setIsLoading(true);
     setRefineNote('');
