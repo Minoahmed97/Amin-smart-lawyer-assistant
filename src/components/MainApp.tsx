@@ -510,6 +510,17 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
             </div>
           )}
         </div>
+        {selectedLegalCase && (selectedLegalCase.case_data.materials || []).length > 1 && (
+          <div className="mt-2 rounded-xl border border-white/10 bg-slate-950/60 p-3">
+            <div className="mb-2 text-xs font-bold text-slate-300">باقي مستندات ومواد القضية</div>
+            {(selectedLegalCase.case_data.materials || []).map((material) => (
+              <details key={material.id} className="mb-2 rounded-lg border border-white/10 bg-black/20 p-2">
+                <summary className="cursor-pointer text-xs font-bold text-slate-100">{material.title}</summary>
+                <div className="mt-2 max-h-64 overflow-y-auto whitespace-pre-wrap break-words rounded bg-black/20 p-3 text-xs leading-6 text-slate-200">{material.content}</div>
+              </details>
+            ))}
+          </div>
+        )}
         {selectedLegalCase && (
           <div className="mt-3 space-y-2 rounded-xl border border-emerald-500/25 bg-slate-950/60 p-3">
             <div className="text-sm font-bold text-emerald-300">النتائج المحفوظة لهذه القضية ({selectedLegalCase.case_data.results?.length || 0})</div>
