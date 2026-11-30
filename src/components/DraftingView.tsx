@@ -316,7 +316,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
       nextContext.updatedAt = new Date().toISOString();
       return { ...prev, caseContext: nextContext };
     });
-  }, [formData.courtType, formData.circuit, formData.caseNumber, formData.clientName, formData.clientRole, formData.opponentName, formData.judicialWorkType, formData.briefType, formData.sessionDate, formData.defenses, formData.requests, formData.facts, formData.caseContext]);
+  }, [formData.courtType, formData.circuit, formData.caseNumber, formData.clientName, formData.clientRole, formData.opponentName, formData.judicialWorkType, formData.briefType, formData.sessionDate, formData.defenses, formData.requests, formData.facts, formData.caseTitle, formData.caseContext]);
 
   useEffect(() => {
     if (formData.caseContext) onCaseContextChange?.(formData.caseContext);
