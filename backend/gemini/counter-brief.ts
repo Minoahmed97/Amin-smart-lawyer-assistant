@@ -100,7 +100,7 @@ export async function generateDeepLegalResponse( prompt: string, onChunk?: (text
               config: {
                 systemInstruction: EGYPTIAN_LEGAL_SYSTEM_INSTRUCTION,
                 temperature: 0.15,
-                maxOutputTokens: 8192,
+                maxOutputTokens: 4096,
                 ...(providerSearchEnabled ? { tools: [{ googleSearch: {} }] } : {}),
                 thinkingConfig: { thinkingLevel: 'low' },
               },
@@ -258,7 +258,7 @@ export async function generateDeepLegalResponse( prompt: string, onChunk?: (text
           config: {
             systemInstruction: EGYPTIAN_LEGAL_SYSTEM_INSTRUCTION,
             temperature: 0.15,
-            maxOutputTokens: 8192,
+            maxOutputTokens: 4096,
             ...(providerSearchEnabled ? { tools: [{ googleSearch: {} }] } : {}),
           },
         });
@@ -326,6 +326,43 @@ export async function generateDeepLegalResponse( prompt: string, onChunk?: (text
   throw incompleteError;
 }
 
+
+/** Select relevant existing passages for drafting without inventing or paraphrasing facts. */
+function compactDraftingSource(value: unknown, maxChars: number, label: string): string {
+  const source = typeof value === 'string' ? value.trim() : '';
+  if (!source) return '';
+  if (source.length <= maxChars) return source;
+  const blocks = source.split(/\\n\\s*\\n|(?<=\\n)(?=\\S)/u)
+    .map((text, index) => ({ text: text.trim(), index })).filter((item) => item.text);
+  const critical = /(?:موكل|الموكل|مدعي|مدعى|خصم|طرف|صفة|طلب|دفع|واقعة|مستند|إقرار|تاريخ|جلسة|مبلغ|جنيه|قيمة|رقم\\s*(?:الدعوى|القضية|الطعن)|طعن\\s*رقم|المادة\\s*\\d|قانون\\s*رقم|حكم\\s*رقم|محكمة|إعلان|تسليم|سداد|عقد|إنذار|فسخ|تعويض|استئناف|نقض|تنفيذ|إثبات|رفض|قبول|بطلان|تعارض|تناقض)/iu;
+  const numeric = /(?:\\d{1,4}[\\/.-]\\d{1,2}[\\/.-]\\d{2,4}|\\d[\\d,،.]*\\s*(?:جنيه|ج\\.م|مليم|٪|%|يوم|شهر|سنة)|(?:قضية|دعوى|طعن|حكم|المادة)\\s*(?:رقم)?\\s*\\d+)/iu;
+  const ranked = blocks.map((item) => {
+    let score = Math.min(item.text.length, 900) / 900;
+    if (critical.test(item.text)) score += 4;
+    if (numeric.test(item.text)) score += 3;
+    if (/(?:الوقائع|الطلبات|الدفاع|الدفوع|المستندات|الحكم|المنطوق|المبالغ|التواريخ)/iu.test(item.text)) score += 2;
+    if (item.index === 0) score += 1;
+    return { ...item, score };
+  }).sort((a, b) => b.score - a.score || a.index - b.index);
+  const selected: typeof ranked = [];
+  let used = 0;
+  for (const item of ranked) {
+    const remaining = maxChars - used;
+    if (remaining <= 0) break;
+    if (item.text.length <= remaining) {
+      selected.push(item); used += item.text.length + 2;
+    } else if (remaining >= 180) {
+      let fragment = '';
+      for (const sentence of item.text.split(/(?<=[.!؟؛])\\s+/u)) {
+        if (fragment.length + sentence.length + 1 > remaining) break;
+        fragment += (fragment ? ' ' : '') + sentence;
+      }
+      if (fragment) { selected.push({ ...item, text: fragment }); used += fragment.length + 2; }
+    }
+  }
+  selected.sort((a, b) => a.index - b.index);
+  return `[مقتطف انتقائي من ${label}; تم حذف أجزاء بسبب حد السياق، فلا تفترض أن المقتطف يتضمن كل تفاصيل المصدر.\\n\\n${selected.map((item) => item.text).join('\\n\\n')}`;
+}
 export default async function handler(req: any, res: any) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method Not Allowed' });
@@ -371,12 +408,7 @@ export default async function handler(req: any, res: any) {
     limitBodyString(facts, 900000, 'الوقائع');
     limitBodyString(vaultContext, 30000, 'سياق الخزانة');
     limitBodyString(caseAnalysisContext, 150000, 'سياق التحليل القانوني السابق');
-    if (typeof vaultContext !== 'string' || !vaultContext.includes('[بصمة أسلوب المحامي')) {
-      const err: any = new Error('لم يتم العثور على نموذج شخصي من خزانة هذا الحساب. لم يبدأ التوليد ولم يُخصم رصيد؛ أضف أو استعد نماذجك الشخصية أولاً.');
-      err.statusCode = 400;
-      throw err;
-    }
-
+    // A personal vault sample is optional; drafting remains available without one.\n
     const finalWorkType =
       (customJudicialWorkType && customJudicialWorkType.trim()) ||
       (effectiveWorkType && effectiveWorkType.trim()) ||
@@ -386,10 +418,13 @@ export default async function handler(req: any, res: any) {
       ? `نوع المستند المطلوب من المحامي: ${finalWorkType}. التزم بهذا النوع.`
       : 'نوع المستند غير محدد مسبقاً: حدّد داخلياً أنسب نوع مستند قانوني للرد على المادة المنقولة (مذكرة رد/دفاع، عريضة/صحيفة دعوى، صحيفة طعن، حافظة مستندات، إنذار أو غير ذلك) بناءً على الغرض والطلبات والوقائع، ولا تفترض تلقائياً أنها مذكرة دفاع.';
 
-    // The caller already supplies the case facts and any prior legal analysis.
-    // Send both unchanged to Gemini; do not spend extra requests re-analyzing them.
-    const draftingFactsContext = facts;
-    const draftingPriorAnalysisContext = typeof caseAnalysisContext === 'string' ? caseAnalysisContext : '';
+    // Pack long inputs locally; avoid duplicate raw payloads and extra Gemini calls.
+    const draftingFactsContext = compactDraftingSource(facts, 1800, 'وقائع القضية');
+    const draftingPriorAnalysisContext = compactDraftingSource(caseAnalysisContext, 500, 'التحليل السابق');
+    const draftingVaultContext = compactDraftingSource(vaultContext, 350, 'النموذج الأسلوبي');
+    const draftingDefensesContext = compactDraftingSource(defenses, 450, 'دفوع المحامي');
+    const draftingRequestsContext = compactDraftingSource(requests, 450, 'طلبات المحامي');
+    const draftingInstructionsContext = compactDraftingSource(customInstructions, 300, 'تعليمات المحامي');
     const draftingAnalysisDeadline = Date.now() + 270000;
 
     const legalResearch = /(?:بحث\s+(?:قانوني|عن|في)|تحقق\s+(?:من|من صحة)|مصادر\s+(?:رسمية|موثوقة)|أحكام\s+(?:النقض|الإدارية العليا)|المحكمة\s+الإدارية\s+العليا|رقم\s+طعن|رقم\s+الطعن|مبدأ\s+قضائي|سابقة\s+قضائية|نص\s+المادة|المادة\s+رقم|قانون\s+رقم|آخر\s+تعديل|أحدث\s+تعديل)/i.test([facts, defenses, requests, customInstructions].filter(Boolean).join(' '));
@@ -407,41 +442,40 @@ ${workTypeInstruction}
 ${draftingFactsContext}
 
 [دفوع المحامي]
-${defenses || 'لم تُدخل دفوع محددة.'}
+${draftingDefensesContext || 'لم تُدخل دفوع محددة.'}
 
 [طلبات المحامي — التزم بها دون إضافة أو حذف أو توسيع]
-${requests || 'لم تُحدد طلبات صراحةً؛ لا تفترض تفويضاً مفتوحاً.'}
+${draftingRequestsContext || 'لم تُحدد طلبات صراحةً؛ لا تفترض تفويضاً مفتوحاً.'}
 
 [تعليمات المحامي الإضافية]
-${customInstructions || 'لا توجد.'}
+${draftingInstructionsContext || 'لا توجد.'}
 
 ${draftingPriorAnalysisContext ? `[تحليل سابق مرتبط بالقضية]
 ${draftingPriorAnalysisContext}
 طابقه مع الوقائع الحالية، ولا تنقل منه معلومة أو دفعاً أو طلباً دون التحقق من سنده، وقدّم البيانات الحالية عند التعارض.` : ''}
 
-${vaultContext ? `[مرجع الخزانة — أسلوب وبنية فقط]
+${draftingVaultContext ? `[مرجع الخزانة — أسلوب وبنية فقط]
 ${vaultContext}
 استخلص منه بصمة المحامي والترويسة وتسلسل الأقسام والعبارات وطريقة الطلبات. لا تنقل وقائع أو أسماء أو تواريخ أو أرقاماً أو دفوعاً أو طلبات تخص النموذج المرجعي.` : ''}
 
 [منهج التنفيذ]
-طبّق قواعد العمل القانونية الثابتة في تعليمات النظام على كامل ملف القضية، واختر نوع المستند وهيكله وفق المهمة وبصمة النموذج المرجعي المختار، دون إسقاط واقعة أو إضافة طلب غير مفوض.
+طبّق قواعد العمل القانونية الثابتة في تعليمات النظام على كامل ملف القضية، واختر نوع المستند وهيكله وفق المهمة وبصمة النموذج المرجعي إن توفر، وإلا استخدم أسلوباً قانونياً مهنياً عاماً، دون إسقاط واقعة أو إضافة طلب غير مفوض.
 
 [تنسيق الإخراج]
 أخرج أولاً توصية مهنية موجزة بين [[AMIN_STRATEGY]] و[[/AMIN_STRATEGY]] تتضمن الإجراء الأنسب وسببه والنقطة الحاسمة والمخاطر والخطوة التالية، دون كشف التفكير الداخلي.
 ثم أخرج المستند وحده بين [[AMIN_DOCUMENT]] و[[/AMIN_DOCUMENT]]، وابدأ مباشرة بديباجته المناسبة. لا تخلط التوصية بمتن المستند. أكمل جميع أقسام نوع المستند والطلبات والخاتمة اللازمة، ولا تتوقف عند منتصفه.`;
 
     const continuationContext = [
-      '[سياق استكمال مختصر — مرجع القضية الحالي]',
+      '[سياق استكمال مضغوط — لا تعِد إرسال المستندات أو النصوص الخام]',
       workTypeInstruction,
       `المحكمة: ${courtType || ''}؛ الدائرة: ${circuit || ''}؛ الموكل: ${clientName || ''}؛ الصفة: ${clientRole || ''}؛ الخصم: ${opponentName || ''}؛ رقم الدعوى: ${caseNumber || ''}؛ الجلسة: ${sessionDate || ''}`,
-      `الوقائع الأصلية كاملة: ${String(draftingFactsContext || '')}`,
-      `دفوع المحامي كاملة: ${String(defenses || '')}`,
-      `طلبات المحامي كاملة: ${String(requests || '')}`,
-      `تعليمات المحامي كاملة: ${String(customInstructions || '')}`,
-      `التحليل السابق كاملًا: ${String(draftingPriorAnalysisContext || '')}`,
-      `بصمة الخزانة: ${String(vaultContext || '')}`,
-      'التزم بالنوع والطلبات المحددة، ولا تختلق وقائع أو أسانيد. أكمل المستند من حيث انتهى النص السابق وبنفس بصمة المحامي.'
-    ].join('\n\n');
+      compactDraftingSource(draftingFactsContext, 650, 'الوقائع الحاسمة'),
+      compactDraftingSource(draftingDefensesContext, 250, 'الدفوع'),
+      compactDraftingSource(draftingRequestsContext, 250, 'الطلبات'),
+      compactDraftingSource(draftingPriorAnalysisContext, 250, 'التحليل'),
+      compactDraftingSource(draftingVaultContext, 200, 'البصمة الأسلوبية'),
+      'استكمل من آخر موضع في النص السابق. لا تكرر النص المكتمل، ولا تضف وقائع أو طلبات أو أسانيد غير واردة. إذا لم يتوفر نموذج أسلوبي، استخدم أسلوباً قانونياً مهنياً عاماً.'
+    ].filter(Boolean).join('\\n\\n');
 
     if (body?.stream === true) {
       res.statusCode = 200;
