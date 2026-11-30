@@ -8,7 +8,7 @@ import { LegalVaultView } from './LegalVaultView.tsx';
 import { CommunityWallView } from './CommunityWallView.tsx';
 import { BroadcastBanner } from './BroadcastBanner.tsx';
 import { AdminApiModal } from './AdminApiModal.tsx';
-import { DraftingFormData, LegalCaseContext } from '../types.ts';
+import { DraftingFormData, LegalCaseContext, LegalCaseResult } from '../types.ts';
 import { listLegalCases, saveLegalCase, LegalCaseRecord } from '../services/legalCaseService.ts';
 import { getAllLawModels } from '../utils/legalVaultService.ts';
 import { UserRole } from '../utils/deviceFingerprint.ts';
@@ -182,6 +182,20 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
 
     (window as any).openAdminModal = () => setIsAdminOpen(true);
   }, [user, userId]);
+
+  const saveCaseResult = (result: LegalCaseResult) => {
+    const currentContext = draftingData.caseContext;
+    if (!currentContext || currentContext.caseId !== activeCaseId || currentContext.caseId !== result.sourceContext) return;
+    const existingResults = Array.isArray(currentContext.results) ? currentContext.results : [];
+    const previous = existingResults.find((item) => item.id === result.id);
+    const nextResult = { ...result, createdAt: previous?.createdAt || result.createdAt, updatedAt: new Date().toISOString() };
+    const nextContext: LegalCaseContext = {
+      ...currentContext,
+      updatedAt: new Date().toISOString(),
+      results: [nextResult, ...existingResults.filter((item) => item.id !== result.id)].slice(0, 100),
+    };
+    setDraftingData((prev) => prev.caseContext?.caseId === currentContext.caseId ? { ...prev, caseContext: nextContext } : prev);
+  };
 
   const createCaseId = () => `case-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -406,7 +420,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
       {/* Global Broadcast Announcement from Admin */}
       <BroadcastBanner onSwitchTab={handleTabChange} />
 
-      {legalCases.length > 0 && (
+      
         <div className="mx-auto w-full max-w-7xl px-3 pt-3">
           <div className="flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-black/10 p-3">
             <label htmlFor="amin-active-legal-case" className="text-sm font-semibold">ملف القضية النشط</label>
@@ -468,7 +482,20 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
             </div>
           )}
         </div>
-      )}
+        {selectedLegalCase && (selectedLegalCase.case_data.results || []).length > 0 && (
+          <div className="mt-3 space-y-2 rounded-xl border border-emerald-500/25 bg-slate-950/60 p-3">
+            <div className="text-sm font-bold text-emerald-300">النتائج المحفوظة لهذه القضية ({selectedLegalCase.case_data.results?.length || 0})</div>
+            {(selectedLegalCase.case_data.results || []).map((result) => (
+              <details key={result.id} className="rounded-lg border border-white/10 bg-black/20 p-2">
+                <summary className="cursor-pointer text-xs font-bold text-slate-100">
+                  {result.title} — {new Date(result.updatedAt || result.createdAt).toLocaleString('ar-EG')}
+                </summary>
+                <div className="mt-2 max-h-80 overflow-y-auto whitespace-pre-wrap break-words rounded bg-black/20 p-3 text-xs leading-6 text-slate-200">{result.content}</div>
+              </details>
+            ))}
+          </div>
+        )}
+      </div>
 
       {/* Main Tab Content - Kept mounted in DOM to prevent losing state when navigating */}
       <main className="flex-1 py-3 sm:py-5">
