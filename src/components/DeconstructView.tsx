@@ -32,7 +32,7 @@ import {
 import { copyTextSafely, shareLegalDoc } from '../utils/clipboardHelper.ts';
 import { exportLegalDocToWord } from '../utils/exportHelper.ts';
 import { combineLegalStrategyOutput, splitLegalStrategyOutput } from '../utils/legalStrategyOutput.ts';
-import type { LegalCaseContext } from '../types.ts';
+import type { LegalCaseContext, LegalCaseResult } from '../types.ts';
 
 interface DeconstructViewProps {
   userId: string;
@@ -40,6 +40,7 @@ interface DeconstructViewProps {
   caseContext?: LegalCaseContext;
   onSwitchTab?: (tab: 'draft' | 'deconstruct' | 'qualify' | 'defenses' | 'vault') => void;
   onTransferToDrafting?: (facts: string, defenses: string, caseNature?: string, responseWorkType?: string, analysisContext?: string) => void;
+  onSaveCaseResult?: (result: LegalCaseResult) => void;
 }
 
 export const DeconstructView: React.FC<DeconstructViewProps> = ({
@@ -48,6 +49,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
   caseContext,
   onSwitchTab,
   onTransferToDrafting,
+  onSaveCaseResult,
 }) => {
   const [opponentBriefText, setOpponentBriefText] = useState<string>(() => {
     return persistentStorage.getItem('judicial_deconstruct_brief', '');
@@ -88,6 +90,22 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
   const deconstructOutput = splitLegalStrategyOutput(analysisResult);
   const legalStrategyRecommendation = deconstructOutput.strategy;
   const analysisReport = deconstructOutput.document;
+
+  useEffect(() => {
+    const caseId = caseContext?.caseId;
+    if (!caseId || !analysisResult.trim()) return;
+    onSaveCaseResult?.({
+      id: `result-${caseId}-${taskMode}`,
+      kind: taskMode === 'reply' ? 'reply' : 'deconstruction',
+      title: taskMode === 'reply' ? 'نتيجة الرد على المستندات' : 'نتيجة تفنيد المستندات',
+      content: analysisResult,
+      sourceContext: caseId,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+  }, [analysisResult, caseContext?.caseId, taskMode, onSaveCaseResult]);
+
+
 
   useEffect(() => {
     if (clearPersistenceRef.current) persistentStorage.removeItem('judicial_deconstruct_brief'); else persistentStorage.setItem('judicial_deconstruct_brief', opponentBriefText);
