@@ -188,6 +188,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
     if (!currentContext || currentContext.caseId !== activeCaseId || currentContext.caseId !== result.sourceContext) return;
     const existingResults = Array.isArray(currentContext.results) ? currentContext.results : [];
     const previous = existingResults.find((item) => item.id === result.id);
+    if (previous?.content === result.content && previous?.title === result.title) return;
     const nextResult = { ...result, createdAt: previous?.createdAt || result.createdAt, updatedAt: new Date().toISOString() };
     const nextContext: LegalCaseContext = {
       ...currentContext,
@@ -517,6 +518,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
                 caseContext={draftingData.caseContext}
                 onSwitchTab={handleTabChange}
                 onTransferToDrafting={handleTransferFromDeconstruct}
+                onSaveCaseResult={saveCaseResult}
               />
             </div>
 
@@ -525,6 +527,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
                 initialFormData={draftingData}
                 userId={userId}
                 onCaseContextChange={(context) => setDraftingData((prev) => ({ ...prev, caseContext: context }))}
+                onSaveCaseResult={saveCaseResult}
                 caseSelectionRevision={caseSelectionRevision}
                     onSwitchTab={handleTabChange}
               />
@@ -534,6 +537,8 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
               <LegalQualifyView
                 userId={userId}
                 onDraftBriefFromQualify={handleDraftFromQualify}
+                caseContext={draftingData.caseContext}
+                onSaveCaseResult={saveCaseResult}
                 isClientOnly={false}
               />
             </div>
