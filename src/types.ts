@@ -12,6 +12,16 @@ export interface LegalCaseMaterial {
   capturedAt: string;
 }
 
+export interface LegalCaseResult {
+  id: string;
+  kind: 'deconstruction' | 'reply' | 'drafting' | 'qualification';
+  title: string;
+  content: string;
+  sourceContext?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface LegalCaseContext {
   schemaVersion: 1;
   caseId: string;
@@ -32,6 +42,7 @@ export interface LegalCaseContext {
   proceduralStageSource: 'lawyer_provided' | 'not_provided';
   clientGoals: string;
   materials: LegalCaseMaterial[];
+  results?: LegalCaseResult[];
   priorAnalysis: Array<{
     type: 'qualification' | 'deconstruction';
     content: string;
