@@ -15,6 +15,7 @@ export interface LegalCaseMaterial {
 export interface LegalCaseContext {
   schemaVersion: 1;
   caseId: string;
+  caseTitle?: string;
   updatedAt: string;
   court: string;
   circuit: string;
