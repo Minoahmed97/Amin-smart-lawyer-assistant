@@ -84,6 +84,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
   const [fontFamily, setFontFamily] = useState<'traditional' | 'amiri'>('traditional');
   const [fontSizePt, setFontSizePt] = useState<number>(18);
   const [isLiveEditing, setIsLiveEditing] = useState<boolean>(false);
+  const resultCaseIdRef = useRef<string | null>(null);
   const resultOperationRef = useRef(0);
   const clearPersistenceRef = useRef(false);
 
@@ -93,7 +94,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
 
   useEffect(() => {
     const caseId = caseContext?.caseId;
-    if (!caseId || !analysisResult.trim()) return;
+    if (!caseId || resultCaseIdRef.current !== caseId || !analysisResult.trim()) return;
     onSaveCaseResult?.({
       id: `result-${caseId}-${taskMode}`,
       kind: taskMode === 'reply' ? 'reply' : 'deconstruction',
@@ -202,6 +203,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
       return;
     }
 
+    resultCaseIdRef.current = caseContext?.caseId || null;
     const operationId = ++resultOperationRef.current;
     setIsLoading(true);
     setDeconstructError('');
