@@ -14,6 +14,7 @@ export interface StoredFileBatchItem {
   updatedAt: string;
   status: FileBatchStatus;
   stageLabel: string;
+  progressPercent?: number;
   jobId?: string;
   serverJobCreated?: boolean;
   extractedText?: string;
