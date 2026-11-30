@@ -78,6 +78,7 @@ export const LegalQualifyView: React.FC<LegalQualifyViewProps> = ({
       kind: 'qualification',
       title: 'نتيجة تكييف النزاع',
       content: qualificationResult,
+      sourceText: [disputeDetails, clientGoals ? '[أهداف الموكل]:\n' + clientGoals : ''].filter(Boolean).join('\n\n'),
       sourceContext: caseId,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
