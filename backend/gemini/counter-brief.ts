@@ -335,7 +335,7 @@ function compactDraftingSource(value: unknown, maxChars: number, label: string):
   const blocks = source.split(/\n\s*\n|(?<=\n)(?=\S)/u)
     .map((text, index) => ({ text: text.trim(), index })).filter((item) => item.text);
   const critical = /(?:موكل|الموكل|مدعي|مدعى|خصم|طرف|صفة|طلب|دفع|واقعة|مستند|إقرار|تاريخ|جلسة|مبلغ|جنيه|قيمة|رقم\s*(?:الدعوى|القضية|الطعن)|طعن\s*رقم|المادة\s*\d|قانون\s*رقم|حكم\s*رقم|محكمة|إعلان|تسليم|سداد|عقد|إنذار|فسخ|تعويض|استئناف|نقض|تنفيذ|إثبات|رفض|قبول|بطلان|تعارض|تناقض)/iu;
-  const numeric = /(?:\d{1,4}[\\/.-]\d{1,2}[\\/.-]\d{2,4}|\d[\d,،.]*\s*(?:جنيه|ج\\.م|مليم|٪|%|يوم|شهر|سنة)|(?:قضية|دعوى|طعن|حكم|المادة)\s*(?:رقم)?\s*\d+)/iu;
+  const numeric = /(?:\d{1,4}[\\/.-]\d{1,2}[\\/.-]\d{2,4}|\d[\d,،.]*\s*(?:جنيه|ج\.م|مليم|٪|%|يوم|شهر|سنة)|(?:قضية|دعوى|طعن|حكم|المادة)\s*(?:رقم)?\s*\d+)/iu;
   const ranked = blocks.map((item) => {
     let score = Math.min(item.text.length, 900) / 900;
     if (critical.test(item.text)) score += 4;
