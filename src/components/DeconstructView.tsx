@@ -101,6 +101,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
       kind: taskMode === 'reply' ? 'reply' : 'deconstruction',
       title: taskMode === 'reply' ? 'نتيجة الرد على المستندات' : 'نتيجة تفنيد المستندات',
       content: analysisResult,
+      sourceText: [opponentBriefText, ourPosition ? '[موقفنا]:\n' + ourPosition : '', additionalFacts ? '[وقائع إضافية]:\n' + additionalFacts : ''].filter(Boolean).join('\n\n'),
       sourceContext: caseId,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
