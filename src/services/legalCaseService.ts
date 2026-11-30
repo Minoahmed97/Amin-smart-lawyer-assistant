@@ -89,7 +89,8 @@ export async function saveLegalCase(userId: string, context: LegalCaseContext): 
       method: 'POST',
       body: JSON.stringify({ caseId: context.caseId, caseData: context }),
     });
-    return { cases: readLocalCases(userId), cloudSaved: true };
+    const { cases } = await listLegalCases(userId);
+    return { cases, cloudSaved: true };
   } catch {
     return { cases: localCases, cloudSaved: false };
   }
