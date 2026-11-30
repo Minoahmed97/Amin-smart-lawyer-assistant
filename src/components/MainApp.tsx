@@ -531,6 +531,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
                   {result.title} — {new Date(result.updatedAt || result.createdAt).toLocaleString('ar-EG')}
                 </summary>
                 <div className="mt-2 max-h-80 overflow-y-auto whitespace-pre-wrap break-words rounded bg-black/20 p-3 text-xs leading-6 text-slate-200">{result.content}</div>
+                {result.sourceText && <details className="mt-2 rounded border border-white/10 p-2"><summary className="cursor-pointer text-xs font-bold text-amber-200">المدخلات والمستندات المستخدمة في هذه العملية</summary><div className="mt-2 max-h-64 overflow-y-auto whitespace-pre-wrap break-words text-xs leading-6 text-slate-300">{result.sourceText}</div></details>}
               </details>
             ))}
           </div>
