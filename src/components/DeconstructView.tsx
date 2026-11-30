@@ -85,6 +85,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
   const [fontSizePt, setFontSizePt] = useState<number>(18);
   const [isLiveEditing, setIsLiveEditing] = useState<boolean>(false);
   const resultCaseIdRef = useRef<string | null>(null);
+  const caseResultIdRef = useRef<string | null>(null);
   const resultOperationRef = useRef(0);
   const clearPersistenceRef = useRef(false);
 
@@ -96,7 +97,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
     const caseId = caseContext?.caseId;
     if (!caseId || resultCaseIdRef.current !== caseId || !analysisResult.trim()) return;
     onSaveCaseResult?.({
-      id: `result-${caseId}-${taskMode}`,
+      id: caseResultIdRef.current || `result-${caseId}-${taskMode}`,
       kind: taskMode === 'reply' ? 'reply' : 'deconstruction',
       title: taskMode === 'reply' ? 'نتيجة الرد على المستندات' : 'نتيجة تفنيد المستندات',
       content: analysisResult,
@@ -204,6 +205,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
     }
 
     resultCaseIdRef.current = caseContext?.caseId || null;
+    caseResultIdRef.current = caseContext?.caseId ? `result-${caseContext.caseId}-${taskMode}-${Date.now()}` : null;
     const operationId = ++resultOperationRef.current;
     setIsLoading(true);
     setDeconstructError('');
