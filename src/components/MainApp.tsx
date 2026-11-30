@@ -510,9 +510,10 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
             </div>
           )}
         </div>
-        {selectedLegalCase && (selectedLegalCase.case_data.results || []).length > 0 && (
+        {selectedLegalCase && (
           <div className="mt-3 space-y-2 rounded-xl border border-emerald-500/25 bg-slate-950/60 p-3">
             <div className="text-sm font-bold text-emerald-300">النتائج المحفوظة لهذه القضية ({selectedLegalCase.case_data.results?.length || 0})</div>
+            {!(selectedLegalCase.case_data.results || []).length && <p className="text-xs text-slate-400">لم تُحفظ نتائج لهذه القضية بعد. شغّل العملية بعد اختيار هذا الملف.</p>}
             {(selectedLegalCase.case_data.results || []).map((result) => (
               <details key={result.id} className="rounded-lg border border-white/10 bg-black/20 p-2">
                 <summary className="cursor-pointer text-xs font-bold text-slate-100">
