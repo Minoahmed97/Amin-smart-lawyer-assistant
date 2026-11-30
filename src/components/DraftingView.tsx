@@ -141,6 +141,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
       kind: 'drafting',
       title: `الصياغة القانونية — ${formData.judicialWorkType || formData.briefType || 'مذكرة'}`,
       content: generatedBrief,
+      sourceText: [formData.facts, formData.defenses, formData.requests].filter(Boolean).join('\n\n'),
       sourceContext: caseId,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
