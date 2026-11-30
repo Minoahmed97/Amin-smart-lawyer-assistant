@@ -277,9 +277,17 @@ const task = (async () => {
           onStage: async (stage) => {  
             await updateRecord(item.id, {  
               status: stage,  
-              stageLabel: stage === 'preparing' ? 'تجهيز الملف لإرساله إلى OCR' : 'إرسال الملف ومتابعة OCR',  
+              stageLabel: stage === 'preparing' ? 'تجهيز الملف لإرساله إلى OCR' : 'اكتمل تجهيز الصفحات؛ إرسال الملف ومتابعة OCR',
+              progressPercent: stage === 'preparing' ? 0 : undefined,  
             });  
           },  
+          onPageProgress: async ({ completedPages, totalPages, percentage, renderedImagePages }) => {
+            await updateRecord(item.id, {
+              status: 'preparing',
+              progressPercent: percentage,
+              stageLabel: `تجهيز صفحات PDF: ${completedPages}/${totalPages} (${percentage}%) · صور OCR: ${renderedImagePages}`,
+            });
+          },
           onJobStatus,  
         });  
       }  
@@ -291,9 +299,17 @@ const task = (async () => {
         onStage: async (stage) => {  
           await updateRecord(item.id, {  
             status: stage,  
-            stageLabel: stage === 'preparing' ? 'تجهيز الملف للاستخراج' : 'استخراج النص / انتظار نتيجة OCR',  
+            stageLabel: stage === 'preparing' ? 'تجهيز الملف للاستخراج' : 'اكتمل تجهيز الصفحات؛ استخراج النص / انتظار نتيجة OCR',
+            progressPercent: stage === 'preparing' ? 0 : undefined,  
           });  
         },  
+          onPageProgress: async ({ completedPages, totalPages, percentage, renderedImagePages }) => {
+            await updateRecord(item.id, {
+              status: 'preparing',
+              progressPercent: percentage,
+              stageLabel: `تجهيز صفحات PDF: ${completedPages}/${totalPages} (${percentage}%) · صور OCR: ${renderedImagePages}`,
+            });
+          },
         onJobStatus,  
       });  
     }  
@@ -745,7 +761,7 @@ const visibleStoredItems = recoveryScope === 'vault'
   : storedItems;
 const completedCount = currentBatchItems.filter((item) => item.status === 'completed').length;
 const overallProgress = currentBatchItems.length
-? Math.round(currentBatchItems.reduce((sum, item) => sum + statusProgress(item.status), 0) / currentBatchItems.length)
+? Math.round(currentBatchItems.reduce((sum, item) => sum + statusProgress(item.status, item.progressPercent), 0) / currentBatchItems.length)
 : 0;
 const currentItem = storedItems.find((item) => item.id === currentFileId);
 const pendingCount = storedItems.filter((item) => item.status === 'waiting' || item.status === 'preparing' || item.status === 'processing').length;
@@ -840,7 +856,7 @@ className="hidden"
         </div>  
       </div>  
       {visibleStoredItems.map((item) => {  
-        const percent = statusProgress(item.status);  
+        const percent = statusProgress(item.status, item.progressPercent);  
         const isCurrent = item.id === currentFileId;  
         const isBusy = item.status === 'preparing' || item.status === 'processing';  
         return (  
