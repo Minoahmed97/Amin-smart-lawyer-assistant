@@ -17,6 +17,7 @@ export interface LegalCaseResult {
   kind: 'deconstruction' | 'reply' | 'drafting' | 'qualification';
   title: string;
   content: string;
+  sourceText?: string;
   sourceContext?: string;
   createdAt: string;
   updatedAt: string;
