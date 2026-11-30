@@ -34,8 +34,8 @@ function parseBody(req: any) {
 
 export default async function handler(req: any, res: any) {
   try {
-    if (req.method !== 'GET' && req.method !== 'POST') {
-      res.setHeader('Allow', 'GET, POST');
+    if (req.method !== 'GET' && req.method !== 'POST' && req.method !== 'DELETE') {
+      res.setHeader('Allow', 'GET, POST, DELETE');
       return res.status(405).json({ error: 'طريقة الطلب غير مدعومة.' });
     }
 
@@ -55,6 +55,22 @@ export default async function handler(req: any, res: any) {
       }
       const rows = await response.json();
       return res.status(200).json({ cases: Array.isArray(rows) ? rows : [] });
+    }
+
+    if (req.method === 'DELETE') {
+      const caseId = String(req.query?.caseId || '').trim();
+      if (!CASE_ID_PATTERN.test(caseId)) {
+        return res.status(400).json({ error: 'معرف ملف القضية غير صالح.' });
+      }
+      const response = await supabaseRequest(
+        `legal_case_files?owner_user_id=eq.${encodeURIComponent(session.userId)}&case_id=eq.${encodeURIComponent(caseId)}`,
+        { method: 'DELETE', headers: { Prefer: 'return=minimal' } },
+      );
+      if (!response.ok) {
+        console.error('Legal case delete failed:', response.status);
+        return res.status(503).json({ error: 'تعذر حذف ملف القضية من التخزين السحابي.' });
+      }
+      return res.status(200).json({ success: true, deleted: true });
     }
 
     const body = parseBody(req);
