@@ -157,7 +157,10 @@ ${pageText}`
             } as any);
             const text = response.text?.trim() || '';
             if (!text) throw Object.assign(new Error(`لم يُرجع النموذج ${model} نصاً صالحاً للصفحة ${image.pageNumber} من PDF.`), { status: 503, statusCode: 503 });
-            pageResults.set(image.pageNumber, text);
+            const mergedPageText = pageText && !text.includes(pageText)
+              ? `${text}\n\n[النص القابل للتحديد من الصفحة]\n${pageText}`
+              : text;
+            pageResults.set(image.pageNumber, mergedPageText);
           }
           return [...pageResults.entries()]
             .sort((a, b) => a[0] - b[0])
