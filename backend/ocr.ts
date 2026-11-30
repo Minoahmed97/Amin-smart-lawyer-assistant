@@ -142,10 +142,10 @@ export default async function handler(req: any, res: any) {
           for (const image of batchImages.sort((a, b) => a.pageNumber - b.pageNumber)) {
             const pageText = batchPageTexts.find((page) => page.pageNumber === image.pageNumber)?.text || '';
             const pageTextContext = pageText
-              ? `\\n\\nنص قابل للتحديد استخرجه PDF.js من الصفحة نفسها. حافظ عليه حرفياً، واستخدمه لمراجعة قراءة الصورة، وادمجه مع النص المستخرج دون تكرار:
+              ? `\n\nنص قابل للتحديد استخرجه PDF.js من الصفحة نفسها. حافظ عليه حرفياً، واستخدمه لمراجعة قراءة الصورة، وادمجه مع النص المستخرج دون تكرار:
 ${pageText}`
               : '';
-            const pagePrompt = `${ocrPrompt}\\n\\nهذه صورة الصفحة رقم ${image.pageNumber} من ملف PDF. استخرج نص هذه الصفحة وحدها كاملاً، ولا تنتقل إلى صفحة أخرى. لا تلخص ولا تسقط أي جزء مقروء.${pageTextContext}`;
+            const pagePrompt = `${ocrPrompt}\n\nهذه صورة الصفحة رقم ${image.pageNumber} من ملف PDF. استخرج نص هذه الصفحة وحدها كاملاً، ولا تنتقل إلى صفحة أخرى. لا تلخص ولا تسقط أي جزء مقروء.${pageTextContext}`;
             const response = await ai.models.generateContent({
               skipAdaptiveAnswerLength: true,
               model,
@@ -161,8 +161,8 @@ ${pageText}`
           }
           return [...pageResults.entries()]
             .sort((a, b) => a[0] - b[0])
-            .map(([pageNumber, text]) => `[الصفحة رقم ${pageNumber}]\\n${text}`)
-            .join('\\n\\n');
+            .map(([pageNumber, text]) => `[الصفحة رقم ${pageNumber}]\n${text}`)
+            .join('\n\n');
         }
         const response = await ai.models.generateContent({
           skipAdaptiveAnswerLength: true,
