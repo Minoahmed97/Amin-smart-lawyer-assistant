@@ -437,6 +437,26 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
             </span>
           </div>
           {selectedLegalCase && (
+            <div className="mt-2 text-xs">
+              <label className="mb-1 block font-bold text-amber-300" htmlFor="amin-case-title">اسم القضية الذي يظهر في قائمة الملفات</label>
+              <input
+                id="amin-case-title"
+                type="text"
+                value={draftingData.caseTitle || selectedLegalCase.case_data.caseTitle || ''}
+                onChange={(event) => {
+                  const caseTitle = event.target.value;
+                  setDraftingData((previous) => {
+                    const context = previous.caseContext;
+                    if (!context || context.caseId !== selectedLegalCase.case_id) return previous;
+                    return { ...previous, caseTitle, caseContext: { ...context, caseTitle, updatedAt: new Date().toISOString() } };
+                  });
+                }}
+                placeholder="اكتب اسمًا واضحًا للقضية لتمييزها عن غيرها"
+                className="w-full rounded-lg border border-amber-500/30 bg-slate-900 px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:border-amber-500 focus:outline-none"
+              />
+            </div>
+          )}
+          {selectedLegalCase && (
             <div className="mt-2 rounded-xl border border-amber-500/30 bg-slate-950/60 p-3">
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-bold text-amber-300">نص القضية المحفوظ</span>
