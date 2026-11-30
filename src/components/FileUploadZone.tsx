@@ -79,8 +79,8 @@ if (item.status === 'completed') return 'مكتمل';
 return 'فشل';
 };
 
-const statusProgress = (status: StoredFileBatchItem['status']): number => {
-if (status === 'preparing') return 20;
+const statusProgress = (status: StoredFileBatchItem['status'], progressPercent?: number): number => {
+if (status === 'preparing') return typeof progressPercent === 'number' ? Math.max(0, Math.min(100, progressPercent)) : 20;
 if (status === 'processing') return 50;
 if (status === 'completed') return 100;
 return 0;
