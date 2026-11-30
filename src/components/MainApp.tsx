@@ -290,6 +290,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
     const caseContext: LegalCaseContext = {
       schemaVersion: 1,
       caseId: existingCase?.caseId || createCaseId(),
+      caseTitle: existingCase?.caseTitle || '',
       updatedAt: capturedAt,
       court: existingCase?.court || '',
       circuit: existingCase?.circuit || '',
