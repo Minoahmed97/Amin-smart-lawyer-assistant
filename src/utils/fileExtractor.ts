@@ -424,10 +424,18 @@ async function extractTextFromPdfPageByPage(
           console.warn(`تعذر فحص الصور داخل صفحة PDF رقم ${pageNumber}:`, error?.message || error);
         }
 
-        if (!containsImage && pageText) {
+        const meaningfulTextLength = (pageText.match(/[\p{L}\p{N}]/gu) || []).length;
+        const wordCount = pageText.split(/\s+/).filter(Boolean).length;
+        const hasUsableTextLayer = meaningfulTextLength >= 60 && wordCount >= 10;
+
+        // Prefer PDF.js text when the page has a usable text layer, even if it also contains a logo or other small image.
+        if (pageText && (!containsImage || hasUsableTextLayer)) {
           textPages.push({ pageNumber, text: pageText });
           continue;
         }
+
+        // Keep partial selectable text as context when the scanned page also needs OCR.
+        if (pageText) textPages.push({ pageNumber, text: pageText });
 
         const initialViewport = page.getViewport({ scale: 1.6 });
         const longestSide = Math.max(initialViewport.width, initialViewport.height);
