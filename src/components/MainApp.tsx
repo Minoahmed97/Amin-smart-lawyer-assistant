@@ -476,6 +476,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
             <span className="text-xs text-slate-400">
               {caseStorageStatus === 'cloud' ? 'محفوظ سحابيًا' : caseStorageStatus === 'local' ? 'حفظ محلي مؤقت' : caseStorageStatus === 'loading' ? 'جارٍ تحميل الملفات…' : 'تعذر تحميل التخزين'}
             </span>
+            <span className="w-full text-[11px] text-slate-400">أنشئ أو اختر ملف قضية قبل إجراء التفنيد أو الصياغة أو التكييف؛ ستُحفظ النتائج تلقائيًا داخل الملف.</span>
           </div>
           {selectedLegalCase && (
             <div className="mt-2 text-xs">
