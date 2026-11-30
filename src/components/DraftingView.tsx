@@ -81,6 +81,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
       };
     }
     return {
+      caseTitle: initialFormData?.caseTitle || '',
       courtType: initialFormData?.courtType || '',
       circuit: initialFormData?.circuit || '',
       briefType: initialFormData?.briefType || '',
@@ -326,6 +327,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
   useEffect(() => {
     if (caseSelectionRevision <= 0 || !initialFormData?.caseContext) return;
     setFormData({
+      caseTitle: initialFormData.caseTitle || '',
       courtType: initialFormData.courtType || '',
       circuit: initialFormData.circuit || '',
       briefType: initialFormData.briefType || '',
@@ -359,6 +361,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     setDraftError('');
     clearPersistenceRef.current = true;
     setFormData({
+      caseTitle: '',
       courtType: '',
       circuit: '',
       briefType: '',
@@ -838,6 +841,17 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
             <p className="text-[11px] text-slate-400 leading-relaxed">
               اترك الاختيار فارغاً ليحدد المساعد نوع المستند من الوقائع، أو اختر نوع العمل من القائمة، أو اكتب أي عمل غير مدرج. القائمة موسعة وليست حصراً للأعمال القانونية والقضائية.
             </p>
+          </div>
+
+          <div className="text-xs">
+            <label className="block text-[11px] font-bold text-amber-300 mb-1">اسم / عنوان ملف القضية (لتمييزه في القائمة):</label>
+            <input
+              type="text"
+              value={formData.caseTitle || ''}
+              onChange={(e) => setFormData((prev) => ({ ...prev, caseTitle: e.target.value }))}
+              placeholder="مثال: قضية تعويض — شركة النور ضد أحمد"
+              className="w-full bg-slate-900 border border-amber-500/40 rounded-lg p-2.5 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#b45309]"
+            />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
