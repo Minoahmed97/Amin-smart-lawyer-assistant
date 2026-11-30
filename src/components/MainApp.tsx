@@ -107,6 +107,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
       ...(context.priorAnalysis || []).map((item) => `[تحليل سابق - ${item.type}]:\n${item.content}`),
     ].join('\n\n').slice(0, 28000);
     setDraftingData({
+      caseTitle: context.caseTitle || '',
       courtType: context.court || '',
       circuit: context.circuit || '',
       caseNumber: context.caseNumber || '',
@@ -190,6 +191,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
     const caseContext: LegalCaseContext = {
       schemaVersion: 1,
       caseId: existingCase?.caseId || createCaseId(),
+      caseTitle: existingCase?.caseTitle || '',
       updatedAt: capturedAt,
       court: existingCase?.court || '',
       circuit: existingCase?.circuit || '',
@@ -417,7 +419,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
               <option value="">اختر ملف قضية محفوظًا</option>
               {legalCases.map((row) => (
                 <option key={row.case_id} value={row.case_id}>
-                  {[row.case_data.caseNumber, row.case_data.clientName, row.case_data.caseNature].filter(Boolean).join(' — ') || `ملف قضية ${row.case_id.slice(-6)}`}
+                  {[row.case_data.caseTitle, row.case_data.caseNumber, row.case_data.clientName, row.case_data.caseNature].filter(Boolean).join(' — ') || `ملف قضية ${row.case_id.slice(-6)}`}
                 </option>
               ))}
             </select>
