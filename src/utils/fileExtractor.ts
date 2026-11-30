@@ -8,6 +8,7 @@ export interface ExtractTextOptions {
   jobId?: string;
   signal?: AbortSignal;
   onStage?: (stage: 'preparing' | 'processing') => void | Promise<void>;
+  onPageProgress?: (progress: { completedPages: number; totalPages: number; percentage: number; renderedImagePages: number }) => void | Promise<void>;
   onJobStatus?: SavedOcrTaskLifecycle['onStatus'];
   enqueueOnly?: boolean;
   deferQueue?: boolean;
@@ -394,6 +395,7 @@ async function extractTextFromPdfPageByPage(
     pdfjs.OPS.paintJpegXObject, pdfjs.OPS.paintImageXObjectRepeat,
   ].filter((value: any) => typeof value === 'number'));
   const imageMaskOperator = pdfjs.OPS.paintImageMaskXObject;
+  let completedPages = 0;
 
   try {
     for (let pageNumber = 1; pageNumber <= pdfDocument.numPages; pageNumber++) {
@@ -427,6 +429,8 @@ async function extractTextFromPdfPageByPage(
         // Text-only pages are extracted locally; any page containing an image is rendered and sent through OCR.
         if (!containsImage && pageText) {
           textPages.push({ pageNumber, text: pageText });
+          completedPages += 1;
+          await options.onPageProgress?.({ completedPages, totalPages: pdfDocument.numPages, percentage: Math.round(completedPages / pdfDocument.numPages * 100), renderedImagePages: imagePages.length });
           continue;
         }
 
@@ -454,6 +458,8 @@ async function extractTextFromPdfPageByPage(
         // Keep the original compression dimensions, grayscale and quality settings.
         const compressed = await compressAndResizeImage(pageFile, 1800, 0.82);
         imagePages.push({ pageNumber, ...compressed });
+        completedPages += 1;
+        await options.onPageProgress?.({ completedPages, totalPages: pdfDocument.numPages, percentage: Math.round(completedPages / pdfDocument.numPages * 100), renderedImagePages: imagePages.length });
       } finally {
         page.cleanup?.();
       }
