@@ -124,6 +124,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
   const [wordTemplates, setWordTemplates] = useState<LegalDocTemplate[]>([]);
   const [templateMode, setTemplateMode] = useState<'auto' | 'manual'>('auto');
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
+  const resultCaseIdRef = useRef<string | null>(null);
   const resultOperationRef = useRef(0);
   const clearPersistenceRef = useRef(false);
 
@@ -133,7 +134,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
 
   useEffect(() => {
     const caseId = formData.caseContext?.caseId;
-    if (!caseId || !generatedBrief.trim()) return;
+    if (!caseId || resultCaseIdRef.current !== caseId || !generatedBrief.trim()) return;
     onSaveCaseResult?.({
       id: `result-${caseId}-drafting`,
       kind: 'drafting',
@@ -485,6 +486,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
       return;
     }
 
+    resultCaseIdRef.current = formData.caseContext?.caseId || null;
     const operationId = ++resultOperationRef.current;
     setIsLoading(true);
     setRefineNote('');
