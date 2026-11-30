@@ -26,17 +26,22 @@ import {
 import { copyTextSafely, shareLegalDoc } from '../utils/clipboardHelper.ts';
 import { exportLegalDocToWord } from '../utils/exportHelper.ts';
 import { splitLegalStrategyOutput } from '../utils/legalStrategyOutput.ts';
+import type { LegalCaseContext, LegalCaseResult } from '../types.ts';
 
 interface LegalQualifyViewProps {
   userId: string;
   onDraftBriefFromQualify: (facts: string, qualificationAnalysis?: string, clientGoals?: string) => void;
   isClientOnly?: boolean;
+  caseContext?: LegalCaseContext;
+  onSaveCaseResult?: (result: LegalCaseResult) => void;
 }
 
 export const LegalQualifyView: React.FC<LegalQualifyViewProps> = ({
   userId,
   onDraftBriefFromQualify,
   isClientOnly = false,
+  caseContext,
+  onSaveCaseResult,
 }) => {
   const [disputeDetails, setDisputeDetails] = useState<string>(() => {
     return persistentStorage.getItem('judicial_qualify_dispute', '');
@@ -62,6 +67,22 @@ export const LegalQualifyView: React.FC<LegalQualifyViewProps> = ({
   const qualificationOutput = splitLegalStrategyOutput(qualificationResult);
   const legalStrategyRecommendation = qualificationOutput.strategy;
   const qualificationReport = qualificationOutput.document;
+
+  useEffect(() => {
+    const caseId = caseContext?.caseId;
+    if (!caseId || !qualificationResult.trim()) return;
+    onSaveCaseResult?.({
+      id: `result-${caseId}-qualification`,
+      kind: 'qualification',
+      title: 'نتيجة تكييف النزاع',
+      content: qualificationResult,
+      sourceContext: caseId,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+  }, [qualificationResult, caseContext?.caseId, onSaveCaseResult]);
+
+
 
   useEffect(() => {
     if (clearPersistenceRef.current) persistentStorage.removeItem('judicial_qualify_dispute'); else persistentStorage.setItem('judicial_qualify_dispute', disputeDetails);
