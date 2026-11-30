@@ -200,6 +200,29 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
 
   const createCaseId = () => `case-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
+  const createNewCase = () => {
+    const now = new Date().toISOString();
+    const caseId = createCaseId();
+    const context: LegalCaseContext = {
+      schemaVersion: 1, caseId, caseTitle: 'قضية جديدة', updatedAt: now,
+      court: '', circuit: '', caseNumber: '', clientName: '', clientRole: '',
+      opponentName: '', caseNature: '', selectedDocumentType: '', sessionDate: '',
+      defenses: '', requests: '', proceduralStage: '',
+      proceduralStageSource: 'not_provided', clientGoals: '',
+      materials: [], results: [], priorAnalysis: [], verificationNotes: [],
+    };
+    setActiveCaseId(caseId);
+    persistentStorage.setItem('amin_active_legal_case_' + String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_'), caseId);
+    setDraftingData({ caseTitle: context.caseTitle, caseContext: context, facts: '', defenses: '', requests: '', caseAnalysisContext: '' });
+    setCaseSelectionRevision((value) => value + 1);
+    void saveLegalCase(userId, context).then(({ cases, cloudSaved }) => {
+      setLegalCases(cases);
+      setCaseStorageStatus(cloudSaved ? 'cloud' : 'local');
+    });
+  };
+
+
+
   const handleDraftFromQualify = (facts: string, qualificationAnalysis = '', clientGoals = '') => {
     const capturedAt = new Date().toISOString();
     const existingCase = activeCaseId && draftingData.caseContext?.caseId === activeCaseId ? draftingData.caseContext : null;
@@ -425,6 +448,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
         <div className="mx-auto w-full max-w-7xl px-3 pt-3">
           <div className="flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-black/10 p-3">
             <label htmlFor="amin-active-legal-case" className="text-sm font-semibold">ملف القضية النشط</label>
+            <button type="button" onClick={createNewCase} className="rounded-lg border border-emerald-500/40 bg-emerald-800 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700">إنشاء ملف قضية</button>
             <select
               id="amin-active-legal-case"
               value={activeCaseId}
