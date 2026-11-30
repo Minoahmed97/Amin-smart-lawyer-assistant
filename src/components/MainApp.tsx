@@ -366,6 +366,14 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
     else window.alert('تعذر حفظ اشتراك الإشعارات. تحقق من إعدادات VAPID والاتصال ثم أعد المحاولة.');
   };
 
+  const selectedLegalCase = legalCases.find((row) => row.case_id === activeCaseId) || null;
+  const casePreviewMaterial = selectedLegalCase?.case_data?.materials
+    ?.slice()
+    .reverse()
+    .find((item) => item.kind === 'case_facts' || item.kind === 'opponent_pleading' || item.kind === 'supporting_document')
+    || selectedLegalCase?.case_data?.materials?.slice().reverse().find((item) => item.kind === 'drafting_snapshot')
+    || null;
+
   return (
     <div
       className={`min-h-screen min-h-[100dvh] flex flex-col font-sans transition-colors duration-200 overflow-x-hidden ${
@@ -428,6 +436,17 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
               {caseStorageStatus === 'cloud' ? 'محفوظ سحابيًا' : caseStorageStatus === 'local' ? 'حفظ محلي مؤقت' : caseStorageStatus === 'loading' ? 'جارٍ تحميل الملفات…' : 'تعذر تحميل التخزين'}
             </span>
           </div>
+          {selectedLegalCase && (
+            <div className="mt-2 rounded-xl border border-amber-500/30 bg-slate-950/60 p-3">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-amber-300">نص القضية المحفوظ</span>
+                <span className="text-[10px] text-slate-400">{casePreviewMaterial?.title || 'النص الأصلي المحفوظ'}</span>
+              </div>
+              <div className="max-h-64 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-black/20 p-3 text-xs leading-6 text-slate-200">
+                {casePreviewMaterial?.content || 'لا يوجد نص مستند محفوظ ضمن هذا الملف بعد. يمكنك تسمية القضية من حقل عنوان الملف في شاشة الصياغة القانونية.'}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
