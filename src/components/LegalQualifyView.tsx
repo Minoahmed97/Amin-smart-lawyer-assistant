@@ -61,6 +61,7 @@ export const LegalQualifyView: React.FC<LegalQualifyViewProps> = ({
   const [fontSizePt, setFontSizePt] = useState<number>(18);
   const [fontFamily, setFontFamily] = useState<'traditional' | 'amiri'>('traditional');
   const [isLiveEditing, setIsLiveEditing] = useState<boolean>(false);
+  const resultCaseIdRef = useRef<string | null>(null);
   const resultOperationRef = useRef(0);
   const clearPersistenceRef = useRef(false);
 
@@ -70,7 +71,7 @@ export const LegalQualifyView: React.FC<LegalQualifyViewProps> = ({
 
   useEffect(() => {
     const caseId = caseContext?.caseId;
-    if (!caseId || !qualificationResult.trim()) return;
+    if (!caseId || resultCaseIdRef.current !== caseId || !qualificationResult.trim()) return;
     onSaveCaseResult?.({
       id: `result-${caseId}-qualification`,
       kind: 'qualification',
@@ -174,6 +175,7 @@ export const LegalQualifyView: React.FC<LegalQualifyViewProps> = ({
       return;
     }
 
+    resultCaseIdRef.current = caseContext?.caseId || null;
     const operationId = ++resultOperationRef.current;
     setIsLoading(true);
     setQualifyError('');
