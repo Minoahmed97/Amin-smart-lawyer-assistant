@@ -10,6 +10,17 @@ export interface LegalCaseRecord {
 }
 
 const safeUserKey = (userId: string) => String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_');
+const tombstoneKey = (userId: string) => `amin_deleted_legal_cases_${safeUserKey(userId)}`;
+
+function readDeletedCaseIds(userId: string): string[] {
+  const ids = persistentStorage.getJSON<string[]>(tombstoneKey(userId), []);
+  return Array.isArray(ids) ? ids.filter((id) => typeof id === 'string' && id.length > 0) : [];
+}
+
+function writeDeletedCaseIds(userId: string, ids: string[]) {
+  persistentStorage.setJSON(tombstoneKey(userId), [...new Set(ids)]);
+}
+
 const localKey = (userId: string) => `amin_legal_case_files_${safeUserKey(userId)}`;
 
 function readLocalCases(userId: string): LegalCaseRecord[] {
@@ -45,7 +56,16 @@ async function request(path: string, init: RequestInit = {}) {
 
 export async function listLegalCases(userId: string): Promise<{ cases: LegalCaseRecord[]; cloudAvailable: boolean }> {
   const localCases = readLocalCases(userId);
+  let deletedIds = readDeletedCaseIds(userId);
   try {
+    // Retry cloud deletions that were queued while the user was offline.
+    for (const deletedId of deletedIds) {
+      try {
+        await request(`/api/cases?caseId=${encodeURIComponent(deletedId)}`, { method: 'DELETE' });
+        deletedIds = deletedIds.filter((id) => id !== deletedId);
+        writeDeletedCaseIds(userId, deletedIds);
+      } catch {}
+    }
     const data = await request('/api/cases');
     const cloudCases = Array.isArray(data?.cases) ? data.cases as LegalCaseRecord[] : [];
     const merged = new Map<string, LegalCaseRecord>();
@@ -54,10 +74,11 @@ export async function listLegalCases(userId: string): Promise<{ cases: LegalCase
       const local = merged.get(row.case_id);
       if (!local || Date.parse(row.updated_at || '') >= Date.parse(local.updated_at || '')) merged.set(row.case_id, row);
     }
-    const cases = [...merged.values()].sort((a, b) => Date.parse(b.updated_at || '') - Date.parse(a.updated_at || ''));
+    const cases = [...merged.values()].filter((row) => !deletedIds.includes(row.case_id))
+      .sort((a, b) => Date.parse(b.updated_at || '') - Date.parse(a.updated_at || ''));
     return { cases, cloudAvailable: true };
   } catch {
-    return { cases: localCases, cloudAvailable: false };
+    return { cases: localCases.filter((row) => !deletedIds.includes(row.case_id)), cloudAvailable: false };
   }
 }
 
@@ -72,6 +93,19 @@ export async function saveLegalCase(userId: string, context: LegalCaseContext): 
   } catch {
     return { cases: localCases, cloudSaved: false };
   }
+}
+
+export async function deleteLegalCase(userId: string, caseId: string): Promise<{ cases: LegalCaseRecord[]; cloudDeleted: boolean }> {
+  writeDeletedCaseIds(userId, [...readDeletedCaseIds(userId), caseId]);
+  persistentStorage.setJSON(localKey(userId), readLocalCases(userId).filter((row) => row.case_id !== caseId));
+  let cloudDeleted = false;
+  try {
+    await request(`/api/cases?caseId=${encodeURIComponent(caseId)}`, { method: 'DELETE' });
+    writeDeletedCaseIds(userId, readDeletedCaseIds(userId).filter((id) => id !== caseId));
+    cloudDeleted = true;
+  } catch {}
+  const { cases } = await listLegalCases(userId);
+  return { cases, cloudDeleted };
 }
 
 export function getLocalLegalCases(userId: string): LegalCaseRecord[] {
