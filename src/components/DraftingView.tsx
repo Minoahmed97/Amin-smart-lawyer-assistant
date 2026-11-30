@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { DraftingFormData } from '../types.ts';
+import { DraftingFormData, LegalCaseResult } from '../types.ts';
 import { FileUploadZone } from './FileUploadZone.tsx';
 import { VoiceDictateButton } from './VoiceDictateButton.tsx';
 import {
@@ -46,6 +46,7 @@ interface DraftingViewProps {
   userId: string;
   onSwitchTab?: (tab: 'draft' | 'deconstruct' | 'qualify' | 'defenses' | 'vault') => void;
   onCaseContextChange?: (context: DraftingFormData['caseContext']) => void;
+  onSaveCaseResult?: (result: LegalCaseResult) => void;
   caseSelectionRevision?: number;
 }
 
@@ -54,6 +55,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
   userId,
   onSwitchTab,
   onCaseContextChange,
+  onSaveCaseResult,
   caseSelectionRevision = 0,
 }) => {
   // Keep the generated document isolated per lawyer so navigating between app views
@@ -128,6 +130,22 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
   const legalStrategyOutput = splitLegalStrategyOutput(generatedBrief);
   const legalStrategyRecommendation = legalStrategyOutput.strategy;
   const generatedDocument = legalStrategyOutput.document;
+
+  useEffect(() => {
+    const caseId = formData.caseContext?.caseId;
+    if (!caseId || !generatedBrief.trim()) return;
+    onSaveCaseResult?.({
+      id: `result-${caseId}-drafting`,
+      kind: 'drafting',
+      title: `الصياغة القانونية — ${formData.judicialWorkType || formData.briefType || 'مذكرة'}`,
+      content: generatedBrief,
+      sourceContext: caseId,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+  }, [generatedBrief, formData.caseContext?.caseId, formData.judicialWorkType, formData.briefType, onSaveCaseResult]);
+
+
 
   // General task types only. The AI decides which vault references are useful;
   // the user is not asked to choose an internal template/subtype.
