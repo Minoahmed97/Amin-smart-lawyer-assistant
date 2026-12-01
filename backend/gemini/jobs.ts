@@ -699,17 +699,14 @@ async function retryDeadlineDraftingJob(
     : {};
   // Prefer the database snapshot, which contains the newest _draftingState,
   // while retaining any original request fields absent from that snapshot.
-  // Drafting checkpoints contain structured state (ledger, stage and resume
-  // metadata), not only strings. Preserve the complete latest snapshot so a
-  // deadline retry can resume from its saved stage instead of silently losing it.
-  const mergedPayload: Record<string, unknown> = { ...payload };
+  const mergedPayload: Record<string, string> = { ...payload };
   for (const [key, value] of Object.entries(latestPayload)) {
-    if (value !== undefined) mergedPayload[key] = value;
+    if (typeof value === 'string') mergedPayload[key] = value;
   }
   const attempts = Math.max(0, Number(mergedPayload._draftingRetryCount || 0));
   if (attempts >= 8) return false;
 
-  const nextPayload: Record<string, unknown> = { ...mergedPayload, _draftingRetryCount: String(attempts + 1) };
+  const nextPayload = { ...mergedPayload, _draftingRetryCount: String(attempts + 1) };
   delete nextPayload._resumePartialText;
   const response = await supabase(
     `${JOB_TABLE}?id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.counter-brief&status=eq.running`,
