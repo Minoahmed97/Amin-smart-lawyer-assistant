@@ -327,7 +327,27 @@ export async function generateDeepLegalResponse( prompt: string, onChunk?: (text
 }
 
 
-/** Select relevant existing passages for drafting without inventing or paraphrasing facts. */
+/**
+ * Build a complete, lossless fact ledger for legal drafting.
+ * Only redundant whitespace is normalized; no paragraph or sentence is selected,
+ * scored, paraphrased, or dropped. Numbering preserves source order for auditing.
+ */
+function buildLosslessDraftingFactLedger(value: unknown, label: string): string {
+  const source = typeof value === 'string' ? value.trim() : '';
+  if (!source) return '';
+  const paragraphs = source
+    .replace(/\r\n?/gu, '\n')
+    .split(/\n\s*\n+/u)
+    .map((paragraph) => paragraph
+      .split('\n')
+      .map((line) => line.replace(/[\t ]+/gu, ' ').trim())
+      .filter(Boolean)
+      .join(' '))
+    .filter(Boolean);
+  return `[سجل كامل غير انتقائي لـ${label} — جميع فقرات المصدر محفوظة بالترتيب؛ لم تُحذف وقائع أو أسماء أو تواريخ أو مبالغ أو أرقام.\n${paragraphs.map((paragraph, index) => `F${String(index + 1).padStart(4, '0')}: ${paragraph}`).join('\n')}`;
+}
+
+/** Select relevant existing passages for secondary context only. */
 function compactDraftingSource(value: unknown, maxChars: number, label: string): string {
   const source = typeof value === 'string' ? value.trim() : '';
   if (!source) return '';
@@ -419,7 +439,7 @@ export default async function handler(req: any, res: any) {
       : 'نوع المستند غير محدد مسبقاً: حدّد داخلياً أنسب نوع مستند قانوني للرد على المادة المنقولة (مذكرة رد/دفاع، عريضة/صحيفة دعوى، صحيفة طعن، حافظة مستندات، إنذار أو غير ذلك) بناءً على الغرض والطلبات والوقائع، ولا تفترض تلقائياً أنها مذكرة دفاع.';
 
     // Pack long inputs locally; avoid duplicate raw payloads and extra Gemini calls.
-    const draftingFactsContext = compactDraftingSource(facts, 1800, 'وقائع القضية');
+    const draftingFactsContext = buildLosslessDraftingFactLedger(facts, 'وقائع القضية');
     const draftingPriorAnalysisContext = compactDraftingSource(caseAnalysisContext, 500, 'التحليل السابق');
     const draftingVaultContext = compactDraftingSource(vaultContext, 350, 'النموذج الأسلوبي');
     const draftingDefensesContext = compactDraftingSource(defenses, 450, 'دفوع المحامي');
@@ -469,7 +489,7 @@ ${draftingVaultContext}
       '[سياق استكمال مضغوط — لا تعِد إرسال المستندات أو النصوص الخام]',
       workTypeInstruction,
       `المحكمة: ${courtType || ''}؛ الدائرة: ${circuit || ''}؛ الموكل: ${clientName || ''}؛ الصفة: ${clientRole || ''}؛ الخصم: ${opponentName || ''}؛ رقم الدعوى: ${caseNumber || ''}؛ الجلسة: ${sessionDate || ''}`,
-      compactDraftingSource(draftingFactsContext, 650, 'الوقائع الحاسمة'),
+      draftingFactsContext,
       compactDraftingSource(draftingDefensesContext, 250, 'الدفوع'),
       compactDraftingSource(draftingRequestsContext, 250, 'الطلبات'),
       compactDraftingSource(draftingPriorAnalysisContext, 250, 'التحليل'),
