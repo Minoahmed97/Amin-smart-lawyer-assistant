@@ -272,6 +272,27 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     }
   }, [generatedBrief, draftResultStorageKey]);
 
+  // Restore the last autosaved drafting result if this view is remounted or
+  // the user returns to the app after navigating away. Never replace active
+  // editor text with an older saved copy.
+  useEffect(() => {
+    const restoreSavedResult = () => {
+      if (generatedBrief.trim()) return;
+      const saved = persistentStorage.getItem(draftResultStorageKey, '') || persistentStorage.getItem('amin_judicial_draft_result', '');
+      if (saved.trim()) setGeneratedBrief(saved);
+    };
+    restoreSavedResult();
+    const handleVisibility = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') restoreSavedResult();
+    };
+    window.addEventListener('focus', restoreSavedResult);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('focus', restoreSavedResult);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [draftResultStorageKey, generatedBrief]);
+
   useEffect(() => {
     if (clearPersistenceRef.current) persistentStorage.removeItem('amin_judicial_draft_docname'); else persistentStorage.setItem('amin_judicial_draft_docname', uploadedDocName || '');
   }, [uploadedDocName]);
