@@ -263,8 +263,10 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     if (clearPersistenceRef.current) {
       persistentStorage.removeItem('amin_judicial_draft_result');
       persistentStorage.removeItem(draftResultStorageKey);
-    } else {
-      const result = generatedBrief || '';
+    } else if (generatedBrief.trim()) {
+      // Do not overwrite the last saved document with an empty transient state
+      // when the drafting view changes case or is temporarily hidden/unmounted.
+      const result = generatedBrief;
       persistentStorage.setItem('amin_judicial_draft_result', result);
       persistentStorage.setItem(draftResultStorageKey, result);
     }
@@ -368,10 +370,11 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
       exemplarBrief: initialFormData.exemplarBrief || '',
       useFewShot: initialFormData.useFewShot,
     });
+    // Clear only the visible editor for the newly selected case. Keep the
+    // user's last generated document saved so navigation/case switching cannot
+    // silently erase work; a new completed draft replaces it.
     setGeneratedBrief('');
-    persistentStorage.removeItem('amin_judicial_draft_result');
-    persistentStorage.removeItem(draftResultStorageKey);
-  }, [caseSelectionRevision, draftResultStorageKey]);
+  }, [caseSelectionRevision]);
 
   useEffect(() => { clearPersistenceRef.current = false; });
 
