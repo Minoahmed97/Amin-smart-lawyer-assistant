@@ -1,4 +1,5 @@
 import { generateDeepLegalResponse } from './counter-brief.ts';
+import { prepareLegalIntelligenceReport } from './legal-intelligence.ts';
 import { executeWithKeyRotation } from '../keyRotation.ts';
 import { enforceAiCooldown, consumeOperation } from '../auth.ts';
 import { rateLimit, limitBodyString } from '../security.ts';
@@ -192,7 +193,15 @@ export default async function handler(req: any, res: any) {
 
       /* * المحادثة القانونية العادية: * الحفاظ على نفس الوظيفة السابقة. */
 
-      const prompt = `أنت أمين، مساعد قانوني مصري شاطر وتفهم العامية المصرية بطلاقة. هذه متابعة لمهمة (${taskLabel}). أجب على طلب أو سؤال المحامي التالي في الشات مباشرة. إذا طلب عرض المذكرة أو جزء منها في الشات، اعرض المطلوب في الشات. لا تقم بتعديل المستند الأساسي. [النتيجة الحالية للمستند للاطلاع والاستعانة بها] ${result} [طلب أو سؤال المحامي] ${latestUserMessage}`;
+      const legalChatContext = await prepareLegalIntelligenceReport(
+        `متابعة الشات القانوني لمهمة ${taskLabel}؛ حافظ على سياق المحادثة والنتيجة الحالية وأي معلومات من القضية`, 
+        [
+          ...(typeof originalContext === 'string' && originalContext.trim() ? [{ label: 'السياق الأصلي للقضية', text: originalContext }] : []),
+          { label: 'النتيجة الحالية للمستند', text: result },
+          { label: 'سجل رسائل المحادثة السابقة', text: messages.slice(0, -1).map((message: any) => `${message.role}: ${message.content}`).join('\n\n') },
+        ],
+      );
+      const prompt = `أنت أمين، مساعد قانوني مصري شاطر وتفهم العامية المصرية بطلاقة. هذه متابعة لمهمة (${taskLabel}). أجب على طلب أو سؤال المحامي التالي في الشات مباشرة. إذا طلب عرض المذكرة أو جزء منها في الشات، اعرض المطلوب في الشات. لا تقم بتعديل المستند الأساسي. [تقرير العقل القانوني المنظم للسياق والنتيجة والمحادثة السابقة — مرجع شامل للمهمة الحالية]\n${legalChatContext}\n[طلب أو سؤال المحامي الحالي]\n${latestUserMessage}`;
 
       const rawAnswer = await generateDeepLegalResponse(prompt);
 
