@@ -165,7 +165,9 @@ ${vaultContext || ''}
 
 [تنسيق الإخراج]
 أخرج توصية موجزة للمحامي بين [[AMIN_STRATEGY]] و[[/AMIN_STRATEGY]]، ثم المستند كاملاً وحده بين [[AMIN_DOCUMENT]] و[[/AMIN_DOCUMENT]]. لا تخلط التوصية بمتن المستند.` : '';
-    const prompt = isDrafting ? draftingPrompt.replace(\`${'${facts || \'\'}'}\`, legalIntelligenceReport) : deconstructPrompt.replace(\`${'${opponentBriefText}'}\`, legalIntelligenceReport).replace(\`${'${caseContextText}'}\`, '');
+    const prompt = isDrafting
+      ? draftingPrompt.replace('${facts || ''}', () => legalIntelligenceReport).replace('${defenses || 'لم يحدد المحامي دفوعاً مستقلة.'}', () => defenses ? legalIntelligenceReport : 'لم يحدد المحامي دفوعاً مستقلة.').replace('${requests || 'لم يحدد المحامي طلبات صراحةً؛ لا تفترض تفويضاً مفتوحاً.'}', () => requests ? legalIntelligenceReport : 'لم يحدد المحامي طلبات صراحةً؛ لا تفترض تفويضاً مفتوحاً.')
+      : deconstructPrompt.replace('${opponentBriefText}', () => legalIntelligenceReport).replace('${caseContextText}', '');
     const finalPrompt = taskMode === 'reply'
       ? `${prompt}\n\n[تعليمات حاسمة لوضع الرد على المستندات]\nأخرج توصية موجزة داخل [[AMIN_STRATEGY]] ثم مستند الرد القضائي فقط داخل [[AMIN_DOCUMENT]]. لا تخرج تقرير التفنيد أو تحليلًا مطولًا أو قائمة نقاط تحليلية مستقلة. اجعل متن المستند هو الرد القانوني المقابل، مع معالجة ما يلزم من ادعاءات الخصم داخل صياغة الرد، والالتزام بالوقائع والأدلة والطلبات المحددة.`
       : prompt;
