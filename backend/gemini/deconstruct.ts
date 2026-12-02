@@ -166,6 +166,8 @@ ${vaultContext || ''}
 [تنسيق الإخراج]
 أخرج توصية موجزة للمحامي بين [[AMIN_STRATEGY]] و[[/AMIN_STRATEGY]]، ثم المستند كاملاً وحده بين [[AMIN_DOCUMENT]] و[[/AMIN_DOCUMENT]]. لا تخلط التوصية بمتن المستند.` : '';
     const prompt = isDrafting
+      ? legalIntelligenceReport + '\\n\\n' + [facts, defenses, requests, customInstructions, caseAnalysisContext, caseContextText, vaultContext].filter((source) => typeof source === 'string' && source.length > 0).reduce((currentPrompt, source) => currentPrompt.replaceAll(source, ''), draftingPrompt)
+      : deconstructPrompt.replace(opponentBriefText, () => legalIntelligenceReport).replace(caseContextText, '');
       ? draftingPrompt.replace('${facts || ''}', () => legalIntelligenceReport).replace('${defenses || 'لم يحدد المحامي دفوعاً مستقلة.'}', () => defenses ? legalIntelligenceReport : 'لم يحدد المحامي دفوعاً مستقلة.').replace('${requests || 'لم يحدد المحامي طلبات صراحةً؛ لا تفترض تفويضاً مفتوحاً.'}', () => requests ? legalIntelligenceReport : 'لم يحدد المحامي طلبات صراحةً؛ لا تفترض تفويضاً مفتوحاً.')
       : deconstructPrompt.replace('${opponentBriefText}', () => legalIntelligenceReport).replace('${caseContextText}', '');
     const finalPrompt = taskMode === 'reply'
