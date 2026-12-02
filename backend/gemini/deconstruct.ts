@@ -168,8 +168,7 @@ ${vaultContext || ''}
     const prompt = isDrafting
       ? legalIntelligenceReport + '\\n\\n' + [facts, defenses, requests, customInstructions, caseAnalysisContext, caseContextText, vaultContext].filter((source) => typeof source === 'string' && source.length > 0).reduce((currentPrompt, source) => currentPrompt.replaceAll(source, ''), draftingPrompt)
       : deconstructPrompt.replace(opponentBriefText, () => legalIntelligenceReport).replace(caseContextText, '');
-      ? draftingPrompt.replace('${facts || ''}', () => legalIntelligenceReport).replace('${defenses || 'لم يحدد المحامي دفوعاً مستقلة.'}', () => defenses ? legalIntelligenceReport : 'لم يحدد المحامي دفوعاً مستقلة.').replace('${requests || 'لم يحدد المحامي طلبات صراحةً؛ لا تفترض تفويضاً مفتوحاً.'}', () => requests ? legalIntelligenceReport : 'لم يحدد المحامي طلبات صراحةً؛ لا تفترض تفويضاً مفتوحاً.')
-      : deconstructPrompt.replace('${opponentBriefText}', () => legalIntelligenceReport).replace('${caseContextText}', '');
+
     const finalPrompt = taskMode === 'reply'
       ? `${prompt}\n\n[تعليمات حاسمة لوضع الرد على المستندات]\nأخرج توصية موجزة داخل [[AMIN_STRATEGY]] ثم مستند الرد القضائي فقط داخل [[AMIN_DOCUMENT]]. لا تخرج تقرير التفنيد أو تحليلًا مطولًا أو قائمة نقاط تحليلية مستقلة. اجعل متن المستند هو الرد القانوني المقابل، مع معالجة ما يلزم من ادعاءات الخصم داخل صياغة الرد، والالتزام بالوقائع والأدلة والطلبات المحددة.`
       : prompt;
