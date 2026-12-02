@@ -3,6 +3,7 @@ import { executeWithKeyRotation } from '../keyRotation.ts';
 export type LegalIntelligenceSource = {
   label: string;
   text: string;
+  role?: 'case' | 'style' | 'instructions' | 'opponent' | 'draft' | 'other';
 };
 
 const LEGAL_INTELLIGENCE_SYSTEM = `أنت معاون قانوني مصري متخصص في قراءة المستندات واستخراج ملف فهم قانوني شامل قبل استخدامه في مهمة أخرى. لا تكتب ملخصاً عاماً ولا تختصر لمجرد تقليل الكلمات. أنشئ تقريراً منظماً يحفظ كل معلومة ذات أثر أو احتمال أثر قانوني أو إثباتي أو إجرائي أو زمني أو متعلق بالصياغة.
@@ -44,12 +45,18 @@ function splitLosslessly(text: string, maxChars = 18000): string[] {
 }
 
 async function createReportPart(task: string, source: string, part: number, total: number, text: string): Promise<string> {
+  const roleInstruction = source.toLowerCase().includes('خزانة') || source.toLowerCase().includes('نموذج')
+    ? 'مصدر الخزانة: استخرج بصمة الأسلوب والبنية والترويسة وطريقة عرض الوقائع والحجج والطلبات فقط. لا تُدرج أي وقائع أو أسماء أو تواريخ أو أرقام أو طلبات أو دفوع خاصة بالقضية النموذجية في تقرير القضية الحالية.'
+    : source.toLowerCase().includes('تعليمات') || source.toLowerCase().includes('طلبات المحامي') || source.toLowerCase().includes('دفوع المحامي')
+    ? 'مصدر تعليمات/طلبات/دفوع المحامي: احفظها كما وردت، وافصلها عن الوقائع والمعلومات المستخلصة من المستندات.'
+    : 'مصدر وقائعي/مستندي: استخرج الوقائع والادعاءات والأدلة والتواريخ والأرقام والأسماء والصفات والطلبات والدفوع والتعارضات والنواقص مع مرجع المقطع.';
   const prompt = LEGAL_INTELLIGENCE_USER
     .replace('{{TASK}}', task)
     .replace('{{SOURCE}}', source)
     .replace('{{PART}}', String(part))
     .replace('{{TOTAL}}', String(total))
-    .replace('{{TEXT}}', text);
+    .replace('{{TEXT}}', text)
+    .replace('لا تلخصه في بضعة أسطر.', roleInstruction + '\\nلا تلخصه في بضعة أسطر.');
   return executeWithKeyRotation(async (ai, _key, model) => {
     const response = await ai.models.generateContent({
       model,
