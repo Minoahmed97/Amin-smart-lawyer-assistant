@@ -3,63 +3,6 @@ import { generateDeepLegalResponse } from './counter-brief.ts';
 import { enforceAiCooldown, consumeOperation } from '../auth.ts';
 import { rateLimit, limitBodyString } from '../security.ts';
 import { prepareLegalStrategy } from './legal-strategy.ts';
-const LARGE_CASE_CONTEXT_THRESHOLD = 150000;
-const LARGE_CASE_CONTEXT_MAX = 600000;
-const LARGE_CASE_CONTEXT_CHUNK_SIZE = 28000;
-const LARGE_CASE_CONTEXT_OVERLAP = 1200;
-
-/**
- * Prepares oversized case files for the existing deconstruction request.
- * The source is never truncated: overlapping source fragments are processed
- * sequentially through the existing Gemini generation/key-rotation service,
- * then their evidence indexes are attached to the final deconstruction prompt.
- */
-async function prepareLargeCaseContext(contextText: string): Promise<string> {
-  if (contextText.length <= LARGE_CASE_CONTEXT_THRESHOLD) return contextText;
-  if (contextText.length > LARGE_CASE_CONTEXT_MAX) {
-    const error: any = new Error(
-      'ملف القضية كبير جدًا لمعالجته في طلب واحد. لم يتم حذف أو قص أي جزء من الملف؛ قسّم المستندات داخل ملف القضية إلى دفعات أصغر ثم أعد التفكيك.',
-    );
-    error.statusCode = 413;
-    throw error;
-  }
-
-  const chunks: string[] = [];
-  let start = 0;
-  while (start < contextText.length) {
-    const end = Math.min(contextText.length, start + LARGE_CASE_CONTEXT_CHUNK_SIZE);
-    chunks.push(contextText.slice(start, end));
-    if (end >= contextText.length) break;
-    start = Math.max(start + 1, end - LARGE_CASE_CONTEXT_OVERLAP);
-  }
-
-  const evidenceIndexes: string[] = [];
-  for (let index = 0; index < chunks.length; index += 1) {
-    const chunkPrompt = [
-      '[مهمة تجهيز سياق ملف قضية كبير — جزء من المصدر الأصلي]',
-      `الجزء ${index + 1} من ${chunks.length}. هذا مقتطف متداخل من ملف القضية بصيغة JSON وقد يبدأ أو ينتهي داخل حقل؛ لا تفترض اكتمال بنية JSON.`,
-      'استخرج فهرس أدلة ووقائع دقيقًا من هذا الجزء فقط. حافظ على كل اسم وصفة وتاريخ ومبلغ ورقم دعوى/مستند/مادة/حكم وطلب وإقرار وواقعة وتناقض ومعلومة إجرائية يمكن تمييزها. احتفظ بالاقتباسات القصيرة الحاسمة حرفيًا، وحدد عنوان/نوع المادة أو النتيجة وسياقها متى ظهر. لا تضف معلومات، ولا تعتبر التكرار واقعة جديدة، ولا تسقط معلومة لمجرد أنها تبدو هامشية. اذكر بوضوح إن كان المقتطف مبتورًا أو غير كافٍ لتحديد السياق.',
-      '[المصدر — لا تتجاهل أي سطر]',
-      chunks[index],
-      '[نهاية الجزء]',
-    ].join('\n');
-
-    const extracted = await generateDeepLegalResponse(chunkPrompt);
-    if (!extracted || !extracted.trim()) {
-      throw new Error(`تعذر تجهيز الجزء ${index + 1} من ملف القضية؛ لم يبدأ التفكيك النهائي حتى لا تُهمل بيانات.`);
-    }
-    evidenceIndexes.push(
-      `[فهرس الأدلة المستخرج من الجزء ${index + 1}/${chunks.length}]\n${extracted.trim()}`,
-    );
-  }
-
-  return [
-    '[ملف القضية الأصلي تجاوز حد السياق المباشر؛ تمت معالجته على أجزاء متداخلة دون اقتطاع المصدر قبل التحليل.]',
-    '[بيانات المصدر الخام محفوظة في ملف القضية الأصلي. الفهارس التالية تجهيز للسياق وليست بديلاً عن الرجوع إلى المستند الأصلي عند التحقق.]',
-    ...evidenceIndexes,
-  ].join('\n\n');
-}
-
 export default async function handler(req: any, res: any) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method Not Allowed' });
@@ -113,7 +56,7 @@ export default async function handler(req: any, res: any) {
 
     limitBodyString(taskInputText, 900000, isDrafting ? 'وقائع الصياغة' : 'مذكرة الخصم');
     limitBodyString(vaultContext, 30000, 'سياق الخزانة');
-    limitBodyString(caseContext, LARGE_CASE_CONTEXT_MAX, 'ملف القضية');
+    limitBodyString(caseContext, 900000, 'ملف القضية');
     limitBodyString(caseAnalysisContext, 150000, 'سياق التحليل القانوني السابق');
     let caseContextText = '';
     if (typeof caseContext === 'string' && caseContext.trim()) {
