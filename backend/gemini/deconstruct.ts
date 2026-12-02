@@ -56,7 +56,7 @@ export default async function handler(req: any, res: any) {
 
     limitBodyString(taskInputText, 900000, isDrafting ? 'وقائع الصياغة' : 'مذكرة الخصم');
     limitBodyString(vaultContext, 30000, 'سياق الخزانة');
-    limitBodyString(caseContext, 150000, 'ملف القضية');
+    limitBodyString(caseContext, 900000, 'ملف القضية');
     limitBodyString(caseAnalysisContext, 150000, 'سياق التحليل القانوني السابق');
     let caseContextText = '';
     if (typeof caseContext === 'string' && caseContext.trim()) {
@@ -66,6 +66,7 @@ export default async function handler(req: any, res: any) {
           throw new Error('invalid case context');
         }
         caseContextText = JSON.stringify(parsedCaseContext);
+        caseContextText = await prepareLargeCaseContext(caseContextText);
       } catch {
         return res.status(400).json({ error: 'بيانات ملف القضية المرسلة إلى التفنيد غير صالحة.' });
       }
