@@ -3,6 +3,7 @@ import { generateDeepLegalResponse } from './counter-brief.ts';
 import { enforceAiCooldown, consumeOperation } from '../auth.ts';
 import { rateLimit, limitBodyString } from '../security.ts';
 import { prepareLegalStrategy } from './legal-strategy.ts';
+import { prepareLegalIntelligenceReport } from './legal-intelligence.ts';
 export default async function handler(req: any, res: any) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method Not Allowed' });
@@ -71,6 +72,20 @@ export default async function handler(req: any, res: any) {
         return res.status(400).json({ error: 'بيانات ملف القضية المرسلة إلى التفنيد غير صالحة.' });
       }
     }
+
+    const legalIntelligenceReport = await prepareLegalIntelligenceReport(
+      isDrafting ? 'صياغة المستند القضائي من الوقائع وطلبات المحامي' : (taskMode === 'reply' ? 'إعداد رد قضائي على مستند الخصم' : 'تفنيد وتحليل مستند الخصم وربطه بملف القضية'),
+      [
+        { label: isDrafting ? 'وقائع الصياغة' : 'مذكرة الخصم', text: isDrafting ? facts : opponentBriefText },
+        ...(typeof additionalFacts === 'string' && additionalFacts.trim() ? [{ label: 'وقائع وأدلة إضافية', text: additionalFacts }] : []),
+        ...(caseContextText ? [{ label: 'ملف القضية والمستندات المرتبطة', text: caseContextText }] : []),
+        ...(typeof caseAnalysisContext === 'string' && caseAnalysisContext.trim() ? [{ label: 'التحليل القانوني السابق', text: caseAnalysisContext }] : []),
+        ...(typeof defenses === 'string' && defenses.trim() ? [{ label: 'دفوع المحامي', text: defenses }] : []),
+        ...(typeof requests === 'string' && requests.trim() ? [{ label: 'طلبات المحامي', text: requests }] : []),
+        ...(typeof customInstructions === 'string' && customInstructions.trim() ? [{ label: 'تعليمات المحامي', text: customInstructions }] : []),
+        ...(typeof vaultContext === 'string' && vaultContext.trim() ? [{ label: 'خزانة المحامي — بصمة أسلوب فقط', text: vaultContext }] : []),
+      ],
+    );
 
     const legalStrategy = prepareLegalStrategy({
       task: isDrafting ? 'drafting' : 'deconstruct',
@@ -150,7 +165,7 @@ ${vaultContext || ''}
 
 [تنسيق الإخراج]
 أخرج توصية موجزة للمحامي بين [[AMIN_STRATEGY]] و[[/AMIN_STRATEGY]]، ثم المستند كاملاً وحده بين [[AMIN_DOCUMENT]] و[[/AMIN_DOCUMENT]]. لا تخلط التوصية بمتن المستند.` : '';
-    const prompt = isDrafting ? draftingPrompt : deconstructPrompt;
+    const prompt = isDrafting ? draftingPrompt.replace(\`${'${facts || \'\'}'}\`, legalIntelligenceReport) : deconstructPrompt.replace(\`${'${opponentBriefText}'}\`, legalIntelligenceReport).replace(\`${'${caseContextText}'}\`, '');
     const finalPrompt = taskMode === 'reply'
       ? `${prompt}\n\n[تعليمات حاسمة لوضع الرد على المستندات]\nأخرج توصية موجزة داخل [[AMIN_STRATEGY]] ثم مستند الرد القضائي فقط داخل [[AMIN_DOCUMENT]]. لا تخرج تقرير التفنيد أو تحليلًا مطولًا أو قائمة نقاط تحليلية مستقلة. اجعل متن المستند هو الرد القانوني المقابل، مع معالجة ما يلزم من ادعاءات الخصم داخل صياغة الرد، والالتزام بالوقائع والأدلة والطلبات المحددة.`
       : prompt;
