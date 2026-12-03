@@ -1,3 +1,4 @@
+import { sanitizeUnverifiedLegalReferences } from './legal-reference-verification.ts';
 import { executeWithKeyRotation, executeWithKeyRotationStream } from '../keyRotation.ts';
 
 import { enforceAiCooldown, consumeOperation } from '../auth.ts';
@@ -72,6 +73,8 @@ export async function generateDeepLegalResponse( prompt: string, onChunk?: (text
     : optimizedPrompt;
 
   if (onChunk) {
+    // Hold all generated text server-side until legal references have been screened.
+    const bufferedOutputChunks: string[] = [];
     let completed = false;
     while (continuationCount <= maxContinuations && Date.now() < deadlineAt) {
       const segmentPrompt = makeContinuationPrompt();
@@ -154,7 +157,7 @@ export async function generateDeepLegalResponse( prompt: string, onChunk?: (text
           segmentBuffer += text;
           if (segmentPrefixResolved) {
             accumulatedText += text;
-            onChunk(text);
+            bufferedOutputChunks.push(text);
             return;
           }
           if (segmentBaseText.startsWith(segmentBuffer) && segmentBuffer.length < segmentBaseText.length) return;
@@ -238,7 +241,11 @@ export async function generateDeepLegalResponse( prompt: string, onChunk?: (text
       incompleteError.statusCode = 504;
       throw incompleteError;
     }
-    return accumulatedText.trim();
+    const screenedText = sanitizeUnverifiedLegalReferences(accumulatedText.trim(), optimizedPrompt);
+    const resumePrefix = typeof options.resumeText === 'string' ? options.resumeText : '';
+    const safeDelta = resumePrefix ? mergeContinuation(resumePrefix, screenedText) : screenedText;
+    if (safeDelta) onChunk(safeDelta);
+    return screenedText;
   }
 
   while (continuationCount <= maxContinuations && Date.now() < deadlineAt) {
@@ -300,7 +307,7 @@ export async function generateDeepLegalResponse( prompt: string, onChunk?: (text
     }
     const addition = mergeContinuation(accumulatedText, segmentResult.text || '');
     accumulatedText += addition;
-    if (segmentResult.completed) return accumulatedText.trim();
+    if (segmentResult.completed) return sanitizeUnverifiedLegalReferences(accumulatedText.trim(), optimizedPrompt);
     if (!addition.trim()) throw new Error(`لم يصل نص جديد أثناء الاستكمال (finishReason: ${segmentResult.finishReason || 'UNKNOWN'}).`);
     if (continuationCount >= maxContinuations) {
       const incompleteError: any = new Error(`لم تكتمل الإجابة بعد ${maxContinuations} محاولات استكمال؛ لم تصل علامة اكتمال المستند.`);
