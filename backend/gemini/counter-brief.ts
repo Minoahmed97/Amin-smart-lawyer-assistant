@@ -1,4 +1,4 @@
-import { sanitizeUnverifiedLegalReferences } from './legal-reference-verification.ts';
+import { collectLegalGroundingEvidence, sanitizeUnverifiedLegalReferences, type LegalGroundingEvidence } from './legal-reference-verification.ts';
 import { executeWithKeyRotation, executeWithKeyRotationStream } from '../keyRotation.ts';
 
 import { enforceAiCooldown, consumeOperation } from '../auth.ts';
@@ -63,6 +63,7 @@ export async function generateDeepLegalResponse( prompt: string, onChunk?: (text
   let continuationGeminiStartKey = String(options.resumeGeminiKey || '');
   let continuationGeminiStartModel = String(options.resumeGeminiModel || '');
   const attemptedGeminiPairs = new Set<string>();
+  const legalGroundingEvidence: LegalGroundingEvidence[] = [];
 
   const continuationBasePrompt = String(options.continuationContext || optimizedPrompt);
   const makeContinuationPrompt = () => accumulatedText
@@ -109,6 +110,7 @@ export async function generateDeepLegalResponse( prompt: string, onChunk?: (text
 
             try {
               for await (const chunk of stream) {
+                collectLegalGroundingEvidence(chunk, legalGroundingEvidence);
                 const candidateReason = chunk?.candidates?.[0]?.finishReason;
                 if (candidateReason) finishReason = String(candidateReason).toUpperCase();
                 const chunkText = typeof chunk?.text === 'string' ? chunk.text : '';
@@ -238,7 +240,7 @@ export async function generateDeepLegalResponse( prompt: string, onChunk?: (text
       incompleteError.statusCode = 504;
       throw incompleteError;
     }
-    const screenedText = sanitizeUnverifiedLegalReferences(accumulatedText.trim(), optimizedPrompt);
+    const screenedText = sanitizeUnverifiedLegalReferences(accumulatedText.trim(), optimizedPrompt, legalGroundingEvidence);
     const resumePrefix = typeof options.resumeText === 'string' ? options.resumeText : '';
     const safeDelta = resumePrefix ? mergeContinuation(resumePrefix, screenedText) : screenedText;
     if (safeDelta) onChunk(safeDelta);
@@ -266,6 +268,7 @@ export async function generateDeepLegalResponse( prompt: string, onChunk?: (text
             ...(providerSearchEnabled ? { tools: [{ googleSearch: {} }] } : {}),
           },
         });
+        collectLegalGroundingEvidence(response, legalGroundingEvidence);
         const rawText = typeof response.text === 'string' ? response.text : '';
         const finishReason = String(response?.candidates?.[0]?.finishReason || '').toUpperCase();
         if (!rawText.trim()) {
