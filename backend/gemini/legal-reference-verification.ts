@@ -28,7 +28,7 @@ const LEGAL_REFERENCE_PATTERNS = [
 ];
 
 const LEGAL_QUOTATION_PATTERNS = [
-  /(?:تنص|نصت|جاء\s+بنص)\s+(?:المادة|المواد|القانون)[^«“"\\n]{0,180}[«“"][^»”"\\n]{5,500}[»”"]/giu,
+  /(?:تنص|نصت|جاء\s+بنص)\s+(?:المادة|المواد|القانون)[^«“"\n]{0,180}[«“"][^»”"\n]{5,500}[»”"]/giu,
 ];
 
 const UNVERIFIED_REFERENCE_LABEL = 'المرجع القانوني المحدد (حُذف لعدم توافر سند رسمي قابل للتحقق)';
@@ -77,7 +77,7 @@ export function sanitizeUnverifiedLegalReferences(
   const normalizedSource = normalizeForReferenceMatch(suppliedSourceText || '');
   let screened = generatedText;
 
-  for (const pattern of [...LEGAL_REFERENCE_PATTERNS, ...LEGAL_QUOTATION_PATTERNS]) {
+  for (const pattern of [...LEGAL_QUOTATION_PATTERNS, ...LEGAL_REFERENCE_PATTERNS]) {
     screened = screened.replace(pattern, (reference) => {
       const normalizedReference = normalizeForReferenceMatch(reference);
       const supportedByOfficialPortal = groundingEvidence.some((item) =>
