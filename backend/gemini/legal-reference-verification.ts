@@ -27,7 +27,41 @@ const LEGAL_REFERENCE_PATTERNS = [
   /(?:حكم|أحكام)\s+(?:محكمة\s+)?(?:النقض|الإدارية\s+العليا|الدستورية\s+العليا)\s*(?:الصادر\s+في\s+جلسة\s*)?(?:\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4})?/giu,
 ];
 
-const UNVERIFIED_REFERENCE_LABEL = 'المرجع القانوني المحدد (يتطلب التحقق من مصدره الرسمي)';
+const UNVERIFIED_REFERENCE_LABEL = 'المرجع القانوني المحدد (حُذف لعدم توافر سند رسمي قابل للتحقق)';
+
+export type LegalGroundingEvidence = { text: string; urls: string[] };
+
+const TRUSTED_EGYPTIAN_LEGAL_HOSTS = new Set(['elpai.idsc.gov.eg']);
+
+function isTrustedOfficialLegalUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && TRUSTED_EGYPTIAN_LEGAL_HOSTS.has(url.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+/** Capture Gemini Google Search grounding only when a support segment links to a known official Egyptian legal portal. */
+export function collectLegalGroundingEvidence(
+  payload: any,
+  evidence: LegalGroundingEvidence[],
+): void {
+  const candidates = Array.isArray(payload?.candidates) ? payload.candidates : [];
+  for (const candidate of candidates) {
+    const metadata = candidate?.groundingMetadata;
+    const chunks = Array.isArray(metadata?.groundingChunks) ? metadata.groundingChunks : [];
+    const supports = Array.isArray(metadata?.groundingSupports) ? metadata.groundingSupports : [];
+    for (const support of supports) {
+      const text = typeof support?.segment?.text === 'string' ? support.segment.text : '';
+      const indices = Array.isArray(support?.groundingChunkIndices) ? support.groundingChunkIndices : [];
+      const urls = indices
+        .map((index: number) => chunks[index]?.web?.uri)
+        .filter((url: unknown): url is string => typeof url === 'string' && isTrustedOfficialLegalUrl(url));
+      if (text.trim() && urls.length) evidence.push({ text, urls });
+    }
+  }
+}
 
 /**
  * Strip explicit legal-reference identifiers invented by the model and not
@@ -37,6 +71,7 @@ const UNVERIFIED_REFERENCE_LABEL = 'المرجع القانوني المحدد (
 export function sanitizeUnverifiedLegalReferences(
   generatedText: string,
   suppliedSourceText: string,
+  groundingEvidence: LegalGroundingEvidence[] = [],
 ): string {
   if (!generatedText || typeof generatedText !== 'string') return generatedText || '';
   const normalizedSource = normalizeForReferenceMatch(suppliedSourceText || '');
@@ -45,7 +80,11 @@ export function sanitizeUnverifiedLegalReferences(
   for (const pattern of LEGAL_REFERENCE_PATTERNS) {
     screened = screened.replace(pattern, (reference) => {
       const normalizedReference = normalizeForReferenceMatch(reference);
-      return normalizedReference && normalizedSource.includes(normalizedReference)
+      const supportedByOfficialPortal = groundingEvidence.some((item) =>
+        normalizeForReferenceMatch(item.text).includes(normalizedReference) &&
+        item.urls.some(isTrustedOfficialLegalUrl)
+      );
+      return normalizedReference && (normalizedSource.includes(normalizedReference) || supportedByOfficialPortal)
         ? reference
         : UNVERIFIED_REFERENCE_LABEL;
     });
