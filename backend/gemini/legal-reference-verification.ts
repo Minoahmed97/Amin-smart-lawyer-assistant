@@ -24,6 +24,11 @@ const LEGAL_REFERENCE_PATTERNS = [
   /(?:الطعن|الطعون)\s*(?:رقم\s*)?[0-9٠-٩]+\s*لسنة\s*[0-9٠-٩]+/giu,
   /(?:الدعوى|القضية)\s*(?:رقم\s*)?[0-9٠-٩]+\s*لسنة\s*[0-9٠-٩]+/giu,
   /(?:حكم|أحكام)\s+(?:محكمة\s+)?(?:النقض|الإدارية\s+العليا|الدستورية\s+العليا)\s*(?:الصادر\s+في\s+جلسة\s*)?(?:\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4})?/giu,
+  /(?:استقر(?:ت)?\s+(?:أحكام|قضاء)|قضت|قررت|ذهبت)\s+(?:محكمة\s+)?(?:النقض|الإدارية\s+العليا|الدستورية\s+العليا)\s*(?:على\s+أن|بأن)?/giu,
+];
+
+const LEGAL_QUOTATION_PATTERNS = [
+  /(?:تنص|نصت|جاء\s+بنص)\s+(?:المادة|المواد|القانون)[^«“"\\n]{0,180}[«“"][^»”"\\n]{5,500}[»”"]/giu,
 ];
 
 const UNVERIFIED_REFERENCE_LABEL = 'المرجع القانوني المحدد (حُذف لعدم توافر سند رسمي قابل للتحقق)';
@@ -72,7 +77,7 @@ export function sanitizeUnverifiedLegalReferences(
   const normalizedSource = normalizeForReferenceMatch(suppliedSourceText || '');
   let screened = generatedText;
 
-  for (const pattern of LEGAL_REFERENCE_PATTERNS) {
+  for (const pattern of [...LEGAL_REFERENCE_PATTERNS, ...LEGAL_QUOTATION_PATTERNS]) {
     screened = screened.replace(pattern, (reference) => {
       const normalizedReference = normalizeForReferenceMatch(reference);
       const supportedByOfficialPortal = groundingEvidence.some((item) =>
