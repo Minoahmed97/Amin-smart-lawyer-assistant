@@ -1,3 +1,4 @@
+import { sanitizeUnverifiedLegalReferences } from './legal-reference-verification.ts';
 import { generateDeepLegalResponse } from './counter-brief.ts';
 import { executeWithKeyRotation } from '../keyRotation.ts';
 import { enforceAiCooldown, consumeOperation } from '../auth.ts';
@@ -184,7 +185,7 @@ export default async function handler(req: any, res: any) {
         answer = 'النص المطلوب موجود بالفعل ولا يحتاج إلى تعديل.';
         updatedResult = null;
       } else {
-        updatedResult = modifiedDocument;
+        updatedResult = sanitizeUnverifiedLegalReferences(modifiedDocument, result);
         answer = 'تم تنفيذ التعديل المطلوب على النتيجة.';
       }
 
