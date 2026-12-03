@@ -34,12 +34,8 @@ export type LegalGroundingEvidence = { text: string; urls: string[] };
 const TRUSTED_EGYPTIAN_LEGAL_HOSTS = new Set(['elpai.idsc.gov.eg']);
 
 function isTrustedOfficialLegalUrl(value: string): boolean {
-  try {
-    const url = new URL(value);
-    return url.protocol === 'https:' && TRUSTED_EGYPTIAN_LEGAL_HOSTS.has(url.hostname.toLowerCase());
-  } catch {
-    return false;
-  }
+  const match = /^https:\/\/([^/:?#]+)/i.exec(String(value || ''));
+  return Boolean(match && TRUSTED_EGYPTIAN_LEGAL_HOSTS.has(match[1].toLowerCase()));
 }
 
 /** Capture Gemini Google Search grounding only when a support segment links to a known official Egyptian legal portal. */
