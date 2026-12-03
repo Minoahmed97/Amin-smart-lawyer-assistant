@@ -73,8 +73,6 @@ export async function generateDeepLegalResponse( prompt: string, onChunk?: (text
     : optimizedPrompt;
 
   if (onChunk) {
-    // Hold all generated text server-side until legal references have been screened.
-    const bufferedOutputChunks: string[] = [];
     let completed = false;
     while (continuationCount <= maxContinuations && Date.now() < deadlineAt) {
       const segmentPrompt = makeContinuationPrompt();
@@ -157,7 +155,6 @@ export async function generateDeepLegalResponse( prompt: string, onChunk?: (text
           segmentBuffer += text;
           if (segmentPrefixResolved) {
             accumulatedText += text;
-            bufferedOutputChunks.push(text);
             return;
           }
           if (segmentBaseText.startsWith(segmentBuffer) && segmentBuffer.length < segmentBaseText.length) return;
@@ -166,7 +163,7 @@ export async function generateDeepLegalResponse( prompt: string, onChunk?: (text
           const addition = mergeContinuation(segmentBaseText, segmentBuffer);
           if (addition) {
             accumulatedText += addition;
-            onChunk(addition);
+            /* held until final legal-reference screening */
           }
           segmentPrefixResolved = true;
         }, undefined, undefined, false, {
@@ -203,7 +200,7 @@ export async function generateDeepLegalResponse( prompt: string, onChunk?: (text
         const addition = mergeContinuation(segmentBaseText, segmentBuffer);
         if (addition) {
           accumulatedText += addition;
-          onChunk(addition);
+          /* held until final legal-reference screening */
         }
         segmentPrefixResolved = true;
       }
