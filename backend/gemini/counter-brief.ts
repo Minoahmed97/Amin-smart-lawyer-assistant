@@ -242,7 +242,13 @@ export async function generateDeepLegalResponse( prompt: string, onChunk?: (text
     }
     const screenedText = sanitizeUnverifiedLegalReferences(accumulatedText.trim(), optimizedPrompt, legalGroundingEvidence);
     const resumePrefix = typeof options.resumeText === 'string' ? options.resumeText : '';
-    const safeDelta = resumePrefix ? mergeContinuation(resumePrefix, screenedText) : screenedText;
+    if (resumePrefix && !screenedText.startsWith(resumePrefix)) {
+      const resumeError: any = new Error('تعذر استكمال النتيجة السابقة بأمان بعد مراجعة مراجعها القانونية. أعد إنشاء النتيجة حتى لا يظهر مرجع غير متحقق.');
+      resumeError.status = 409;
+      resumeError.statusCode = 409;
+      throw resumeError;
+    }
+    const safeDelta = resumePrefix ? screenedText.slice(resumePrefix.length) : screenedText;
     if (safeDelta) onChunk(safeDelta);
     return screenedText;
   }
