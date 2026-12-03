@@ -18,6 +18,19 @@ function normalizeForReferenceMatch(value: string): string {
     .toLowerCase();
 }
 
+function containsExactReference(source: string, reference: string): boolean {
+  if (!source || !reference) return false;
+  let fromIndex = 0;
+  while (fromIndex < source.length) {
+    const index = source.indexOf(reference, fromIndex);
+    if (index < 0) return false;
+    const nextCharacter = source[index + reference.length] || '';
+    if (!/[0-9]/.test(nextCharacter)) return true;
+    fromIndex = index + 1;
+  }
+  return false;
+}
+
 const LEGAL_REFERENCE_PATTERNS = [
   /(?:المادة|المواد)\s*(?:رقم\s*)?\(?\s*[0-9٠-٩]+\s*\)?(?:\s*(?:مكرر(?:ة)?|فقرة\s*[0-9٠-٩]+))?(?:\s*(?:من|بموجب)\s*(?:القانون|قانون)\s*(?:رقم\s*)?[0-9٠-٩]+(?:\s*لسنة\s*[0-9٠-٩]+)?(?:\s*(?:وتعديلاته|المعدل))?)?/giu,
   /(?:القانون|قانون)\s*(?:رقم\s*)?[0-9٠-٩]+\s*لسنة\s*[0-9٠-٩]+/giu,
@@ -81,10 +94,10 @@ export function sanitizeUnverifiedLegalReferences(
     screened = screened.replace(pattern, (reference) => {
       const normalizedReference = normalizeForReferenceMatch(reference);
       const supportedByOfficialPortal = groundingEvidence.some((item) =>
-        normalizeForReferenceMatch(item.text).includes(normalizedReference) &&
+        containsExactReference(normalizeForReferenceMatch(item.text), normalizedReference) &&
         item.urls.some(isTrustedOfficialLegalUrl)
       );
-      return normalizedReference && (normalizedSource.includes(normalizedReference) || supportedByOfficialPortal)
+      return normalizedReference && (containsExactReference(normalizedSource, normalizedReference) || supportedByOfficialPortal)
         ? reference
         : UNVERIFIED_REFERENCE_LABEL;
     });
