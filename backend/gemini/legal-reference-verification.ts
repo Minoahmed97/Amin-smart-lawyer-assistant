@@ -1,11 +1,10 @@
 /**
  * Conservative legal-citation screening.
  *
- * A citation is retained only when the same citation identifier is present in
- * the caller-supplied source context. This is provenance screening, not a
- * substitute for checking the current official gazette or the full judgment.
- * References that cannot be tied to supplied source material are generalized
- * instead of being presented as verified law.
+ * Keep a citation only when it is present in the task's supplied source material
+ * or is explicitly supported by Gemini grounding linked to Egypt's official
+ * IDSC legal portal. This is a conservative provenance gate; it does not prove
+ * that a user-supplied document is authentic or that a provision remains in force.
  */
 function normalizeForReferenceMatch(value: string): string {
   return String(value || '')
