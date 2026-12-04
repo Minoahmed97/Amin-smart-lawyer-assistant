@@ -33,9 +33,7 @@ function extractStatuteCitations(documentText: string): StatuteCitation[] {
   const pattern = /(?:المادة|مادة)\s*(?:رقم\s*)?([0-9٠-٩]{1,4}(?:\s*(?:مكرر|مضافة|معدلة))?)\s*(?:من\s*)?(?:القانون\s*(?:رقم\s*)?([^\n،؛.]{3,100})|من\s+قانون\s+([^\n،؛.]{3,100}))/giu;
   for (const match of documentText.matchAll(pattern)) {
     const index = match.index || 0;
-    const before = documentText.slice(Math.max(0, index - 1000), index);
-    const after = documentText.slice(index, Math.min(documentText.length, index + 1800));
-    const paragraph = (before + after).split(/\n\s*\n/).slice(-2).join('\n');
+    const paragraph = documentText.slice(Math.max(0, index - 300), Math.min(documentText.length, index + 1400));
     const law = String(match[2] || match[3] || '').trim().replace(/[،؛.]+$/, '');
     const article = toAsciiDigits(String(match[1] || '').trim());
     const quotedTexts = [...paragraph.matchAll(/[«“"]([^»”"]{20,1800})[»”"]/g)]
@@ -80,6 +78,16 @@ function isTrustedLegalSource(url: string): boolean {
   } catch {
     return false;
   }
+}
+
+function sourceMatchesLaw(pageText: string, law: string): boolean {
+  const digits = law.match(/[0-9٠-٩]+/g) || [];
+  const normalizedPage = normalizeArabic(pageText);
+  if (digits.length) return digits.every(digit => normalizedPage.includes(toAsciiDigits(digit)));
+  const tokens = law.split(/[\s،؛,.()]+/)
+    .map(token => normalizeArabic(token))
+    .filter(token => token.length >= 4 && !['القانون', 'قانون', 'المصري', 'المصرية'].includes(token));
+  return tokens.length > 0 && tokens.some(token => normalizedPage.includes(token));
 }
 
 function findArticleText(pageText: string, article: string): string {
@@ -142,7 +150,9 @@ export async function verifyLegalStatuteTexts(documentText: string): Promise<{ d
         if (!/text\/html|text\/plain|application\/xhtml/i.test(contentType)) continue;
         const html = await response.text();
         if (html.length > 2_000_000) continue;
-        const pageText = htmlToText(html);
+        if (!isTrustedLegalSource(response.url || source.url)) continue;
+        const pageText = htmlToText(html).replace(/[٠-٩]/g, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)));
+        if (!sourceMatchesLaw(pageText, citation.law)) continue;
         const found = findArticleText(pageText, citation.article);
         if (found.length > 80) {
           matchedSource = source;
