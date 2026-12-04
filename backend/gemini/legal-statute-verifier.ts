@@ -36,7 +36,11 @@ function extractStatuteCitations(documentText: string): StatuteCitation[] {
     const paragraph = documentText.slice(Math.max(0, index - 300), Math.min(documentText.length, index + 1400));
     const law = String(match[2] || match[3] || '').trim().replace(/[،؛.]+$/, '');
     const article = toAsciiDigits(String(match[1] || '').trim());
+    const citationOffset = Math.min(300, index);
     const quotedTexts = [...paragraph.matchAll(/[«“"]([^»”"]{20,1800})[»”"]/g)]
+      .filter(item => Math.abs(Number(item.index || 0) - citationOffset) <= 1100)
+      .sort((a, b) => Math.abs(Number(a.index || 0) - citationOffset) - Math.abs(Number(b.index || 0) - citationOffset))
+      .slice(0, 2)
       .map(item => item[1].trim())
       .filter(Boolean);
     const key = law.toLowerCase() + '|' + article;
@@ -47,7 +51,7 @@ function extractStatuteCitations(documentText: string): StatuteCitation[] {
       existing.quotedTexts.push(...quotedTexts.filter(q => !existing.quotedTexts.includes(q)));
     }
   }
-  return rows.slice(0, 12);
+  return rows;
 }
 
 function htmlToText(html: string): string {
@@ -136,7 +140,6 @@ export async function verifyLegalStatuteTexts(documentText: string): Promise<{ d
   for (const citation of citations) {
     const candidateSources = sources.filter((source: any) => isTrustedLegalSource(source.url)).slice(0, 4);
     let matchedSource: any = null;
-    let sourceText = '';
     let articleText = '';
     for (const source of candidateSources) {
       try {
@@ -156,7 +159,6 @@ export async function verifyLegalStatuteTexts(documentText: string): Promise<{ d
         const found = findArticleText(pageText, citation.article);
         if (found.length > 80) {
           matchedSource = source;
-          sourceText = pageText;
           articleText = found;
           break;
         }
