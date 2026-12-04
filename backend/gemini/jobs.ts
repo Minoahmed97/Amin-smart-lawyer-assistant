@@ -866,7 +866,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
       try {
         await patchJob(jobId, userId, { error: 'legal-review' });
         await patchJob(jobId, userId, { partial_result: fullText });
-        const review = await reviewLegalDocument(fullText);
+        const review = await reviewLegalDocument(fullText, payload, taskType);
         fullText = review.document;
         await patchJob(jobId, userId, { error: null });
       } catch (reviewError: any) {
