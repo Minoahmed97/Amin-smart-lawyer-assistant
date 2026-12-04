@@ -870,6 +870,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
           : '');
       } catch (verificationError: any) {
         console.warn('Legal statute verification could not complete:', safeDiagnosticMessage(verificationError?.message || verificationError));
+        fullText += `\n\n[[AMIN_STATUTE_VERIFICATION_REPORT]]${JSON.stringify({ version: 1, error: 'تعذر إكمال التحقق المستقل من نصوص المواد؛ لا تعتبر أي إحالة قانونية في المستند متحققة.' , results: [] })}[[/AMIN_STATUTE_VERIFICATION_REPORT]]`;
       }
     }
 
