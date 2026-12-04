@@ -118,7 +118,7 @@ async function searchGoogle(citations: StatuteCitation[]) {
       config: { tools: [{ googleSearch: {} }], temperature: 0 },
     });
     return response;
-  }, GEMINI_MODELS, undefined, false, { deadlineAt: Date.now() + 25000 });
+  }, GEMINI_MODELS, undefined, false, { deadlineAt: Date.now() + 18000 });
 }
 
 export async function verifyLegalStatuteTexts(documentText: string): Promise<{ document: string; report: string }> {
@@ -153,12 +153,12 @@ export async function verifyLegalStatuteTexts(documentText: string): Promise<{ d
     }
   }
   const sources = [...sourcesByUrl.values()];
-  const trustedSources = sources.filter((source: any) => isTrustedLegalSource(source.url)).slice(0, 12);
+  const trustedSources = sources.filter((source: any) => isTrustedLegalSource(source.url)).slice(0, 8);
   const sourcePages = (await Promise.all(trustedSources.map(async (source: any) => {
     try {
       const response = await fetch(source.url, {
         headers: { 'User-Agent': 'Mozilla/5.0 (compatible; AminLegalStatuteVerifier/1.0)' },
-        signal: AbortSignal.timeout(6000),
+        signal: AbortSignal.timeout(5000),
         redirect: 'manual',
       });
       if (!response.ok || !isTrustedLegalSource(response.url || source.url)) return null;
