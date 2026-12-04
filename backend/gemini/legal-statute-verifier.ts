@@ -118,7 +118,7 @@ async function searchGoogle(citations: StatuteCitation[]) {
       config: { tools: [{ googleSearch: {} }], temperature: 0 },
     });
     return response;
-  }, GEMINI_MODELS, undefined, false, { deadlineAt: Date.now() + 45000 });
+  }, GEMINI_MODELS, undefined, false, { deadlineAt: Date.now() + 25000 });
 }
 
 export async function verifyLegalStatuteTexts(documentText: string): Promise<{ document: string; report: string }> {
@@ -142,39 +142,46 @@ export async function verifyLegalStatuteTexts(documentText: string): Promise<{ d
     searchFailure = 'تعذر تنفيذ بحث Google أو الوصول إلى نتائج التحقق.';
   }
 
-  const sources = chunks.map((chunk: any) => ({
-    url: String(chunk?.web?.uri || chunk?.retrievedContext?.uri || ''),
-    title: String(chunk?.web?.title || chunk?.retrievedContext?.title || 'مصدر بحث Google'),
-  })).filter((source: any) => /^https?:\/\//i.test(source.url));
+  const sources = Array.from(new Map(chunks.map((chunk: any) => {
+    const url = String(chunk?.web?.uri || chunk?.retrievedContext?.uri || '');
+    return [url, {
+      url,
+      title: String(chunk?.web?.title || chunk?.retrievedContext?.title || 'مصدر بحث Google'),
+    }];
+  }).filter(([url]: any) => /^https?:\/\//i.test(url))).values());
+  const trustedSources = sources.filter((source: any) => isTrustedLegalSource(source.url)).slice(0, 12);
+  const sourcePages = (await Promise.all(trustedSources.map(async (source: any) => {
+    try {
+      const response = await fetch(source.url, {
+        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; AminLegalStatuteVerifier/1.0)' },
+        signal: AbortSignal.timeout(6000),
+        redirect: 'manual',
+      });
+      if (!response.ok || !isTrustedLegalSource(response.url || source.url)) return null;
+      const contentType = response.headers.get('content-type') || '';
+      if (!/text\/html|text\/plain|application\/xhtml/i.test(contentType)) return null;
+      const contentLength = Number(response.headers.get('content-length') || 0);
+      if (contentLength > 2_000_000) return null;
+      const html = await response.text();
+      if (html.length > 2_000_000) return null;
+      const pageText = htmlToText(html).replace(/[٠-٩]/g, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)));
+      return { ...source, pageText };
+    } catch {
+      return null;
+    }
+  }))).filter(Boolean) as Array<{ url: string; title: string; pageText: string }>;
 
   const results: VerificationResult[] = [];
   for (const citation of citations) {
-    const candidateSources = sources.filter((source: any) => isTrustedLegalSource(source.url)).slice(0, 4);
-    let matchedSource: any = null;
+    let matchedSource: { url: string; title: string; pageText: string } | null = null;
     let articleText = '';
-    for (const source of candidateSources) {
-      try {
-        const response = await fetch(source.url, {
-          headers: { 'User-Agent': 'Mozilla/5.0 (compatible; AminLegalStatuteVerifier/1.0)' },
-          signal: AbortSignal.timeout(9000),
-          redirect: 'manual',
-        });
-        if (!response.ok) continue;
-        const contentType = response.headers.get('content-type') || '';
-        if (!/text\/html|text\/plain|application\/xhtml/i.test(contentType)) continue;
-        const html = await response.text();
-        if (html.length > 2_000_000) continue;
-        if (!isTrustedLegalSource(response.url || source.url)) continue;
-        const pageText = htmlToText(html).replace(/[٠-٩]/g, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)));
-        if (!sourceMatchesLaw(pageText, citation.law)) continue;
-        const found = findArticleText(pageText, citation.article);
-        if (found.length > 80) {
-          matchedSource = source;
-          articleText = found;
-          break;
-        }
-      } catch {
-        // A failed or blocked source is not evidence of a successful verification.
+    const candidatePages = sourcePages.filter(page => sourceMatchesLaw(page.pageText, citation.law));
+    for (const page of candidatePages) {
+      const found = findArticleText(page.pageText, citation.article);
+      if (found.length > 80) {
+        matchedSource = page;
+        articleText = found;
+        break;
       }
     }
 
@@ -182,7 +189,7 @@ export async function verifyLegalStatuteTexts(documentText: string): Promise<{ d
       results.push({
         law: citation.law, article: citation.article, status: 'unverified',
         citedTexts: citation.quotedTexts, sourceText: '', sourceUrl: '', sourceLabel: '',
-        reason: searchFailure || (candidateSources.length
+        reason: searchFailure || (candidatePages.length
           ? 'لم يمكن الوصول إلى نص المادة كاملاً في مصدر قانوني موثوق قابل للمقارنة.'
           : 'لم يعثر بحث Google على مصدر قانوني موثوق يعرض نص المادة كاملاً.'),
       });
