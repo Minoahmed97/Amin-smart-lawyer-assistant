@@ -146,7 +146,7 @@ export async function verifyLegalStatuteTexts(documentText: string): Promise<{ d
         const response = await fetch(source.url, {
           headers: { 'User-Agent': 'Mozilla/5.0 (compatible; AminLegalStatuteVerifier/1.0)' },
           signal: AbortSignal.timeout(9000),
-          redirect: 'follow',
+          redirect: 'manual',
         });
         if (!response.ok) continue;
         const contentType = response.headers.get('content-type') || '';
@@ -179,9 +179,10 @@ export async function verifyLegalStatuteTexts(documentText: string): Promise<{ d
     }
 
     const comparableQuotes = citation.quotedTexts.filter(quote => normalizeArabic(articleText).includes(normalizeArabic(quote)));
+    const substantiveArticleText = articleText.length >= 120 && /[؛؛.،]/.test(articleText);
     const status: VerificationResult['status'] = citation.quotedTexts.length && comparableQuotes.length === citation.quotedTexts.length
       ? 'verified'
-      : citation.quotedTexts.length ? 'mismatch' : 'unverified';
+      : citation.quotedTexts.length && substantiveArticleText ? 'mismatch' : 'unverified';
     results.push({
       law: citation.law, article: citation.article, status,
       citedTexts: citation.quotedTexts, sourceText: articleText.slice(0, 3200),
@@ -189,8 +190,8 @@ export async function verifyLegalStatuteTexts(documentText: string): Promise<{ d
       reason: status === 'verified'
         ? 'تم العثور على نص المادة في مصدر قانوني موثوق، ومطابقة الاقتباس الوارد في المستند معه بعد تطبيع المسافات وعلامات الترقيم.'
         : status === 'mismatch'
-          ? 'نص الاقتباس الوارد في المستند لا يطابق النص المستخرج من المصدر.'
-          : 'عُثر على نص المادة، لكن المستند لا يتضمن اقتباساً حرفياً واضحاً يمكن مقارنته؛ لذلك لم تُمنح حالة التحقق.',
+          ? 'نص الاقتباس الوارد في المستند لا يطابق نص المادة المستخرج من الصفحة.'
+          : 'لم تتوافر مادة نصية كاملة قابلة للمقارنة أو لا يوجد اقتباس حرفي واضح؛ لذلك لم تُمنح حالة التحقق.',
     });
   }
 
@@ -198,7 +199,7 @@ export async function verifyLegalStatuteTexts(documentText: string): Promise<{ d
   for (const result of results) {
     if (result.status === 'verified') continue;
     for (const quote of result.citedTexts) {
-      if (quote.length >= 20) safeDocument = safeDocument.replace(quote, `[حُجب الاقتباس المنسوب إلى المادة ${result.article} من ${result.law} لعدم ثبوت مطابقته لمصدر موثوق]`);
+      if (quote.length >= 20) safeDocument = safeDocument.replaceAll(quote, `[حُجب الاقتباس المنسوب إلى المادة ${result.article} من ${result.law} لعدم ثبوت مطابقته لمصدر موثوق]`);
     }
   }
 
