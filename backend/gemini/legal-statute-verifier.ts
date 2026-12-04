@@ -114,7 +114,7 @@ function findArticleText(pageText: string, article: string): string {
 
 async function searchGoogle(citations: StatuteCitation[], documentContext = '') {
   const list = citations.map((item, index) => `${index + 1}. المادة ${item.article} من ${item.law}`).join('\n');
-  const discoveryRequest = `حلل موضوع النزاع الوارد أدناه، وابحث فعلياً باستخدام Google Search عن مواد التشريع المصري المنطبقة عليه. لا تكتف بالمبادئ العامة ولا تطلب من المستخدم أرقام المواد. اختر المواد ذات الصلة المباشرة فقط، وحدد اسم القانون ورقم كل مادة، وانقل النص الحرفي الكامل كما يظهر في المصدر المنشور. لا تعتمد على الذاكرة أو مقتطفات البحث وحدها، ولا تخترع نصاً أو رقماً. أخرج كل مادة بهذا الشكل الحرفي: المادة (رقمها) من القانون (اسمه): «النص الحرفي الكامل». لا تدرج مادة لم تجد لها مصدراً منشوراً يمكن الرجوع إليه.\n\nموضوع النزاع والمستند: ${documentContext.slice(0, 14000)}`;
+  const discoveryRequest = `حلل موضوع النزاع الوارد أدناه، وابحث فعلياً باستخدام Google Search عن مواد التشريع المصري المنطبقة عليه. لا تكتف بالمبادئ العامة ولا تطلب من المستخدم أرقام المواد. اختر المواد ذات الصلة المباشرة فقط، وحدد اسم القانون ورقم كل مادة، وانقل النص الحرفي الكامل كما يظهر في المصدر المنشور. لا تعتمد على الذاكرة أو مقتطفات البحث وحدها، ولا تخترع نصاً أو رقماً. أخرج كل مادة بهذا الشكل الحرفي: المادة (رقمها) من القانون (اسمه): «النص الحرفي الكامل». لا تدرج مادة لم تجد لها مصدراً منشوراً يمكن الرجوع إليه.\n\nالإحالات القانونية الموجودة بالفعل في المستند، ويجب البحث عن نصوصها ومراجعتها أيضاً:\n${list || 'لا توجد إحالات صريحة؛ اكتشف المواد المناسبة من موضوع النزاع.'}\n\nموضوع النزاع والمستند: ${documentContext.slice(0, 14000)}`;
   return executeWithKeyRotation(async (ai, _key, model) => {
     const response: any = await ai.models.generateContent({
       model,
@@ -125,7 +125,26 @@ async function searchGoogle(citations: StatuteCitation[], documentContext = '') 
   }, GEMINI_MODELS, undefined, false, { deadlineAt: Date.now() + 25000 });
 }
 
-export async function verifyLegalStatuteTexts(documentText: string): Promise<{ document: string; report: string }> {
+export type LegalStatuteDiscovery = {
+  text: string;
+  groundingChunks: any[];
+  error?: string;
+};
+
+export async function discoverApplicableLegalStatutes(documentContext: string): Promise<LegalStatuteDiscovery> {
+  try {
+    const citations = extractStatuteCitations(documentContext);
+    const response: any = await searchGoogle(citations, documentContext);
+    const candidate = response?.candidates?.[0] || response?.response?.candidates?.[0];
+    const groundingChunks = candidate?.groundingMetadata?.groundingChunks || response?.groundingMetadata?.groundingChunks || [];
+    const text = String(response?.text || candidate?.content?.parts?.map((part: any) => part?.text || '').join('') || '').trim();
+    return { text, groundingChunks: Array.isArray(groundingChunks) ? groundingChunks : [] };
+  } catch {
+    return { text: '', groundingChunks: [], error: 'تعذر تنفيذ بحث Google عن المواد القانونية قبل الصياغة.' };
+  }
+}
+
+export async function verifyLegalStatuteTexts(documentText: string, priorDiscovery?: LegalStatuteDiscovery): Promise<{ document: string; report: string }> {
   const documentMarker = '[[AMIN_DOCUMENT]]';
   const documentCloseMarker = '[[/AMIN_DOCUMENT]]';
   const markerStart = documentText.indexOf(documentMarker);
@@ -138,18 +157,18 @@ export async function verifyLegalStatuteTexts(documentText: string): Promise<{ d
   let chunks: any[] = [];
   let searchFailure = '';
   try {
-    // Discover applicable Egyptian provisions from the dispute when the draft
-    // contains no explicit article references, then independently verify them.
-    const response: any = await searchGoogle(citations, legalDocumentText);
-    const candidate = response?.candidates?.[0] || response?.response?.candidates?.[0];
-    chunks = candidate?.groundingMetadata?.groundingChunks || response?.groundingMetadata?.groundingChunks || [];
-    discoveryText = String(response?.text || candidate?.content?.parts?.map((part: any) => part?.text || '').join('') || '').trim();
+    // Reuse the pre-drafting Google Search result when the drafting job supplied it.
+    // Standalone callers retain the original post-generation discovery behavior.
+    const discovery = priorDiscovery || await discoverApplicableLegalStatutes(legalDocumentText);
+    chunks = discovery.groundingChunks || [];
+    discoveryText = String(discovery.text || '').trim();
+    searchFailure = String(discovery.error || '');
     const discoveredCitations = extractStatuteCitations(discoveryText);
     if (discoveredCitations.length) {
       legalDocumentText += '\n\nالأسانيد القانونية المستخرجة بالبحث للتحقق من نصوصها:\n' + discoveryText;
       citations = extractStatuteCitations(legalDocumentText);
     }
-  } catch (error: any) {
+  } catch {
     searchFailure = 'تعذر تنفيذ بحث Google عن المواد القانونية أو الوصول إلى نتائج التحقق.';
   }
   if (!citations.length) {
