@@ -30,7 +30,7 @@ const toAsciiDigits = (value: string) => String(value || '').replace(/[٠-٩]/g,
 
 function extractStatuteCitations(documentText: string): StatuteCitation[] {
   const rows: StatuteCitation[] = [];
-  const pattern = /(?:المادة|مادة)\s*(?:رقم\s*)?([0-9٠-٩]{1,4}(?:\s*(?:مكرر|مضافة|معدلة))?)\s*(?:من\s*)?(?:القانون\s*(?:رقم\s*)?([^\n،؛.]{3,100})|من\s+قانون\s+([^\n،؛.]{3,100}))/giu;
+  const pattern = /(?:المادة|مادة)\s*(?:رقم\s*)?\(?\s*([0-9٠-٩]{1,4}(?:\s*(?:مكرر|مضافة|معدلة))?)\s*\)?\s*(?:من\s*)?(?:القانون\s*(?:رقم\s*)?([^\n،؛.]{3,100})|من\s+قانون\s+([^\n،؛.]{3,100}))/giu;
   for (const match of documentText.matchAll(pattern)) {
     const index = match.index || 0;
     const paragraph = documentText.slice(Math.max(0, index - 300), Math.min(documentText.length, index + 1400));
