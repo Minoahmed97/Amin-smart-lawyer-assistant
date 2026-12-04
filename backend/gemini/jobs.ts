@@ -350,8 +350,10 @@ function safePayload(input: any, taskType: string) {
     error.statusCode = 400;
     throw error;
   }
-  // This field is injected only from the trusted persisted job record, never from client input.
+  // These worker-only checkpoints are never accepted from client input.
   delete payload._resumePartialText;
+  delete payload._legalStatuteDiscovery;
+  delete payload._legalResearchContext;
   return payload;
 }
 
@@ -837,34 +839,51 @@ async function processJob(jobId: string, userId: string, token: string, taskType
     }
     let legalStatuteDiscovery: LegalStatuteDiscovery | undefined;
     if (taskType === 'counter-brief') {
-      const legalSearchContext = [
-        payload.facts,
-        payload.defenses,
-        payload.requests,
-        payload.customInstructions,
-        payload.caseAnalysisContext,
-        payload.caseContext,
-      ].filter((value) => typeof value === 'string' && value.trim()).join('\n\n');
-      legalStatuteDiscovery = await discoverApplicableLegalStatutes(legalSearchContext);
-      if (legalStatuteDiscovery.text) {
-        const sourceLines = (legalStatuteDiscovery.groundingChunks || [])
-          .map((chunk: any) => {
-            const url = String(chunk?.web?.uri || chunk?.retrievedContext?.uri || '');
-            const title = String(chunk?.web?.title || chunk?.retrievedContext?.title || 'مصدر بحث');
-            return /^https?:\/\//i.test(url) ? `- ${title}: ${url}` : '';
-          })
-          .filter(Boolean)
-          .slice(0, 8);
-        payload._legalResearchContext = [
-          'مواد مرشحة من بحث Google قبل الصياغة (تحتاج إلى التحقق المستقل بعد التوليد):',
-          legalStatuteDiscovery.text,
-          sourceLines.length ? `مصادر البحث:\n${sourceLines.join('\n')}` : '',
-        ].filter(Boolean).join('\n\n');
-      } else {
-        console.warn('[legal-statute-discovery] pre-drafting search returned no usable text', {
-          jobId,
-          error: safeDiagnosticMessage(legalStatuteDiscovery.error || 'empty search response'),
-          groundingSourceCount: legalStatuteDiscovery.groundingChunks?.length || 0,
+      // Reuse the trusted discovery checkpoint across staged drafting and retries.
+      if (payload._legalStatuteDiscovery) {
+        try {
+          legalStatuteDiscovery = JSON.parse(payload._legalStatuteDiscovery) as LegalStatuteDiscovery;
+        } catch {
+          legalStatuteDiscovery = undefined;
+        }
+      }
+      if (!legalStatuteDiscovery) {
+        const legalSearchContext = [
+          payload.facts,
+          payload.defenses,
+          payload.requests,
+          payload.customInstructions,
+          payload.caseAnalysisContext,
+          payload.caseContext,
+        ].filter((value) => typeof value === 'string' && value.trim()).join('\n\n');
+        legalStatuteDiscovery = await discoverApplicableLegalStatutes(legalSearchContext);
+        if (legalStatuteDiscovery.text) {
+          const sourceLines = (legalStatuteDiscovery.groundingChunks || [])
+            .map((chunk: any) => {
+              const url = String(chunk?.web?.uri || chunk?.retrievedContext?.uri || '');
+              const title = String(chunk?.web?.title || chunk?.retrievedContext?.title || 'مصدر بحث');
+              return /^https?:\/\//i.test(url) ? `- ${title}: ${url}` : '';
+            })
+            .filter(Boolean)
+            .slice(0, 8);
+          payload._legalResearchContext = [
+            'مواد مرشحة من بحث Google قبل الصياغة (تحتاج إلى التحقق المستقل بعد التوليد):',
+            legalStatuteDiscovery.text,
+            sourceLines.length ? `مصادر البحث:\n${sourceLines.join('\n')}` : '',
+          ].filter(Boolean).join('\n\n');
+        } else {
+          console.warn('[legal-statute-discovery] pre-drafting search returned no usable text', {
+            jobId,
+            error: safeDiagnosticMessage(legalStatuteDiscovery.error || 'empty search response'),
+            groundingSourceCount: legalStatuteDiscovery.groundingChunks?.length || 0,
+          });
+        }
+        // Persist only this bounded search checkpoint; subsequent stages reuse it.
+        await patchJob(jobId, userId, {
+          payload: {
+            ...payload,
+            _legalStatuteDiscovery: JSON.stringify(legalStatuteDiscovery),
+          },
         });
       }
     }
