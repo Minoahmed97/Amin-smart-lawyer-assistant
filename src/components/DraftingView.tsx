@@ -116,6 +116,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     return persistentStorage.getItem(draftResultStorageKey, '') || persistentStorage.getItem('amin_judicial_draft_result', '');
   });
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [generationStage, setGenerationStage] = useState<'drafting' | 'reviewing'>('drafting');
   const [isRefining, setIsRefining] = useState<boolean>(false);
   const [copied, setCopied] = useState<boolean>(false);
   const [refineNote, setRefineNote] = useState<string>('');
@@ -448,6 +449,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     } catch {}
     if (!jobId) return () => { active = false; };
     setIsLoading(true);
+    setGenerationStage('drafting');
     setDraftError('');
     void resumeDraftCounterBrief(jobId, (chunk) => {
       if (active && operationId === resultOperationRef.current) {
@@ -470,7 +472,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
         formData.caseContext ? JSON.stringify(formData.caseContext) : '',
       ].filter(Boolean).join('\\n\\n'),
       _resumePartialText: persistentStorage.getItem('amin_judicial_draft_result', ''),
-    }).then(async (result) => {
+    }, (stage) => { if (active && operationId === resultOperationRef.current) setGenerationStage(stage === 'reviewing' ? 'reviewing' : 'drafting'); }).then(async (result) => {
       if (!active || operationId !== resultOperationRef.current) return;
       setGeneratedBrief(result);
       persistentStorage.setItem('amin_judicial_draft_result', result);
@@ -495,6 +497,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     caseResultIdRef.current = formData.caseContext?.caseId ? `result-${formData.caseContext.caseId}-draft-${Date.now()}` : null;
     const operationId = ++resultOperationRef.current;
     setIsLoading(true);
+    setGenerationStage('drafting');
     setRefineNote('');
     setDraftError('');
     setGeneratedBrief('');
@@ -550,7 +553,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
           persistentStorage.setItem('amin_judicial_draft_result', savedPartial + chunk);
           setGeneratedBrief((current) => current + chunk);
         }
-      });
+      }, (stage) => { if (operationId === resultOperationRef.current) setGenerationStage(stage === 'reviewing' ? 'reviewing' : 'drafting'); });
       if (aiText && operationId === resultOperationRef.current) {
         setGeneratedBrief(aiText);
         persistentStorage.setItem('amin_judicial_draft_result', aiText);
@@ -1310,10 +1313,10 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
                   </div>
                   <div>
                     <h4 className="text-white font-bold text-base mb-1">
-                      جارٍ صياغة العمل القضائي وفق الأصول المصرية...
+                      {generationStage === 'reviewing' ? 'انتهت مرحلة إعداد المستند — جارٍ الآن إجراء المراجعة القانونية...' : 'جارٍ إعداد المستند القضائي وفق الأصول المصرية...'}
                     </h4>
                     <p className="text-xs text-slate-400 max-w-md">
-                      تطبيق نصوص القانون وأحكام النقض ومحاكاة نموذجك المختار.
+                      {generationStage === 'reviewing' ? 'يفحص أمين النصوص القانونية والأحكام ومدى انطباقها، ثم يصدر النسخة النهائية.' : 'يعمل Gemini على إعداد المستند المطلوب؛ ستبدأ المراجعة القانونية تلقائياً بعد اكتمال المسودة.'}
                     </p>
                   </div>
                   <Loader2 className="w-6 h-6 animate-spin text-amber-400 mt-2" />
