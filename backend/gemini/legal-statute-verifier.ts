@@ -170,6 +170,38 @@ export async function discoverApplicableLegalStatutes(
   }
 }
 
+
+export async function reviewLegalDocument(documentText: string): Promise<{ document: string; discovery: LegalStatuteDiscovery }> {
+  const reviewPrompt = `أنت الآن المراجع القانوني المستقل للمستند التالي بعد انتهاء مرحلة إعداده. هذه مهمة مراجعة لاحقة وليست إعادة صياغة من الصفر.
+
+استخدم Google Search للبحث عن النصوص التشريعية المصرية والأحكام القضائية ذات الصلة، ثم راجع المستند كله:
+- افحص كل إحالة قانونية موجودة: اسم القانون ورقم المادة والنص الحرفي ومدى انطباقها على الدفع والوقائع.
+- صحح أو استبدل المادة إذا ثبت الخطأ، وأضف السند الناقص فقط إذا تحققت من مصدره وصلته.
+- راجع كل حكم قضائي مذكور: لا تُبقِ رقماً أو تاريخاً أو مبدأ منسوباً لمحكمة ما لم يمكن التحقق من مصدره. لا تنشئ أحكاماً أو أرقام طعون أو تواريخ من عندك.
+- لا تخترع أو تحرّف أي قانون أو نص أو حكم. لا تعتبر ذاكرتك أو ملخصات نتائج البحث تحققاً. إذا تعذر التحقق، احذف الاقتباس أو الإحالة غير المثبتة، واذكر تعذر التحقق في تقرير المراجعة.
+- صحة المادة وحدها لا تكفي؛ اختبر شروط تطبيقها على الوقائع. لا تجعل غياب المستند دليلاً على عدم وقوع الواقعة، ولا تضف وقائع أو أسماء أو تواريخ أو مبالغ.
+- حافظ على طلبات المحامي، وبنية المستند، وجميع الوقائع والتفاصيل الصحيحة. لا تختصر المستند ولا تسقط أي جزء منه.
+- أزل أي علامات تقنية داخلية مثل [[AMIN_STRATEGY]] و[[AMIN_DOCUMENT]] من النسخة النهائية؟ لا، احتفظ بهذه العلامات كما هي إذا كانت موجودة كي يحافظ النظام على فصل الأقسام. لا تضف علامات جديدة.
+- أخرج المستند كاملاً بعد التصحيح، دون شرح خارج المستند ودون إظهار التفكير الداخلي. أضف في نهاية المستند تقريراً موجزاً بعنوان "تقرير المراجعة القانونية" يبين المواد التي صُححت أو أضيفت أو حذفت، والأحكام التي تم التحقق منها أو تعذر التحقق منها، مع روابط المصادر المتاحة. لا تدّعِ التحقق إذا لم يوجد مصدر مباشر.
+
+المستند المطلوب مراجعته:
+${documentText}`;
+  const response: any = await executeWithKeyRotation(async (ai, _key, model) => {
+    return ai.models.generateContent({
+      model,
+      contents: reviewPrompt,
+      config: { tools: [{ googleSearch: {} }], temperature: 0 },
+    });
+  }, GEMINI_MODELS, undefined, false, { deadlineAt: Date.now() + 180000 });
+  const candidate = response?.candidates?.[0] || response?.response?.candidates?.[0];
+  const groundingChunks = candidate?.groundingMetadata?.groundingChunks || response?.groundingMetadata?.groundingChunks || [];
+  const reviewed = String(response?.text || candidate?.content?.parts?.map((part: any) => part?.text || '').join('') || '').trim();
+  if (!reviewed || reviewed.length < Math.min(1000, documentText.length * 0.45)) {
+    throw new Error('لم تكتمل المراجعة القانونية أو كانت النتيجة أقصر من المستند الأصلي؛ احتُفظ بالمسودة ولم تُعتمد مراجعة ناقصة.');
+  }
+  return { document: reviewed, discovery: { text: reviewed, groundingChunks: Array.isArray(groundingChunks) ? groundingChunks : [] } };
+}
+
 export async function verifyLegalStatuteTexts(documentText: string, priorDiscovery?: LegalStatuteDiscovery): Promise<{ document: string; report: string }> {
   const documentMarker = '[[AMIN_DOCUMENT]]';
   const documentCloseMarker = '[[/AMIN_DOCUMENT]]';
