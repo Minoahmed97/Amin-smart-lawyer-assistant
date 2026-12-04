@@ -179,11 +179,22 @@ export async function verifyLegalStatuteTexts(documentText: string): Promise<{ d
   const trustedSources = sources.filter((source: any) => isTrustedLegalSource(source.url)).slice(0, 8);
   const sourcePages = (await Promise.all(trustedSources.map(async (source: any) => {
     try {
-      const response = await fetch(source.url, {
+      let response = await fetch(source.url, {
         headers: { 'User-Agent': 'Mozilla/5.0 (compatible; AminLegalStatuteVerifier/1.1)' },
         signal: AbortSignal.timeout(7000),
-        redirect: 'follow',
+        redirect: 'manual',
       });
+      if ([301, 302, 303, 307, 308].includes(response.status)) {
+        const location = response.headers.get('location');
+        if (!location) return null;
+        const redirectedUrl = new URL(location, source.url).toString();
+        if (!isTrustedLegalSource(redirectedUrl)) return null;
+        response = await fetch(redirectedUrl, {
+          headers: { 'User-Agent': 'Mozilla/5.0 (compatible; AminLegalStatuteVerifier/1.1)' },
+          signal: AbortSignal.timeout(7000),
+          redirect: 'manual',
+        });
+      }
       if (!response.ok || !isTrustedLegalSource(response.url || source.url)) return null;
       const contentType = response.headers.get('content-type') || '';
       const contentLength = Number(response.headers.get('content-length') || 0);
@@ -199,7 +210,7 @@ export async function verifyLegalStatuteTexts(documentText: string): Promise<{ d
         for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
           const page = await pdf.getPage(pageNumber);
           const content = await page.getTextContent();
-          pageTexts.push(content.items.map((item: any) => String(item?.str || '')).filter(Boolean).join(' '));
+          pageTexts.push(content.items.map((item: any) => String(item?.str || '')).filter(Boolean).join('\n'));
         }
         pageText = pageTexts.join('\n');
       } else if (/text\/html|text\/plain|application\/xhtml/i.test(contentType)) {
