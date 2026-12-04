@@ -57,20 +57,28 @@ export default async function handler(req: any, res: any) {
 
     limitBodyString(taskInputText, 900000, isDrafting ? 'وقائع الصياغة' : 'مذكرة الخصم');
     limitBodyString(vaultContext, 30000, 'سياق الخزانة');
-    limitBodyString(caseContext, 900000, 'ملف القضية');
+    // لا نفرض سقفاً محلياً قدره 900 ألف حرف على ملف القضية؛
+    // حد جسم الطلب العام مضبوط بالفعل عند 50MB في api/index.ts.
+    // نتحقق من بنية JSON فقط ونحتفظ بكامل محتوى الملف دون قص أو إسقاط.
     limitBodyString(caseAnalysisContext, 150000, 'سياق التحليل القانوني السابق');
     let caseContextText = '';
     if (typeof caseContext === 'string' && caseContext.trim()) {
+      let parsedCaseContext: any;
       try {
-        const parsedCaseContext = JSON.parse(caseContext);
-        if (!parsedCaseContext || typeof parsedCaseContext !== 'object' || Array.isArray(parsedCaseContext)) {
-          throw new Error('invalid case context');
-        }
-        caseContextText = JSON.stringify(parsedCaseContext);
-        caseContextText = await prepareLargeCaseContext(caseContextText);
+        parsedCaseContext = JSON.parse(caseContext);
       } catch {
-        return res.status(400).json({ error: 'بيانات ملف القضية المرسلة إلى التفنيد غير صالحة.' });
+        return res.status(400).json({
+          error: 'تعذر قراءة ملف القضية: بيانات JSON غير مكتملة أو غير سليمة. لم يتم حذف أي جزء من الملف.',
+          errorCode: 'INVALID_CASE_CONTEXT_JSON',
+        });
       }
+      if (!parsedCaseContext || typeof parsedCaseContext !== 'object' || Array.isArray(parsedCaseContext)) {
+        return res.status(400).json({
+          error: 'تركيب ملف القضية غير صحيح؛ المتوقع كائن بيانات للقضية.',
+          errorCode: 'INVALID_CASE_CONTEXT_SHAPE',
+        });
+      }
+      caseContextText = JSON.stringify(parsedCaseContext);
     }
 
     const legalIntelligenceReport = await prepareLegalIntelligenceReport(
