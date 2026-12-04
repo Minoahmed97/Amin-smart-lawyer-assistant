@@ -102,7 +102,7 @@ function findArticleText(pageText: string, article: string): string {
   for (const match of matches) {
     if (match.index === undefined) continue;
     const prefix = pageText.slice(Math.max(0, match.index - 80), match.index);
-    if (prefix.trim() && !/[\\n\\r]|[؛.]\\s*$/.test(prefix)) continue;
+    if (prefix.trim() && !/[\n\r]|[؛.]\s*$/.test(prefix)) continue;
     const remainder = pageText.slice(match.index, match.index + 7000);
     const nextArticle = remainder.slice(match[0].length).search(/(?:المادة|مادة)\s*(?:رقم\s*)?[0-9٠-٩]{1,4}(?![0-9٠-٩])/i);
     const segment = remainder.slice(0, nextArticle > 0 ? match[0].length + nextArticle : Math.min(remainder.length, 3500)).trim();
