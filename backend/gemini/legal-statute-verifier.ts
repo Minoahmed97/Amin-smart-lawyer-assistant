@@ -115,7 +115,6 @@ function findArticleText(pageText: string, article: string): string {
 async function searchGoogle(citations: StatuteCitation[], documentContext = '') {
   const list = citations.map((item, index) => \`\${index + 1}. المادة \${item.article} من \${item.law}\`).join('\n');
   const discoveryRequest = \`حلل موضوع النزاع الوارد أدناه، وابحث فعلياً باستخدام Google Search عن مواد التشريع المصري المنطبقة عليه. لا تكتف بالمبادئ العامة ولا تطلب من المستخدم أرقام المواد. اختر المواد ذات الصلة المباشرة فقط، وحدد اسم القانون ورقم كل مادة، وانقل النص الحرفي الكامل كما يظهر في المصدر المنشور. لا تعتمد على الذاكرة أو مقتطفات البحث وحدها، ولا تخترع نصاً أو رقماً. أخرج كل مادة بهذا الشكل الحرفي: المادة (رقمها) من القانون (اسمه): «النص الحرفي الكامل». لا تدرج مادة لم تجد لها مصدراً منشوراً يمكن الرجوع إليه.\n\nموضوع النزاع والمستند: \${documentContext.slice(0, 14000)}\`;
-  const verificationRequest = \`استخدم بحث Google للعثور على النص الكامل المنشور لمواد القوانين المصرية التالية. لا تعتمد على ذاكرتك. أعد نتائج البحث ومصادرها فقط، ولا تخمّن نصاً.\n\${list}\`;
   return executeWithKeyRotation(async (ai, _key, model) => {
     const response: any = await ai.models.generateContent({
       model,
