@@ -8,6 +8,7 @@ import deconstructHandler from './deconstruct.ts';
 import qualifyHandler from './qualify.ts';
 import refineHandler from './refine.ts';
 import chatHandler from './chat.ts';
+import { verifyLegalStatuteTexts } from './legal-statute-verifier.ts';
 import ocrHandler from '../ocr.ts';
 import { validateBase64Payload, limitBodyString } from '../security.ts';
 
@@ -857,6 +858,19 @@ async function processJob(jobId: string, userId: string, token: string, taskType
     // Persist the complete response in the same durable job record for polling clients.
     if (!fullText.trim() && taskType === 'legal-chat' && fakeRes.statusCode < 400 && typeof handlerJson?.result === 'string' && handlerJson.result.trim()) {
       fullText = JSON.stringify(handlerJson);
+    }
+
+    // Verify statute quotations only after a complete legal drafting/deconstruction result.
+    // This is a separate Google-grounded audit; it does not change Gemini generation or key rotation.
+    if (['counter-brief', 'deconstruct'].includes(taskType) && fakeRes.statusCode < 400 && !streamError && fullText.trim()) {
+      try {
+        const verification = await verifyLegalStatuteTexts(fullText);
+        fullText = verification.document + (verification.report
+          ? `\n\n[[AMIN_STATUTE_VERIFICATION_REPORT]]${verification.report}[[/AMIN_STATUTE_VERIFICATION_REPORT]]`
+          : '');
+      } catch (verificationError: any) {
+        console.warn('Legal statute verification could not complete:', safeDiagnosticMessage(verificationError?.message || verificationError));
+      }
     }
 
     if (fakeRes.statusCode >= 400 || streamError || !fullText.trim()) {
