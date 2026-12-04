@@ -178,9 +178,20 @@ ${vaultContext || ''}
       ? legalIntelligenceReport + '\\n\\n' + [facts, defenses, requests, customInstructions, caseAnalysisContext, caseContextText, vaultContext].filter((source) => typeof source === 'string' && source.length > 0).reduce((currentPrompt, source) => currentPrompt.replaceAll(source, ''), draftingPrompt)
       : deconstructPrompt.replace(opponentBriefText, () => legalIntelligenceReport).replace(caseContextText, '');
 
+    // One centralized source-verification gate for drafting, deconstruction, and reply.
+    // It adds no Gemini request and does not alter connection, key rotation, or continuation behavior.
+    const sourceVerificationGate = `[بوابة التحقق الواحدة من مصدر الوقائع — إلزامية قبل إخراج النتيجة]
+هذه البوابة تحكم كل فقرة واقعية في التفنيد والرد والصياغة:
+1) المصدر الوحيد لإثبات الوقائع هو النصوص الأصلية الخاصة بالقضية الحالية والمعلومات الصريحة التي أدخلها المحامي في الطلب. التحليل السابق ناتج مساعد للمراجعة وليس دليلاً مستقلاً، وخزانة المحامي مرجع للأسلوب والبنية فقط.
+2) قبل إخراج كل جملة تتضمن اسماً أو صفة أو تاريخاً أو مبلغاً أو رقماً أو مكاناً أو تسليماً أو سداداً أو توقيعاً أو مسؤولية أو سبباً أو إجراءً، طابقها مع موضع محدد في مصدر أصلي. إذا لم تجد سنداً مباشراً، احذف التفصيل أو انسبه بوضوح إلى صاحبه أو صنفه «مسألة تحتاج إلى تحقق»؛ لا تستكمله بالاستنتاج.
+3) لا تحوّل القرينة إلى واقعة قطعية: وجود إذن توريد لا يثبت وحده التسليم النهائي أو المطابقة أو التركيب أو التشغيل؛ التوقيع لا يثبت التفويض دون سند؛ الشيك لا يثبت صرفه؛ الفاتورة لا تثبت اعتمادها أو سدادها؛ وعدم وجود محضر أو مستند في الملف لا يثبت عدم وقوع الواقعة.
+4) لا تنسب التأخير أو عدم الجاهزية أو عدم التنفيذ إلى طرف بعينه، ولا تقرر الإخلال أو الفسخ أو استحقاق التعويض أو الشرط الجزائي أو بقاء المعدات في حيازة طرف، إلا إذا كان النص التعاقدي والمستند المحدد يثبتان عناصر هذا الاستنتاج. وإلا اذكر ما ثبت فقط وما يلزم للتحقق.
+5) افصل دائماً بين: (ثابت بنص مصدر)، (ادعاء منسوب لقائله)، (استنتاج تؤيده قرائن محددة مع بيان حدوده)، و(مسألة غير محسومة تحتاج تحققاً). لا ترفع درجة اليقين عما تسمح به الأوراق.
+6) حافظ على الوقائع الجوهرية والتسلسل الزمني والأرقام ذات الأثر، لكن لا تحوّل قائمة المؤشرات الآلية إلى وقائع ولا تكرر التفاصيل غير المؤثرة. لا تسقط واقعة جوهرية لمجرد أنها لا تخدم موقف الموكل.
+7) أجرِ مراجعة مصدرية نهائية لكل فقرة: هل يمكن تحديد المستند أو النص الذي يسند كل تفصيل واقعي؟ هل تجاوزت دلالة المستند؟ هل أضفت اسماً أو تاريخاً أو مكاناً أو علاقة سببية أو نتيجة قانونية غير ثابتة؟ صحح ذلك قبل الإخراج. لا تعرض سلسلة التفكير الداخلية؛ أخرج النتيجة القانونية المطلوبة فقط.`;
     const finalPrompt = taskMode === 'reply'
       ? `${prompt}\n\n[تعليمات حاسمة لوضع الرد على المستندات]\nأخرج توصية موجزة داخل [[AMIN_STRATEGY]] ثم مستند الرد القضائي فقط داخل [[AMIN_DOCUMENT]]. لا تخرج تقرير التفنيد أو تحليلًا مطولًا أو قائمة نقاط تحليلية مستقلة. اجعل متن المستند هو الرد القانوني المقابل، مع معالجة ما يلزم من ادعاءات الخصم داخل صياغة الرد، والالتزام بالوقائع والأدلة والطلبات المحددة.`
-      : prompt;
+      : prompt;\n\n    const verifiedFinalPrompt = `${finalPrompt}\\n\\n${sourceVerificationGate}`;
 
     if (body?.stream === true) {
       res.statusCode = 200;
@@ -210,7 +221,7 @@ ${vaultContext || ''}
       try {
         // Forward actual model chunks as they arrive. The generator keeps
         // handling continuation internally while the client sees live output.
-        await generateDeepLegalResponse(finalPrompt, writeChunk, { resumeText: typeof body?._resumePartialText === 'string' ? body._resumePartialText : '' });
+        await generateDeepLegalResponse(verifiedFinalPrompt, writeChunk, { resumeText: typeof body?._resumePartialText === 'string' ? body._resumePartialText : '' });
         if (!streamedAny) throw new Error('لم تُنتج خدمة الذكاء الاصطناعي نتيجة صالحة.');
         await consumeOperation(req, 'gemini-operation');
         res.write(JSON.stringify({ type: 'done' }) + '\n');
@@ -226,7 +237,7 @@ ${vaultContext || ''}
       }
     }
 
-    const resultText = await generateDeepLegalResponse(finalPrompt);
+    const resultText = await generateDeepLegalResponse(verifiedFinalPrompt);
     if (!resultText.trim()) throw new Error('لم تُنتج خدمة الذكاء الاصطناعي نتيجة صالحة.');
     const usage = await consumeOperation(req, 'gemini-operation');
     return res.json({ result: resultText, remainingCredits: usage.remainingCredits, trialRemaining: usage.trialRemaining });
