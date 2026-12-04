@@ -34,7 +34,8 @@ function extractStatuteCitations(documentText: string): StatuteCitation[] {
   for (const match of documentText.matchAll(pattern)) {
     const index = match.index || 0;
     const paragraph = documentText.slice(Math.max(0, index - 300), Math.min(documentText.length, index + 1400));
-    const law = String(match[2] || match[3] || '').trim().replace(/[،؛.]+$/, '');
+    const rawLaw = String(match[2] || match[3] || '').split(/(?:على أن|على أنه|الذي|التي|بشأن|وينص|ونصت|تنص|حيث|ومفاده)/i)[0].trim().replace(/[،؛.\"»]+$/, '');
+    const law = `${match[2] ? 'القانون' : 'قانون'} ${rawLaw}`.trim();
     const article = toAsciiDigits(String(match[1] || '').trim());
     const citationOffset = Math.min(300, index);
     const quotedTexts = [...paragraph.matchAll(/[«“"]([^»”"]{20,1800})[»”"]/g)]
