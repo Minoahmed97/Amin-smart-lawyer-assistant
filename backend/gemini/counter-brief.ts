@@ -43,14 +43,15 @@ function mergeContinuation(previous: string, next: string): string {
   return next;
 }
 
-export async function generateDeepLegalResponse( prompt: string, onChunk?: (text: string) => void, options: { resumeText?: string; resumeGeminiKey?: string; resumeGeminiModel?: string; continuationContext?: string; deadlineAt?: number } = {}, ): Promise<string> {
+export async function generateDeepLegalResponse( prompt: string, onChunk?: (text: string) => void, options: { legalResearch?: boolean; resumeText?: string; resumeGeminiKey?: string; resumeGeminiModel?: string; continuationContext?: string; deadlineAt?: number } = {}, ): Promise<string> {
   // Performance-critical path: the previous implementation generated a full
   // hidden audit response and then sent a second full generation request for
   // the final answer. That doubled model latency and was especially noticeable
   // on long legal documents. The system instruction already requires internal
   // verification, so perform the review inside a single generation request.
   const completionMarker = '[[AMIN_STREAM_COMPLETE_9F7C2A]]';
-  const optimizedPrompt = `${prompt} [تعليمات كفاءة الإخراج] أنجز المطلوب في طلب توليد واحد قدر الإمكان. لا تكرر التحليل أو تعيد صياغة الفكرة نفسها في أكثر من موضع، ولا تضف مقدمات أو خاتمات إنشائية أو عناوين مكررة. اجعل كل فقرة تضيف حجة أو واقعة أو تطبيقاً أو طلباً جديداً، مع الحفاظ على جميع النقاط القانونية الجوهرية وعدم اختصار ما يؤثر في النتيجة. راجع الوقائع والطلبات ومخاطر الاختلاق داخلياً مراجعة مركزة، ولا تعرض خطوات التفكير. أخرج المستند المطلوب مباشرة. [علامة اكتمال داخلية إلزامية] بعد إتمام جميع أجزاء النتيجة المطلوبة بالكامل، وفي آخر النص فقط، أضف هذه العلامة حرفياً: ${completionMarker}. لا تضف العلامة قبل اكتمال المستند. لا تشرح العلامة ولا تجعلها جزءاً من المحتوى القانوني.`;
+  const researchInstruction = options.legalResearch ? '\n\n[بحث قانوني موثق إلزامي] استخدم أداة البحث المتاحة للبحث عن المصادر المصرية الأولية والرسمية ذات الصلة بالمهمة الحالية. أعط الأولوية لمواقع الجهات الرسمية والتشريعات المنشورة والأحكام المنشورة من مصادر قضائية موثوقة. لا تعتبر مقتطف نتيجة البحث نصاً كاملاً للحكم أو القانون. لا تذكر إلا ما تدعمه المصادر التي وصلت إليها فعلاً، وأدرج روابط مباشرة للمصادر بجوار الادعاءات القانونية المستندة إليها. إذا لم تجد مصدراً موثوقاً أو تعذر التحقق من نص أو رقم حكم أو طعن، فصرح بذلك ولا تختلقه. افصل بوضوح بين النص الرسمي، والشرح، والاستنتاج القانوني.\n' : '';
+  const optimizedPrompt = `${prompt}${researchInstruction} [تعليمات كفاءة الإخراج] أنجز المطلوب في طلب توليد واحد قدر الإمكان. لا تكرر التحليل أو تعيد صياغة الفكرة نفسها في أكثر من موضع، ولا تضف مقدمات أو خاتمات إنشائية أو عناوين مكررة. اجعل كل فقرة تضيف حجة أو واقعة أو تطبيقاً أو طلباً جديداً، مع الحفاظ على جميع النقاط القانونية الجوهرية وعدم اختصار ما يؤثر في النتيجة. راجع الوقائع والطلبات ومخاطر الاختلاق داخلياً مراجعة مركزة، ولا تعرض خطوات التفكير. أخرج المستند المطلوب مباشرة. [علامة اكتمال داخلية إلزامية] بعد إتمام جميع أجزاء النتيجة المطلوبة بالكامل، وفي آخر النص فقط، أضف هذه العلامة حرفياً: ${completionMarker}. لا تضف العلامة قبل اكتمال المستند. لا تشرح العلامة ولا تجعلها جزءاً من المحتوى القانوني.`;
 
   const maxContinuations = 8;
   // Keep the last successful Gemini connection preferred while continuing this document.
@@ -88,6 +89,7 @@ export async function generateDeepLegalResponse( prompt: string, onChunk?: (text
         await executeWithKeyRotationStream(async (ai, key, model) => {
           activePair = `${key}::${model}`;
           activePairLabel = `Gemini / ${model}`;
+          const providerSearchEnabled = options.legalResearch && process.env.GEMINI_ENABLE_GOOGLE_SEARCH === 'true';
 
           await logDraftingPromptTokens(ai, model, segmentPrompt, continuationCount, accumulatedText.length);
           return (async function* () {
@@ -100,6 +102,7 @@ export async function generateDeepLegalResponse( prompt: string, onChunk?: (text
                 systemInstruction: EGYPTIAN_LEGAL_SYSTEM_INSTRUCTION,
                 temperature: 0.15,
                 maxOutputTokens: 4096,
+                ...(providerSearchEnabled ? { tools: [{ googleSearch: {} }] } : {}),
                 thinkingConfig: { thinkingLevel: 'low' },
               },
             });
@@ -248,6 +251,7 @@ export async function generateDeepLegalResponse( prompt: string, onChunk?: (text
       segmentResult = await executeWithKeyRotation(async (ai, key, model) => {
         activePair = `${key}::${model}`;
         activePairLabel = `Gemini / ${model}`;
+        const providerSearchEnabled = options.legalResearch && process.env.GEMINI_ENABLE_GOOGLE_SEARCH === 'true';
         await logDraftingPromptTokens(ai, model, segmentPrompt, continuationCount, accumulatedText.length);
         const response = await ai.models.generateContent({
           model,
@@ -256,6 +260,7 @@ export async function generateDeepLegalResponse( prompt: string, onChunk?: (text
             systemInstruction: EGYPTIAN_LEGAL_SYSTEM_INSTRUCTION,
             temperature: 0.15,
             maxOutputTokens: 4096,
+            ...(providerSearchEnabled ? { tools: [{ googleSearch: {} }] } : {}),
           },
         });
         const rawText = typeof response.text === 'string' ? response.text : '';
@@ -436,10 +441,13 @@ export default async function handler(req: any, res: any) {
     const draftingRequestsContext = '';
     const draftingInstructionsContext = '';
     const draftingAnalysisDeadline = Date.now() + 270000;
+
+    const legalResearch = /(?:بحث\s+(?:قانوني|عن|في)|تحقق\s+(?:من|من صحة)|مصادر\s+(?:رسمية|موثوقة)|أحكام\s+(?:النقض|الإدارية العليا)|المحكمة\s+الإدارية\s+العليا|رقم\s+طعن|رقم\s+الطعن|مبدأ\s+قضائي|سابقة\s+قضائية|نص\s+المادة|المادة\s+رقم|قانون\s+رقم|آخر\s+تعديل|أحدث\s+تعديل)/i.test([facts, defenses, requests, customInstructions].filter(Boolean).join(' '));
+
     const legalReasoningProtocol = `[بروتوكول الاستدلال القانوني والتطبيق — إلزامي لكل دفع جوهري]
 لا تكتفِ بذكر القاعدة القانونية أو رقم المادة أو استخدام عبارات إنشائية مثل «استقر القانون» و«من المقرر» و«مما يتعين معه». لا يُعد الدفع مؤسساً قانوناً إلا إذا أوضحت في سياقه، بصورة مترابطة ومحددة:
 1) المسألة القانونية محل البحث: ما السؤال القانوني المحدد الذي يتعين حسمه؟
-2) القاعدة القانونية: ما الحكم الذي يقرره النص أو المبدأ؟ اذكر التشريع ورقم المادة فقط إذا كانا محددين من مصدر متاح وموثوق في سياق المهمة. لا تخترع رقماً أو نصاً، ولا تعتبر ورود المادة في مذكرة سابقة أو نموذج أسلوبي وحده دليلاً على صحة النص. إذا تعذر التحقق، اشرح القاعدة بالقدر المتيقن وصرّح بأن رقم المادة أو النص يحتاج إلى تحقق.
+2) القاعدة القانونية: ما الحكم الذي يقرره النص أو المبدأ؟ اذكر التشريع ورقم المادة فقط إذا كانا محددين من مصدر متاح وموثوق في سياق المهمة. لا تخترع رقماً أو نصاً، ولا تعتبر نتيجة البحث الأولي وحدها إثباتاً لصحة النص. إذا تعذر التحقق، اشرح القاعدة بالقدر المتيقن وصرّح بأن رقم المادة أو النص يحتاج إلى تحقق.
 3) شروط التطبيق: فكك القاعدة إلى شروطها وعناصرها القانونية اللازمة، ولا تختزلها في عنوان الدفع أو نتيجته.
 4) تنزيل القاعدة على القضية: اربط كل شرط بواقعة محددة من ملف القضية، وبيّن مصدر الواقعة أو المستند الذي يسندها، وما الذي يثبته تحديداً وما لا يثبته. صنّف كل عنصر بوضوح: ثابت، مدعى به، مستنتج، أو غير متاح/يحتاج إلى إثبات. لا تستبدل غياب المستند بإثبات عدم وقوع الواقعة.
 5) اختبار التطبيق والرد المقابل: افحص ما إذا كانت الشروط جميعاً متحققة، وما أقوى رد يمكن أن يتمسك به الخصم، وما أثر أي شرط غير ثابت أو واقعة ناقصة. لا تعرض دفعاً احتمالياً كأنه دفع ثابت.
@@ -528,7 +536,7 @@ ${legalReasoningProtocol}
       try {
         // Forward actual model chunks as they arrive. The generator keeps
         // handling continuation internally while the client sees live output.
-        await generateDeepLegalResponse(prompt, writeChunk, { resumeText: typeof _resumePartialText === 'string' ? _resumePartialText : '', continuationContext, deadlineAt: draftingAnalysisDeadline });
+        await generateDeepLegalResponse(prompt, writeChunk, { legalResearch, resumeText: typeof _resumePartialText === 'string' ? _resumePartialText : '', continuationContext, deadlineAt: draftingAnalysisDeadline });
         if (!streamedAny) throw new Error('لم تُنتج خدمة الذكاء الاصطناعي نتيجة صالحة.');
         await consumeOperation(req, 'gemini-operation');
         res.write(JSON.stringify({ type: 'done' }) + '\n');
@@ -544,7 +552,7 @@ ${legalReasoningProtocol}
       }
     }
 
-    const resultText = await generateDeepLegalResponse(prompt, undefined, { resumeText: typeof _resumePartialText === 'string' ? _resumePartialText : '', continuationContext, deadlineAt: draftingAnalysisDeadline });
+    const resultText = await generateDeepLegalResponse(prompt, undefined, { legalResearch, resumeText: typeof _resumePartialText === 'string' ? _resumePartialText : '', continuationContext, deadlineAt: draftingAnalysisDeadline });
     if (!resultText.trim()) throw new Error('لم تُنتج خدمة الذكاء الاصطناعي نتيجة صالحة.');
     const usage = await consumeOperation(req, 'gemini-operation');
     return res.json({ result: resultText, remainingCredits: usage.remainingCredits, trialRemaining: usage.trialRemaining });
