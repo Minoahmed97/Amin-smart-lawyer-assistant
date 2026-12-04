@@ -17,9 +17,9 @@ export default async function handler(req: any, res: any) {
       return res.status(400).json({ error: 'يلزم إرسال مصادر الوقائع والنص الناتج للمراجعة.' });
     }
     for (const source of sources) {
-      limitBodyString(source?.text, 2_000_000, 'مصدر الوقائع');
+      limitBodyString(source?.text, 20_000_000, 'مصدر الوقائع');
     }
-    limitBodyString(generatedText, 2_000_000, 'النص الناتج');
+    limitBodyString(generatedText, 20_000_000, 'النص الناتج');
     const audit = auditFactCompleteness(sources, generatedText);
     return res.status(200).json({
       ...audit,
