@@ -27,6 +27,7 @@ import geminiOcrHandler from '../backend/gemini/ocr.ts';
 import ocrHandler from '../backend/ocr.ts';
 import authHandler from '../backend/auth-api.ts';
 import legalCasesHandler from '../backend/legalCases.ts';
+import legalFactsAuditHandler from '../backend/legalFactsAudit.ts';
 
 export const config = {
   api: {
@@ -50,6 +51,7 @@ const ROUTES: Record<string, Handler> = {
   '/auth/admin-balance': authHandler,
   '/auth/admin-delete-account': authHandler,
   '/cases': legalCasesHandler,
+  '/legal/facts-audit': legalFactsAuditHandler,
   '/reviews': reviewsHandler,
   '/broadcast': broadcastHandler,
 
