@@ -1,0 +1,210 @@
+import { executeWithKeyRotation, GEMINI_MODELS } from '../keyRotation.ts';
+
+type StatuteCitation = {
+  law: string;
+  article: string;
+  paragraph: string;
+  quotedTexts: string[];
+};
+
+type VerificationResult = {
+  law: string;
+  article: string;
+  status: 'verified' | 'mismatch' | 'unverified';
+  citedTexts: string[];
+  sourceText: string;
+  sourceUrl: string;
+  sourceLabel: string;
+  reason: string;
+};
+
+const normalizeArabic = (value: string) => String(value || '')
+  .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+  .replace(/[أإآ]/g, 'ا')
+  .replace(/ى/g, 'ي')
+  .replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
+  .replace(/[\s،؛:,.()[\]{}«»"'ـ]/g, '')
+  .toLowerCase();
+
+const toAsciiDigits = (value: string) => String(value || '').replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+
+function extractStatuteCitations(documentText: string): StatuteCitation[] {
+  const rows: StatuteCitation[] = [];
+  const pattern = /(?:المادة|مادة)\s*(?:رقم\s*)?([0-9٠-٩]{1,4}(?:\s*(?:مكرر|مضافة|معدلة))?)\s*(?:من\s*)?(?:القانون\s*(?:رقم\s*)?([^\n،؛.]{3,100})|من\s+قانون\s+([^\n،؛.]{3,100}))/giu;
+  for (const match of documentText.matchAll(pattern)) {
+    const index = match.index || 0;
+    const before = documentText.slice(Math.max(0, index - 1000), index);
+    const after = documentText.slice(index, Math.min(documentText.length, index + 1800));
+    const paragraph = (before + after).split(/\n\s*\n/).slice(-2).join('\n');
+    const law = String(match[2] || match[3] || '').trim().replace(/[،؛.]+$/, '');
+    const article = toAsciiDigits(String(match[1] || '').trim());
+    const quotedTexts = [...paragraph.matchAll(/[«“"]([^»”"]{20,1800})[»”"]/g)]
+      .map(item => item[1].trim())
+      .filter(Boolean);
+    const key = law.toLowerCase() + '|' + article;
+    if (!rows.some(row => row.law.toLowerCase() + '|' + row.article === key)) {
+      rows.push({ law, article, paragraph, quotedTexts });
+    } else {
+      const existing = rows.find(row => row.law.toLowerCase() + '|' + row.article === key)!;
+      existing.quotedTexts.push(...quotedTexts.filter(q => !existing.quotedTexts.includes(q)));
+    }
+  }
+  return rows.slice(0, 12);
+}
+
+function htmlToText(html: string): string {
+  return html
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<(?:br|\/p|\/div|\/li|\/tr|\/h[1-6])\b[^>]*>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;|&#160;/gi, ' ')
+    .replace(/&quot;|&#34;/gi, '"')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n\s*\n+/g, '\n')
+    .trim();
+}
+
+function isTrustedLegalSource(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return host === 'idsc.gov.eg' || host.endsWith('.idsc.gov.eg') ||
+      host === 'gov.eg' || host.endsWith('.gov.eg') ||
+      host === 'cc.gov.eg' || host.endsWith('.cc.gov.eg') ||
+      host === 'manshurat.org' || host.endsWith('.manshurat.org');
+  } catch {
+    return false;
+  }
+}
+
+function findArticleText(pageText: string, article: string): string {
+  const escaped = article.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const marker = new RegExp('(?:المادة|مادة)\\s*(?:رقم\\s*)?' + escaped + '(?![0-9٠-٩])', 'i');
+  const match = marker.exec(pageText);
+  if (!match || match.index === undefined) return '';
+  const start = match.index;
+  const remainder = pageText.slice(start, start + 7000);
+  const next = remainder.slice(match[0].length).search(/(?:المادة|مادة)\s*(?:رقم\s*)?[0-9٠-٩]{1,4}(?![0-9٠-٩])/i);
+  return remainder.slice(0, next > 0 ? match[0].length + next : Math.min(remainder.length, 3500)).trim();
+}
+
+async function searchGoogle(citations: StatuteCitation[]) {
+  const list = citations.map((item, index) => `${index + 1}. المادة ${item.article} من ${item.law}`).join('\n');
+  return executeWithKeyRotation(async (ai, _key, model) => {
+    const response: any = await ai.models.generateContent({
+      model,
+      contents: `استخدم بحث Google للعثور على النص الكامل المنشور لمواد القوانين المصرية التالية. لا تعتمد على ذاكرتك. أعد نتائج البحث ومصادرها فقط، ولا تخمّن نصاً.\n${list}`,
+      config: { tools: [{ googleSearch: {} }], temperature: 0 },
+    });
+    return response;
+  }, GEMINI_MODELS, undefined, false, { deadlineAt: Date.now() + 45000 });
+}
+
+export async function verifyLegalStatuteTexts(documentText: string): Promise<{ document: string; report: string }> {
+  const citations = extractStatuteCitations(documentText);
+  if (!citations.length) return { document: documentText, report: '' };
+
+  let chunks: any[] = [];
+  let searchFailure = '';
+  try {
+    const response: any = await searchGoogle(citations);
+    const candidate = response?.candidates?.[0] || response?.response?.candidates?.[0];
+    chunks = candidate?.groundingMetadata?.groundingChunks || response?.groundingMetadata?.groundingChunks || [];
+  } catch (error: any) {
+    searchFailure = String(error?.message || 'تعذر تنفيذ بحث Google.');
+  }
+
+  const sources = chunks.map((chunk: any) => ({
+    url: String(chunk?.web?.uri || chunk?.retrievedContext?.uri || ''),
+    title: String(chunk?.web?.title || chunk?.retrievedContext?.title || 'مصدر بحث Google'),
+  })).filter((source: any) => /^https?:\/\//i.test(source.url));
+
+  const results: VerificationResult[] = [];
+  for (const citation of citations) {
+    const candidateSources = sources.filter((source: any) => isTrustedLegalSource(source.url)).slice(0, 4);
+    let matchedSource: any = null;
+    let sourceText = '';
+    let articleText = '';
+    for (const source of candidateSources) {
+      try {
+        const response = await fetch(source.url, {
+          headers: { 'User-Agent': 'Mozilla/5.0 (compatible; AminLegalStatuteVerifier/1.0)' },
+          signal: AbortSignal.timeout(9000),
+          redirect: 'follow',
+        });
+        if (!response.ok) continue;
+        const contentType = response.headers.get('content-type') || '';
+        if (!/text\/html|text\/plain|application\/xhtml/i.test(contentType)) continue;
+        const html = await response.text();
+        if (html.length > 2_000_000) continue;
+        const pageText = htmlToText(html);
+        const found = findArticleText(pageText, citation.article);
+        if (found.length > 80) {
+          matchedSource = source;
+          sourceText = pageText;
+          articleText = found;
+          break;
+        }
+      } catch {
+        // A failed or blocked source is not evidence of a successful verification.
+      }
+    }
+
+    if (!matchedSource || !articleText) {
+      results.push({
+        law: citation.law, article: citation.article, status: 'unverified',
+        citedTexts: citation.quotedTexts, sourceText: '', sourceUrl: '', sourceLabel: '',
+        reason: searchFailure || (candidateSources.length
+          ? 'لم يمكن الوصول إلى نص المادة كاملاً في مصدر قانوني موثوق قابل للمقارنة.'
+          : 'لم يعثر بحث Google على مصدر قانوني موثوق يعرض نص المادة كاملاً.'),
+      });
+      continue;
+    }
+
+    const comparableQuotes = citation.quotedTexts.filter(quote => normalizeArabic(articleText).includes(normalizeArabic(quote)));
+    const status: VerificationResult['status'] = citation.quotedTexts.length && comparableQuotes.length === citation.quotedTexts.length
+      ? 'verified'
+      : citation.quotedTexts.length ? 'mismatch' : 'unverified';
+    results.push({
+      law: citation.law, article: citation.article, status,
+      citedTexts: citation.quotedTexts, sourceText: articleText.slice(0, 3200),
+      sourceUrl: matchedSource.url, sourceLabel: matchedSource.title,
+      reason: status === 'verified'
+        ? 'تم العثور على نص المادة في مصدر قانوني موثوق، ومطابقة الاقتباس الوارد في المستند معه بعد تطبيع المسافات وعلامات الترقيم.'
+        : status === 'mismatch'
+          ? 'نص الاقتباس الوارد في المستند لا يطابق النص المستخرج من المصدر.'
+          : 'عُثر على نص المادة، لكن المستند لا يتضمن اقتباساً حرفياً واضحاً يمكن مقارنته؛ لذلك لم تُمنح حالة التحقق.',
+    });
+  }
+
+  let safeDocument = documentText;
+  for (const result of results) {
+    if (result.status === 'verified') continue;
+    for (const quote of result.citedTexts) {
+      if (quote.length >= 20) safeDocument = safeDocument.replace(quote, `[حُجب الاقتباس المنسوب إلى المادة ${result.article} من ${result.law} لعدم ثبوت مطابقته لمصدر موثوق]`);
+    }
+  }
+
+  const statusLabel = (status: VerificationResult['status']) =>
+    status === 'verified' ? 'تم التحقق من النص' : status === 'mismatch' ? 'النص غير مطابق' : 'لم يتم التحقق';
+  const report = [
+    '',
+    '## تقرير التحقق من نصوص مواد القوانين',
+    'هذا التقرير يراجع الاقتباسات النصية للمواد القانونية فقط. لا يمثل حكماً بصحة التفسير أو انطباق المادة على الواقعة.',
+    ...results.map((item, index) => [
+      `### ${index + 1}. المادة ${item.article} — ${item.law}`,
+      `**الحالة:** ${statusLabel(item.status)}`,
+      `**السبب:** ${item.reason}`,
+      ...(item.citedTexts.length ? [`**النص الوارد في المستند:** ${item.citedTexts.join(' / ')}`] : ['**النص الوارد في المستند:** لا يوجد اقتباس حرفي محدد للمقارنة.']),
+      ...(item.sourceText ? [`**النص المستخرج من المصدر:** ${item.sourceText}`] : []),
+      ...(item.sourceUrl ? [`**المصدر:** [${item.sourceLabel}](${item.sourceUrl})`] : []),
+    ].join('\n')),
+  ].join('\n\n');
+
+  return { document: safeDocument, report };
+}
