@@ -223,8 +223,8 @@ export async function verifyLegalStatuteTexts(documentText: string, priorDiscove
     searchFailure = String(discovery.error || '');
     const discoveredCitations = extractStatuteCitations(discoveryText);
     if (discoveredCitations.length) {
-      legalDocumentText += '\n\nالأسانيد القانونية المستخرجة بالبحث للتحقق من نصوصها:\n' + discoveryText;
-      citations = extractStatuteCitations(legalDocumentText);
+      const known = new Set(citations.map(item => `${item.law.toLowerCase()}|${item.article}`));
+      citations.push(...discoveredCitations.filter(item => !known.has(`${item.law.toLowerCase()}|${item.article}`)));
     }
   } catch {
     searchFailure = 'تعذر تنفيذ بحث Google عن المواد القانونية أو الوصول إلى نتائج التحقق.';
