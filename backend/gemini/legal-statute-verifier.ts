@@ -95,14 +95,18 @@ function sourceMatchesLaw(pageText: string, law: string): boolean {
 }
 
 function findArticleText(pageText: string, article: string): string {
-  const escaped = article.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const marker = new RegExp('(?:المادة|مادة)\\s*(?:رقم\\s*)?' + escaped + '(?![0-9٠-٩])', 'i');
-  const match = marker.exec(pageText);
-  if (!match || match.index === undefined) return '';
-  const start = match.index;
-  const remainder = pageText.slice(start, start + 7000);
-  const next = remainder.slice(match[0].length).search(/(?:المادة|مادة)\s*(?:رقم\s*)?[0-9٠-٩]{1,4}(?![0-9٠-٩])/i);
-  return remainder.slice(0, next > 0 ? match[0].length + next : Math.min(remainder.length, 3500)).trim();
+  const escaped = article.replace(/[.*+?^${}()|[\\]\\]/g, '\\\\$&');
+  const marker = new RegExp('(?:المادة|مادة)\\\\s*(?:رقم\\\\s*)?' + escaped + '(?![0-9٠-٩])', 'gi');
+  const matches = [...pageText.matchAll(marker)];
+  let best = '';
+  for (const match of matches) {
+    if (match.index === undefined) continue;
+    const remainder = pageText.slice(match.index, match.index + 7000);
+    const nextArticle = remainder.slice(match[0].length).search(/(?:المادة|مادة)\\s*(?:رقم\\s*)?[0-9٠-٩]{1,4}(?![0-9٠-٩])/i);
+    const segment = remainder.slice(0, nextArticle > 0 ? match[0].length + nextArticle : Math.min(remainder.length, 3500)).trim();
+    if (segment.length > best.length) best = segment;
+  }
+  return best;
 }
 
 async function searchGoogle(citations: StatuteCitation[]) {
