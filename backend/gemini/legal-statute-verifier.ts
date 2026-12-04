@@ -96,7 +96,7 @@ function sourceMatchesLaw(pageText: string, law: string): boolean {
 }
 
 function findArticleText(pageText: string, article: string): string {
-  const marker = new RegExp('(?:المادة|مادة)\\s*(?:رقم\\s*)?' + article + '(?![0-9٠-٩])', 'gi');
+  const marker = new RegExp('(?:المادة|مادة)\\s*(?:رقم\\s*)?\\(?\\s*' + article + '\\s*\\)?(?![0-9٠-٩])', 'gi');
   const matches = [...pageText.matchAll(marker)];
   let best = '';
   for (const match of matches) {
