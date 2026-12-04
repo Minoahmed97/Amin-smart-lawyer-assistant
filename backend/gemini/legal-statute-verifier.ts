@@ -190,21 +190,8 @@ export async function verifyLegalStatuteTexts(documentText: string): Promise<{ d
     }
   }
 
-  const statusLabel = (status: VerificationResult['status']) =>
-    status === 'verified' ? 'تم التحقق من النص' : status === 'mismatch' ? 'النص غير مطابق' : 'لم يتم التحقق';
-  const report = [
-    '',
-    '## تقرير التحقق من نصوص مواد القوانين',
-    'هذا التقرير يراجع الاقتباسات النصية للمواد القانونية فقط. لا يمثل حكماً بصحة التفسير أو انطباق المادة على الواقعة.',
-    ...results.map((item, index) => [
-      `### ${index + 1}. المادة ${item.article} — ${item.law}`,
-      `**الحالة:** ${statusLabel(item.status)}`,
-      `**السبب:** ${item.reason}`,
-      ...(item.citedTexts.length ? [`**النص الوارد في المستند:** ${item.citedTexts.join(' / ')}`] : ['**النص الوارد في المستند:** لا يوجد اقتباس حرفي محدد للمقارنة.']),
-      ...(item.sourceText ? [`**النص المستخرج من المصدر:** ${item.sourceText}`] : []),
-      ...(item.sourceUrl ? [`**المصدر:** [${item.sourceLabel}](${item.sourceUrl})`] : []),
-    ].join('\n')),
-  ].join('\n\n');
+  const report = JSON.stringify({ version: 1, results });
+
 
   return { document: safeDocument, report };
 }
