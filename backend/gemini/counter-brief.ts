@@ -397,6 +397,7 @@ export default async function handler(req: any, res: any) {
       caseContext,
       vaultContext,
       _resumePartialText,
+      _legalResearchContext,
     } = body || {};
 
     if (!facts || !facts.trim()) {
@@ -465,6 +466,10 @@ ${draftingRequestsContext || 'لم تُحدد طلبات صراحةً؛ لا ت�
 [تعليمات المحامي الإضافية]
 ${draftingInstructionsContext || 'لا توجد.'}
 
+${_legalResearchContext ? `[نتائج البحث القانوني الأولي قبل الصياغة — ليست معتمدة نهائياً]
+${_legalResearchContext}
+استعن فقط بالمواد المرتبطة مباشرة بوقائع النزاع. لا تنقل نص مادة أو رقمها باعتباره صحيحاً لمجرد ظهوره في نتائج البحث؛ يجب أن يطابق النص المستخرج من المصدر الموثوق في مرحلة التحقق المستقلة بعد التوليد. لا تجعل نتيجة البحث مصدراً لإثبات وقائع القضية.` : '[لم تتوافر نتيجة بحث قانوني أولي قابلة للاستخدام؛ لا تختلق أرقام مواد أو نصوصاً قانونية، وصغ القاعدة دون رقم عند تعذر التحقق.]'}
+
 ${draftingPriorAnalysisContext ? `[تحليل سابق مرتبط بالقضية]
 ${draftingPriorAnalysisContext}
 طابقه مع الوقائع الحالية، ولا تنقل منه معلومة أو دفعاً أو طلباً دون التحقق من سنده، وقدّم البيانات الحالية عند التعارض.` : ''}
@@ -485,6 +490,7 @@ ${draftingVaultContext}
       workTypeInstruction,
       `المحكمة: ${courtType || ''}؛ الدائرة: ${circuit || ''}؛ الموكل: ${clientName || ''}؛ الصفة: ${clientRole || ''}؛ الخصم: ${opponentName || ''}؛ رقم الدعوى: ${caseNumber || ''}؛ الجلسة: ${sessionDate || ''}`,
       draftingFactsContext,
+      _legalResearchContext ? `مواد البحث القانوني الأولي التي يلزم مراعاتها والتحقق منها: ${_legalResearchContext}` : 'لا توجد نتائج بحث قانوني أولي متاحة؛ لا تخترع مواد أو أرقاماً.',
       'استكمل من آخر موضع في النص السابق. لا تكرر النص المكتمل، ولا تضف وقائع أو طلبات أو أسانيد غير واردة. إذا لم يتوفر نموذج أسلوبي، استخدم أسلوباً قانونياً مهنياً عاماً.'
     ].filter(Boolean).join('\n\n');
 
