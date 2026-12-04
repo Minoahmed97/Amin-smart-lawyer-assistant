@@ -8,7 +8,7 @@ import deconstructHandler from './deconstruct.ts';
 import qualifyHandler from './qualify.ts';
 import refineHandler from './refine.ts';
 import chatHandler from './chat.ts';
-import { discoverApplicableLegalStatutes, verifyLegalStatuteTexts, type LegalStatuteDiscovery } from './legal-statute-verifier.ts';
+import { reviewLegalDocument, verifyLegalStatuteTexts } from './legal-statute-verifier.ts';
 import ocrHandler from '../ocr.ts';
 import { validateBase64Payload, limitBodyString } from '../security.ts';
 
@@ -352,8 +352,6 @@ function safePayload(input: any, taskType: string) {
   }
   // These worker-only checkpoints are never accepted from client input.
   delete payload._resumePartialText;
-  delete payload._legalStatuteDiscovery;
-  delete payload._legalResearchContext;
   return payload;
 }
 
@@ -837,69 +835,6 @@ async function processJob(jobId: string, userId: string, token: string, taskType
     if (taskType === 'ocr' && payload.storagePath) {
       payload.base64Data = await downloadOcrObjectAsBase64(payload.storagePath);
     }
-    let legalStatuteDiscovery: LegalStatuteDiscovery | undefined;
-    if (taskType === 'counter-brief') {
-      // Reuse the trusted discovery checkpoint across staged drafting and retries.
-      if (payload._legalStatuteDiscovery) {
-        try {
-          legalStatuteDiscovery = JSON.parse(payload._legalStatuteDiscovery) as LegalStatuteDiscovery;
-          console.info('[legal-statute-discovery] saved checkpoint reused', {
-            jobId,
-            hasUsableText: Boolean(legalStatuteDiscovery?.text?.trim()),
-            groundingSourceCount: legalStatuteDiscovery?.groundingChunks?.length || 0,
-          });
-        } catch {
-          legalStatuteDiscovery = undefined;
-          console.warn('[legal-statute-discovery] saved checkpoint could not be parsed', { jobId });
-        }
-      }
-      if (!legalStatuteDiscovery) {
-        const legalSearchContext = [
-          payload.facts,
-          payload.defenses,
-          payload.requests,
-          payload.customInstructions,
-          payload.caseAnalysisContext,
-          payload.caseContext,
-        ].filter((value) => typeof value === 'string' && value.trim()).join('\n\n');
-        legalStatuteDiscovery = await discoverApplicableLegalStatutes(legalSearchContext, { jobId });
-        if (legalStatuteDiscovery.text) {
-          const sourceLines = (legalStatuteDiscovery.groundingChunks || [])
-            .map((chunk: any) => {
-              const url = String(chunk?.web?.uri || chunk?.retrievedContext?.uri || '');
-              const title = String(chunk?.web?.title || chunk?.retrievedContext?.title || 'مصدر بحث');
-              return /^https?:\/\//i.test(url) ? `- ${title}: ${url}` : '';
-            })
-            .filter(Boolean)
-            .slice(0, 8);
-          payload._legalResearchContext = [
-            'مواد مرشحة من بحث Google قبل الصياغة (تحتاج إلى التحقق المستقل بعد التوليد):',
-            legalStatuteDiscovery.text,
-            sourceLines.length ? `مصادر البحث:\n${sourceLines.join('\n')}` : '',
-          ].filter(Boolean).join('\n\n');
-        } else {
-          console.warn('[legal-statute-discovery] pre-drafting search returned no usable text', {
-            jobId,
-            error: safeDiagnosticMessage(legalStatuteDiscovery.error || 'empty search response'),
-            groundingSourceCount: legalStatuteDiscovery.groundingChunks?.length || 0,
-          });
-        }
-        // Persist only this bounded search checkpoint; subsequent stages reuse it.
-        await patchJob(jobId, userId, {
-          payload: {
-            ...payload,
-            _legalStatuteDiscovery: JSON.stringify(legalStatuteDiscovery),
-          },
-        });
-      }
-      console.info('[legal-statute-discovery] drafting context handoff', {
-        jobId,
-        discoveryHasText: Boolean(legalStatuteDiscovery?.text?.trim()),
-        researchContextAttached: typeof payload._legalResearchContext === 'string' && payload._legalResearchContext.length > 0,
-        researchContextCharacters: typeof payload._legalResearchContext === 'string' ? payload._legalResearchContext.length : 0,
-        groundingSourceCount: legalStatuteDiscovery?.groundingChunks?.length || 0,
-      });
-    }
     const fakeReq = {
       ...originalReq,
       method: 'POST',
@@ -925,17 +860,21 @@ async function processJob(jobId: string, userId: string, token: string, taskType
       fullText = JSON.stringify(handlerJson);
     }
 
-    // Verify statute quotations only after a complete legal drafting/deconstruction result.
-    // This is a separate Google-grounded audit; it does not change Gemini generation or key rotation.
+    // The first model pass above is unchanged. Only after it completes do we run the independent legal-review pass.
     if (['counter-brief', 'deconstruct'].includes(taskType) && fakeRes.statusCode < 400 && !streamError && fullText.trim()) {
       try {
-        const verification = await verifyLegalStatuteTexts(fullText, taskType === 'counter-brief' ? legalStatuteDiscovery : undefined);
+        await patchJob(jobId, userId, { error: 'legal-review' });
+        const review = await reviewLegalDocument(fullText);
+        const verification = await verifyLegalStatuteTexts(review.document, review.discovery);
         fullText = verification.document + (verification.report
-          ? `\n\n[[AMIN_STATUTE_VERIFICATION_REPORT]]${verification.report}[[/AMIN_STATUTE_VERIFICATION_REPORT]]`
+          ? `\\n\\n[[AMIN_STATUTE_VERIFICATION_REPORT]]${verification.report}[[/AMIN_STATUTE_VERIFICATION_REPORT]]`
           : '');
-      } catch (verificationError: any) {
-        console.warn('Legal statute verification could not complete:', safeDiagnosticMessage(verificationError?.message || verificationError));
-        fullText += `\n\n[[AMIN_STATUTE_VERIFICATION_REPORT]]${JSON.stringify({ version: 1, error: 'تعذر إكمال التحقق المستقل من نصوص المواد؛ لا تعتبر أي إحالة قانونية في المستند متحققة.' , results: [] })}[[/AMIN_STATUTE_VERIFICATION_REPORT]]`;
+        await patchJob(jobId, userId, { error: null });
+      } catch (reviewError: any) {
+        console.warn('Post-draft legal review could not complete:', safeDiagnosticMessage(reviewError?.message || reviewError));
+        const reviewNotice = '\\n\\n[تعذر إكمال المراجعة القانونية المستقلة؛ هذه هي المسودة الأولية ولم تجتز المراجعة.]';
+        fullText += reviewNotice;
+        await patchJob(jobId, userId, { error: null });
       }
     }
 
@@ -1318,6 +1257,7 @@ export default async function handler(req: any, res: any) {
       return res.status(200).json({
         jobId: job.id,
         status: job.status,
+        stage: job.status === 'running' && job.error === 'legal-review' ? 'reviewing' : (job.status === 'running' ? 'drafting' : job.status),
         partialResult: job.partial_result || '',
         result: job.result || '',
         error: job.error || null,
