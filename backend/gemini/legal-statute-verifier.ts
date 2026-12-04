@@ -119,7 +119,7 @@ async function searchGoogle(citations: StatuteCitation[], documentContext = '') 
   return executeWithKeyRotation(async (ai, _key, model) => {
     const response: any = await ai.models.generateContent({
       model,
-      contents: citations.length ? verificationRequest : discoveryRequest,
+      contents: discoveryRequest,
       config: { tools: [{ googleSearch: {} }], temperature: 0 },
     });
     return response;
@@ -144,13 +144,11 @@ export async function verifyLegalStatuteTexts(documentText: string): Promise<{ d
     const response: any = await searchGoogle(citations, legalDocumentText);
     const candidate = response?.candidates?.[0] || response?.response?.candidates?.[0];
     chunks = candidate?.groundingMetadata?.groundingChunks || response?.groundingMetadata?.groundingChunks || [];
-    if (!citations.length) {
-      discoveryText = String(response?.text || candidate?.content?.parts?.map((part: any) => part?.text || '').join('') || '').trim();
-      const discoveredCitations = extractStatuteCitations(discoveryText);
-      if (discoveredCitations.length) {
-        legalDocumentText += '\n\nالأسانيد القانونية المستخرجة بالبحث للتحقق من نصوصها:\n' + discoveryText;
-        citations = extractStatuteCitations(legalDocumentText);
-      }
+    discoveryText = String(response?.text || candidate?.content?.parts?.map((part: any) => part?.text || '').join('') || '').trim();
+    const discoveredCitations = extractStatuteCitations(discoveryText);
+    if (discoveredCitations.length) {
+      legalDocumentText += '\n\nالأسانيد القانونية المستخرجة بالبحث للتحقق من نصوصها:\n' + discoveryText;
+      citations = extractStatuteCitations(legalDocumentText);
     }
   } catch (error: any) {
     searchFailure = 'تعذر تنفيذ بحث Google عن المواد القانونية أو الوصول إلى نتائج التحقق.';
