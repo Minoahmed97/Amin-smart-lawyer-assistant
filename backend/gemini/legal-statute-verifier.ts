@@ -112,16 +112,18 @@ function findArticleText(pageText: string, article: string): string {
   return best;
 }
 
-async function searchGoogle(citations: StatuteCitation[]) {
-  const list = citations.map((item, index) => `${index + 1}. المادة ${item.article} من ${item.law}`).join('\n');
+async function searchGoogle(citations: StatuteCitation[], documentContext = '') {
+  const list = citations.map((item, index) => \`\${index + 1}. المادة \${item.article} من \${item.law}\`).join('\n');
+  const discoveryRequest = \`حلل موضوع النزاع الوارد أدناه، وابحث فعلياً باستخدام Google Search عن مواد التشريع المصري المنطبقة عليه. لا تكتف بالمبادئ العامة ولا تطلب من المستخدم أرقام المواد. اختر المواد ذات الصلة المباشرة فقط، وحدد اسم القانون ورقم كل مادة، وانقل النص الحرفي الكامل كما يظهر في المصدر المنشور. لا تعتمد على الذاكرة أو مقتطفات البحث وحدها، ولا تخترع نصاً أو رقماً. أخرج كل مادة بهذا الشكل الحرفي: المادة (رقمها) من القانون (اسمه): «النص الحرفي الكامل». لا تدرج مادة لم تجد لها مصدراً منشوراً يمكن الرجوع إليه.\n\nموضوع النزاع والمستند: \${documentContext.slice(0, 14000)}\`;
+  const verificationRequest = \`استخدم بحث Google للعثور على النص الكامل المنشور لمواد القوانين المصرية التالية. لا تعتمد على ذاكرتك. أعد نتائج البحث ومصادرها فقط، ولا تخمّن نصاً.\n\${list}\`;
   return executeWithKeyRotation(async (ai, _key, model) => {
     const response: any = await ai.models.generateContent({
       model,
-      contents: `استخدم بحث Google للعثور على النص الكامل المنشور لمواد القوانين المصرية التالية. لا تعتمد على ذاكرتك. أعد نتائج البحث ومصادرها فقط، ولا تخمّن نصاً.\n${list}`,
+      contents: citations.length ? verificationRequest : discoveryRequest,
       config: { tools: [{ googleSearch: {} }], temperature: 0 },
     });
     return response;
-  }, GEMINI_MODELS, undefined, false, { deadlineAt: Date.now() + 18000 });
+  }, GEMINI_MODELS, undefined, false, { deadlineAt: Date.now() + 25000 });
 }
 
 export async function verifyLegalStatuteTexts(documentText: string): Promise<{ document: string; report: string }> {
@@ -131,18 +133,36 @@ export async function verifyLegalStatuteTexts(documentText: string): Promise<{ d
   const markerEnd = markerStart >= 0 ? documentText.indexOf(documentCloseMarker, markerStart + documentMarker.length) : -1;
   const scopeStart = markerStart >= 0 ? markerStart + documentMarker.length : 0;
   const scopeEnd = markerEnd >= scopeStart ? markerEnd : documentText.length;
-  const legalDocumentText = documentText.slice(scopeStart, scopeEnd);
-  const citations = extractStatuteCitations(legalDocumentText);
-  if (!citations.length) return { document: documentText, report: '' };
-
+  let legalDocumentText = documentText.slice(scopeStart, scopeEnd);
+  let citations = extractStatuteCitations(legalDocumentText);
+  let discoveryText = '';
   let chunks: any[] = [];
   let searchFailure = '';
   try {
-    const response: any = await searchGoogle(citations);
+    // Discover applicable Egyptian provisions from the dispute when the draft
+    // contains no explicit article references, then independently verify them.
+    const response: any = await searchGoogle(citations, legalDocumentText);
     const candidate = response?.candidates?.[0] || response?.response?.candidates?.[0];
     chunks = candidate?.groundingMetadata?.groundingChunks || response?.groundingMetadata?.groundingChunks || [];
+    if (!citations.length) {
+      discoveryText = String(response?.text || candidate?.content?.parts?.map((part: any) => part?.text || '').join('') || '').trim();
+      const discoveredCitations = extractStatuteCitations(discoveryText);
+      if (discoveredCitations.length) {
+        legalDocumentText += '\n\nالأسانيد القانونية المستخرجة بالبحث للتحقق من نصوصها:\n' + discoveryText;
+        citations = extractStatuteCitations(legalDocumentText);
+      }
+    }
   } catch (error: any) {
-    searchFailure = 'تعذر تنفيذ بحث Google أو الوصول إلى نتائج التحقق.';
+    searchFailure = 'تعذر تنفيذ بحث Google عن المواد القانونية أو الوصول إلى نتائج التحقق.';
+  }
+  if (!citations.length) {
+    const report = JSON.stringify({
+      version: 1,
+      results: [],
+      error: searchFailure || 'لم يُرجع البحث مادة قانونية محددة بصيغة قابلة للتحقق. لم تُنشأ مواد أو أرقام بالتخمين؛ أعد المحاولة أو راجع مصادر التشريع مباشرة.',
+    });
+    const safeDocument = documentText.slice(0, scopeStart) + legalDocumentText + documentText.slice(scopeEnd);
+    return { document: safeDocument, report };
   }
 
   const sourcesByUrl = new Map<string, { url: string; title: string }>();
@@ -160,19 +180,37 @@ export async function verifyLegalStatuteTexts(documentText: string): Promise<{ d
   const sourcePages = (await Promise.all(trustedSources.map(async (source: any) => {
     try {
       const response = await fetch(source.url, {
-        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; AminLegalStatuteVerifier/1.0)' },
-        signal: AbortSignal.timeout(5000),
-        redirect: 'manual',
+        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; AminLegalStatuteVerifier/1.1)' },
+        signal: AbortSignal.timeout(7000),
+        redirect: 'follow',
       });
       if (!response.ok || !isTrustedLegalSource(response.url || source.url)) return null;
       const contentType = response.headers.get('content-type') || '';
-      if (!/text\/html|text\/plain|application\/xhtml/i.test(contentType)) return null;
       const contentLength = Number(response.headers.get('content-length') || 0);
-      if (contentLength > 2_000_000) return null;
-      const html = await response.text();
-      if (html.length > 2_000_000) return null;
-      const pageText = htmlToText(html).replace(/[٠-٩]/g, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)));
-      return { ...source, pageText };
+      if (contentLength > 5_000_000) return null;
+      let pageText = '';
+      if (/application\/pdf|\.pdf(?:$|[?#])/i.test(contentType + ' ' + response.url)) {
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        if (bytes.byteLength > 5_000_000) return null;
+        const pdfjs: any = await import('pdfjs-dist/legacy/build/pdf.mjs');
+        const pdf = await pdfjs.getDocument({ data: bytes, useSystemFonts: true, disableFontFace: true }).promise;
+        const pageCount = Math.min(Number(pdf.numPages || 0), 80);
+        const pageTexts: string[] = [];
+        for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
+          const page = await pdf.getPage(pageNumber);
+          const content = await page.getTextContent();
+          pageTexts.push(content.items.map((item: any) => String(item?.str || '')).filter(Boolean).join(' '));
+        }
+        pageText = pageTexts.join('\n');
+      } else if (/text\/html|text\/plain|application\/xhtml/i.test(contentType)) {
+        const html = await response.text();
+        if (html.length > 5_000_000) return null;
+        pageText = htmlToText(html);
+      } else {
+        return null;
+      }
+      pageText = pageText.replace(/[٠-٩]/g, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)));
+      return { ...source, url: response.url || source.url, pageText };
     } catch {
       return null;
     }
@@ -228,7 +266,12 @@ export async function verifyLegalStatuteTexts(documentText: string): Promise<{ d
     }
   }
   const safeDocument = documentText.slice(0, scopeStart) + safeLegalDocument + documentText.slice(scopeEnd);
-  const report = JSON.stringify({ version: 1, results });
+  const report = JSON.stringify({
+    version: 1,
+    results,
+    ...(discoveryText ? { discoveryPerformed: true } : {}),
+    ...(searchFailure ? { error: searchFailure } : {}),
+  });
 
   return { document: safeDocument, report };
 }
