@@ -145,7 +145,7 @@ export async function verifyLegalStatuteTexts(documentText: string): Promise<{ d
   const sourcesByUrl = new Map<string, { url: string; title: string }>();
   for (const chunk of chunks) {
     const url = String(chunk?.web?.uri || chunk?.retrievedContext?.uri || '');
-    if (/^https?:\\/\\//i.test(url) && !sourcesByUrl.has(url)) {
+    if (/^https?:\/\//i.test(url) && !sourcesByUrl.has(url)) {
       sourcesByUrl.set(url, {
         url,
         title: String(chunk?.web?.title || chunk?.retrievedContext?.title || 'مصدر بحث Google'),
