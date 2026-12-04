@@ -253,6 +253,9 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
 
   const extractCounterBrief = (text: string) => {
     const markers = [
+      '12- [الإجراء أو العمل القضائي الأنسب]:',
+      '[الإجراء أو العمل القضائي الأنسب]:',
+      '12- [المذكرة المقابلة المقترحة]:',
       '2- [المذكرة المقابلة المقترحة]:',
       '[المذكرة المقابلة المقترحة]:',
       'باسم الشعب',
@@ -269,6 +272,8 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
 
   const extractDeconstructOnly = (text: string) => {
     const markers = [
+      '12- [الإجراء أو العمل القضائي الأنسب]:',
+      '[الإجراء أو العمل القضائي الأنسب]:',
       '12- [المذكرة المقابلة المقترحة]:',
       '12- المذكرة المقابلة المقترحة:',
       '2- [المذكرة المقابلة المقترحة]:',
@@ -285,7 +290,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
   };
 
   const extractProposedWorkType = (text: string) => {
-    const match = text.match(/(?:نوع العمل القضائي المقابل المقترح|نوع المستند المقابل المقترح)\s*[:：-]\s*([^\n]+)/i);
+    const match = text.match(/(?:نوع العمل القضائي الأنسب المقترح|نوع العمل القضائي المقابل المقترح|نوع المستند المقابل المقترح)\s*[:：-]\s*([^\n]+)/i);
     return match?.[1]?.trim() || '';
   };
 
@@ -583,10 +588,10 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
                 </div>
                 <div>
                   <h3 className="font-bold text-white text-base">
-                    تقرير التفكيك والمذكرة المقابلة
+                    تقرير التفكيك والتوصية بالعمل القضائي المناسب
                   </h3>
                   <span className="text-[11px] text-slate-400">
-                    إستراتيجية الدفاع والمذكرة الجوابية الكاملة
+                    تشخيص القضية وتحديد الإجراء أو المستند الأنسب
                   </span>
                 </div>
               </div>
@@ -687,7 +692,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
                     }`}
                   >
                     <FileText className="w-3.5 h-3.5" />
-                    <span>المذكرة المقابلة فقط</span>
+                    <span>الإجراء أو المستند المقترح فقط</span>
                   </button>
                   <button
                     onClick={() => setActiveOutputTab('analysis')}
@@ -816,7 +821,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
                 <div className="h-full flex flex-col items-center justify-center py-24 sm:py-28 text-center text-slate-400 gap-3">
                   <ShieldAlert className="w-14 h-14 text-slate-600" />
                   <h4 className="text-base font-bold text-slate-300">
-                    تقرير التفنيد والرد والمذكرة المقابلة سيظهر هنا
+                    تقرير التفكيك والتوصية بالإجراء القضائي المناسب سيظهر هنا
                   </h4>
                   <p className="text-xs max-w-md leading-relaxed text-slate-400">
                     الصق المستند أو ارفعه ثم اضغط زر {taskMode === 'reply' ? 'الرد على المستندات' : 'التفنيد والرد'}.
