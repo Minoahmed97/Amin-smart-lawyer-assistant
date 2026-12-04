@@ -778,6 +778,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
   let persistedLength = fullText.length;
   let pendingWrite = Promise.resolve();
   let streamError = '';
+  let reviewFailed = false;
   let stageYielded = false;
   let handlerJson: any = null;
   let phase = 'start';
@@ -864,6 +865,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
     if (['counter-brief', 'deconstruct'].includes(taskType) && fakeRes.statusCode < 400 && !streamError && fullText.trim()) {
       try {
         await patchJob(jobId, userId, { error: 'legal-review' });
+        await patchJob(jobId, userId, { partial_result: fullText });
         const review = await reviewLegalDocument(fullText);
         const verification = await verifyLegalStatuteTexts(review.document, review.discovery);
         fullText = verification.document + (verification.report
@@ -872,16 +874,15 @@ async function processJob(jobId: string, userId: string, token: string, taskType
         await patchJob(jobId, userId, { error: null });
       } catch (reviewError: any) {
         console.warn('Post-draft legal review could not complete:', safeDiagnosticMessage(reviewError?.message || reviewError));
-        const reviewNotice = '\\n\\n[تعذر إكمال المراجعة القانونية المستقلة؛ هذه هي المسودة الأولية ولم تجتز المراجعة.]';
-        fullText += reviewNotice;
-        await patchJob(jobId, userId, { error: null });
+        reviewFailed = true;
+        streamError = 'تعذر إكمال المراجعة القانونية المستقلة. احتُفظت بالمسودة الأولية ولم تُعتمد كنسخة نهائية.';
       }
     }
 
     if (fakeRes.statusCode >= 400 || streamError || !fullText.trim()) {
       const error = streamError || `تعذر إكمال المهمة (HTTP ${fakeRes.statusCode}).`;
       phase = 'persist-handler-failure';
-      if (taskType === 'counter-brief' && await retryDeadlineDraftingJob(jobId, userId, payload, fullText, error)) return;
+      if (taskType === 'counter-brief' && !reviewFailed && await retryDeadlineDraftingJob(jobId, userId, payload, fullText, error)) return;
       console.error('AI job handler returned failure:', JSON.stringify({ jobId, taskType, phase, statusCode: fakeRes.statusCode, error: safeDiagnosticMessage(error), hasPartialResult: Boolean(fullText.trim()) }));
       if (taskType === 'ocr') {
         if (await retryTransientOcrJob(jobId, userId, payload, error)) return;
