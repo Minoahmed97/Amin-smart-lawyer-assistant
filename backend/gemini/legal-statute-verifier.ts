@@ -1,8 +1,8 @@
 import { generateDeepLegalResponse } from './counter-brief.ts';
 
 type ReviewConnection = {
-  resumeGeminiKey?: string;
-  resumeGeminiModel?: string;
+  key?: string;
+  model?: string;
 };
 
 /**
@@ -35,13 +35,13 @@ ${documentText}`;
     documentCharacters: documentText.length,
     promptCharacters: reviewPrompt.length,
     estimatedInputTokens: Math.ceil(reviewPrompt.length / 4),
-    preferredConnectionAvailable: Boolean(connection.resumeGeminiKey && connection.resumeGeminiModel),
+    preferredConnectionAvailable: Boolean(connection.key && connection.model),
   });
 
   try {
     const reviewed = await generateDeepLegalResponse(reviewPrompt, () => {}, {
-      resumeGeminiKey: connection.resumeGeminiKey,
-      resumeGeminiModel: connection.resumeGeminiModel,
+      resumeGeminiKey: connection.key,
+      resumeGeminiModel: connection.model,
       continuationContext: reviewPrompt,
       deadlineAt: Date.now() + 270000,
     });
