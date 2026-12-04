@@ -139,7 +139,7 @@ export async function verifyLegalStatuteTexts(documentText: string): Promise<{ d
     const candidate = response?.candidates?.[0] || response?.response?.candidates?.[0];
     chunks = candidate?.groundingMetadata?.groundingChunks || response?.groundingMetadata?.groundingChunks || [];
   } catch (error: any) {
-    searchFailure = String(error?.message || 'تعذر تنفيذ بحث Google.');
+    searchFailure = 'تعذر تنفيذ بحث Google أو الوصول إلى نتائج التحقق.';
   }
 
   const sources = chunks.map((chunk: any) => ({
