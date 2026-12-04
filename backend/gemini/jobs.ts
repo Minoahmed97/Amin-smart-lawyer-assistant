@@ -8,7 +8,7 @@ import deconstructHandler from './deconstruct.ts';
 import qualifyHandler from './qualify.ts';
 import refineHandler from './refine.ts';
 import chatHandler from './chat.ts';
-import { verifyLegalStatuteTexts } from './legal-statute-verifier.ts';
+import { discoverApplicableLegalStatutes, verifyLegalStatuteTexts, type LegalStatuteDiscovery } from './legal-statute-verifier.ts';
 import ocrHandler from '../ocr.ts';
 import { validateBase64Payload, limitBodyString } from '../security.ts';
 
@@ -835,6 +835,39 @@ async function processJob(jobId: string, userId: string, token: string, taskType
     if (taskType === 'ocr' && payload.storagePath) {
       payload.base64Data = await downloadOcrObjectAsBase64(payload.storagePath);
     }
+    let legalStatuteDiscovery: LegalStatuteDiscovery | undefined;
+    if (taskType === 'counter-brief') {
+      const legalSearchContext = [
+        payload.facts,
+        payload.defenses,
+        payload.requests,
+        payload.customInstructions,
+        payload.caseAnalysisContext,
+        payload.caseContext,
+      ].filter((value) => typeof value === 'string' && value.trim()).join('\n\n');
+      legalStatuteDiscovery = await discoverApplicableLegalStatutes(legalSearchContext);
+      if (legalStatuteDiscovery.text) {
+        const sourceLines = (legalStatuteDiscovery.groundingChunks || [])
+          .map((chunk: any) => {
+            const url = String(chunk?.web?.uri || chunk?.retrievedContext?.uri || '');
+            const title = String(chunk?.web?.title || chunk?.retrievedContext?.title || 'مصدر بحث');
+            return /^https?:\/\//i.test(url) ? `- ${title}: ${url}` : '';
+          })
+          .filter(Boolean)
+          .slice(0, 8);
+        payload._legalResearchContext = [
+          'مواد مرشحة من بحث Google قبل الصياغة (تحتاج إلى التحقق المستقل بعد التوليد):',
+          legalStatuteDiscovery.text,
+          sourceLines.length ? `مصادر البحث:\n${sourceLines.join('\n')}` : '',
+        ].filter(Boolean).join('\n\n');
+      } else {
+        console.warn('[legal-statute-discovery] pre-drafting search returned no usable text', {
+          jobId,
+          error: safeDiagnosticMessage(legalStatuteDiscovery.error || 'empty search response'),
+          groundingSourceCount: legalStatuteDiscovery.groundingChunks?.length || 0,
+        });
+      }
+    }
     const fakeReq = {
       ...originalReq,
       method: 'POST',
@@ -864,7 +897,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
     // This is a separate Google-grounded audit; it does not change Gemini generation or key rotation.
     if (['counter-brief', 'deconstruct'].includes(taskType) && fakeRes.statusCode < 400 && !streamError && fullText.trim()) {
       try {
-        const verification = await verifyLegalStatuteTexts(fullText);
+        const verification = await verifyLegalStatuteTexts(fullText, taskType === 'counter-brief' ? legalStatuteDiscovery : undefined);
         fullText = verification.document + (verification.report
           ? `\n\n[[AMIN_STATUTE_VERIFICATION_REPORT]]${verification.report}[[/AMIN_STATUTE_VERIFICATION_REPORT]]`
           : '');
