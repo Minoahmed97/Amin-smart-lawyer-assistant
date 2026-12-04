@@ -36,6 +36,7 @@ import { getLegalDocTemplates, LegalDocTemplate } from '../utils/legalTemplateSe
 import { persistentStorage } from '../utils/persistentStorage.ts';
 import { AppliedRulesAuditBadge } from './AppliedRulesAuditBadge.tsx';
 import { LegalFollowupChat } from './LegalFollowupChat.tsx';
+import { LegalFactsCompletenessReview } from './LegalFactsCompletenessReview.tsx';
 import { combineLegalStrategyOutput, splitLegalStrategyOutput } from '../utils/legalStrategyOutput.ts';
 
 const sanitizeDraftJobUserId = (value: string | null | undefined): string =>
@@ -1423,6 +1424,16 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
           </div>
         </div>
       </div>
+      {generatedBrief && <LegalFactsCompletenessReview
+        sources={[
+          { label: 'وقائع الصياغة الحالية', text: formData.facts || '' },
+          { label: 'دفوع المحامي', text: formData.defenses || '' },
+          { label: 'طلبات المحامي', text: formData.requests || '' },
+          ...(formData.caseContext ? [{ label: 'ملف القضية والمستندات', text: JSON.stringify(formData.caseContext) }] : []),
+        ].filter((source) => source.text.trim())}
+        generatedText={generatedDocument}
+        isComplete={!isLoading && !isRefining}
+      />}
       {generatedBrief && <LegalFollowupChat taskType="draft" userId={userId} originalContext={JSON.stringify(formData)} result={generatedDocument} onResultChange={(nextResult) => { const updated = combineLegalStrategyOutput(legalStrategyRecommendation, nextResult); setGeneratedBrief(updated); persistentStorage.setItem('amin_judicial_draft_result', updated); }} />}
     </div>
   );
