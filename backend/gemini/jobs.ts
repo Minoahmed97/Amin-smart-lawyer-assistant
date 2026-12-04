@@ -8,7 +8,7 @@ import deconstructHandler from './deconstruct.ts';
 import qualifyHandler from './qualify.ts';
 import refineHandler from './refine.ts';
 import chatHandler from './chat.ts';
-import { reviewLegalDocument, verifyLegalStatuteTexts } from './legal-statute-verifier.ts';
+import { reviewLegalDocument } from './legal-statute-verifier.ts';
 import ocrHandler from '../ocr.ts';
 import { validateBase64Payload, limitBodyString } from '../security.ts';
 
@@ -861,21 +861,18 @@ async function processJob(jobId: string, userId: string, token: string, taskType
       fullText = JSON.stringify(handlerJson);
     }
 
-    // The first model pass above is unchanged. Only after it completes do we run the independent legal-review pass.
+    // Second Gemini pass after drafting; no separate search or programmatic legal verification.
     if (['counter-brief', 'deconstruct'].includes(taskType) && fakeRes.statusCode < 400 && !streamError && fullText.trim()) {
       try {
         await patchJob(jobId, userId, { error: 'legal-review' });
         await patchJob(jobId, userId, { partial_result: fullText });
         const review = await reviewLegalDocument(fullText);
-        const verification = await verifyLegalStatuteTexts(review.document, review.discovery);
-        fullText = verification.document + (verification.report
-          ? `\\n\\n[[AMIN_STATUTE_VERIFICATION_REPORT]]${verification.report}[[/AMIN_STATUTE_VERIFICATION_REPORT]]`
-          : '');
+        fullText = review.document;
         await patchJob(jobId, userId, { error: null });
       } catch (reviewError: any) {
         console.warn('Post-draft legal review could not complete:', safeDiagnosticMessage(reviewError?.message || reviewError));
         reviewFailed = true;
-        streamError = 'تعذر إكمال المراجعة القانونية المستقلة. احتُفظت بالمسودة الأولية ولم تُعتمد كنسخة نهائية.';
+        streamError = 'تعذر إكمال المراجعة القانونية الثانية. احتُفظت بالمسودة الأولية ولم تُعتمد كنسخة نهائية.';
       }
     }
 
