@@ -8,6 +8,7 @@ import { AppliedRulesAuditBadge } from './AppliedRulesAuditBadge.tsx';
 import { persistentStorage } from '../utils/persistentStorage.ts';
 import { LegalFollowupChat } from './LegalFollowupChat.tsx';
 import { LegalFactsCompletenessReview } from './LegalFactsCompletenessReview.tsx';
+import { LegalStatuteVerificationReport, splitStatuteVerificationReport } from './LegalStatuteVerificationReport.tsx';
 import {
   ShieldAlert,
   Loader2,
@@ -90,7 +91,8 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
   const resultOperationRef = useRef(0);
   const clearPersistenceRef = useRef(false);
 
-  const deconstructOutput = splitLegalStrategyOutput(analysisResult);
+  const statuteVerification = splitStatuteVerificationReport(analysisResult);
+  const deconstructOutput = splitLegalStrategyOutput(statuteVerification.document);
   const legalStrategyRecommendation = deconstructOutput.strategy;
   const analysisReport = deconstructOutput.document;
 
@@ -829,6 +831,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
                 </div>
               )}
             </div>
+            <LegalStatuteVerificationReport raw={statuteVerification.report} />
 
             {analysisResult && (
               <div className="bg-slate-900/90 border border-slate-700/80 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3 shadow-md">
