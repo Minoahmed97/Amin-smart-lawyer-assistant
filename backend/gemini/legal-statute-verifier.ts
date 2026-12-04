@@ -1,5 +1,4 @@
-import { executeWithKeyRotation, GEMINI_MODELS } from '../keyRotation.ts';
-import { EGYPTIAN_LEGAL_SYSTEM_INSTRUCTION } from './counter-brief.ts';
+import { generateDeepLegalResponse } from './counter-brief.ts';
 import { prepareLegalIntelligenceReport } from './legal-intelligence.ts';
 
 /**
@@ -80,21 +79,18 @@ ${reviewContext || 'لا يتوفر سياق إضافي محفوظ لهذه ال
 المستند المطلوب مراجعته:
 ${documentText}`;
 
-  const response: any = await executeWithKeyRotation(async (ai, _key, model) => {
-    return ai.models.generateContent({
-      model,
-      contents: reviewPrompt,
-      config: {
-        systemInstruction: EGYPTIAN_LEGAL_SYSTEM_INSTRUCTION,
-        temperature: 0.1,
-      },
-    });
-  }, GEMINI_MODELS, undefined, false, { deadlineAt: Date.now() + 180000, draftingMode: true });
+  const reviewed = await generateDeepLegalResponse(
+    reviewPrompt,
+    () => {},
+    {
+      continuationContext: reviewPrompt,
+      deadlineAt: Date.now() + 180000,
+    },
+  );
 
-  const candidate = response?.candidates?.[0] || response?.response?.candidates?.[0];
-  const reviewed = String(response?.text || candidate?.content?.parts?.map((part: any) => part?.text || '').join('') || '').trim();
-  if (!reviewed || reviewed.length < Math.min(1000, documentText.length * 0.45)) {
+  const reviewedText = String(reviewed || '').trim();
+  if (!reviewedText || reviewedText.length < Math.min(1000, documentText.length * 0.45)) {
     throw new Error('لم تكتمل المراجعة القانونية الثانية أو كانت النتيجة أقصر من المسودة؛ احتُفظ بالمسودة الأولية ولم تُعتمد نتيجة ناقصة.');
   }
-  return { document: reviewed };
+  return { document: reviewedText };
 }
