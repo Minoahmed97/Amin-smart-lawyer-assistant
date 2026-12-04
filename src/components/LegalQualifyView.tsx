@@ -4,6 +4,7 @@ import { FileUploadZone } from './FileUploadZone.tsx';
 import { VoiceDictateButton } from './VoiceDictateButton.tsx';
 import { persistentStorage } from '../utils/persistentStorage.ts';
 import { LegalFollowupChat } from './LegalFollowupChat.tsx';
+import { LegalFactsCompletenessReview } from './LegalFactsCompletenessReview.tsx';
 import {
   Compass,
   Scale,
@@ -630,6 +631,15 @@ export const LegalQualifyView: React.FC<LegalQualifyViewProps> = ({
           </div>
         </div>
       </div>
+      {qualificationResult && <LegalFactsCompletenessReview
+        sources={[
+          { label: 'تفاصيل النزاع', text: disputeDetails || '' },
+          { label: 'أهداف وتعليمات الموكل', text: clientGoals || '' },
+          ...(caseContext ? [{ label: 'ملف القضية والمستندات', text: JSON.stringify(caseContext) }] : []),
+        ].filter((source) => source.text.trim())}
+        generatedText={qualificationReport}
+        isComplete={!isLoading}
+      />}
       {qualificationResult && <LegalFollowupChat taskType="qualify" userId={userId} originalContext={`${disputeDetails}\n${clientGoals || ''}`} result={qualificationReport} onResultChange={(nextResult) => { const updated = legalStrategyRecommendation ? `[[AMIN_STRATEGY]]\n${legalStrategyRecommendation}\n[[/AMIN_STRATEGY]]\n[[AMIN_DOCUMENT]]\n${nextResult}\n[[/AMIN_DOCUMENT]]` : nextResult; setQualificationResult(updated); persistentStorage.setItem('judicial_qualify_result', updated); }} />}
     </div>
   );
