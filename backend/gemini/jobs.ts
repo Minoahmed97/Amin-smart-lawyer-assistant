@@ -843,8 +843,14 @@ async function processJob(jobId: string, userId: string, token: string, taskType
       if (payload._legalStatuteDiscovery) {
         try {
           legalStatuteDiscovery = JSON.parse(payload._legalStatuteDiscovery) as LegalStatuteDiscovery;
+          console.info('[legal-statute-discovery] saved checkpoint reused', {
+            jobId,
+            hasUsableText: Boolean(legalStatuteDiscovery?.text?.trim()),
+            groundingSourceCount: legalStatuteDiscovery?.groundingChunks?.length || 0,
+          });
         } catch {
           legalStatuteDiscovery = undefined;
+          console.warn('[legal-statute-discovery] saved checkpoint could not be parsed', { jobId });
         }
       }
       if (!legalStatuteDiscovery) {
@@ -856,7 +862,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
           payload.caseAnalysisContext,
           payload.caseContext,
         ].filter((value) => typeof value === 'string' && value.trim()).join('\n\n');
-        legalStatuteDiscovery = await discoverApplicableLegalStatutes(legalSearchContext);
+        legalStatuteDiscovery = await discoverApplicableLegalStatutes(legalSearchContext, { jobId });
         if (legalStatuteDiscovery.text) {
           const sourceLines = (legalStatuteDiscovery.groundingChunks || [])
             .map((chunk: any) => {
@@ -886,6 +892,13 @@ async function processJob(jobId: string, userId: string, token: string, taskType
           },
         });
       }
+      console.info('[legal-statute-discovery] drafting context handoff', {
+        jobId,
+        discoveryHasText: Boolean(legalStatuteDiscovery?.text?.trim()),
+        researchContextAttached: typeof payload._legalResearchContext === 'string' && payload._legalResearchContext.length > 0,
+        researchContextCharacters: typeof payload._legalResearchContext === 'string' ? payload._legalResearchContext.length : 0,
+        groundingSourceCount: legalStatuteDiscovery?.groundingChunks?.length || 0,
+      });
     }
     const fakeReq = {
       ...originalReq,
