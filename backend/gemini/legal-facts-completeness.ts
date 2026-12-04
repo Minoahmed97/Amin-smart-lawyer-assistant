@@ -35,10 +35,11 @@ export function buildFactCompletenessLedger(sources: FactLedgerSource[]): FactLe
     const label = String(source.label || 'مصدر غير محدد').replace(/[\r\n]+/g, ' ').trim();
     const text = source.text;
     const dates = unique(text.match(/\b(?:[0-3]?\d\s*[\/.-]\s*[01]?\d\s*[\/.-]\s*(?:19|20)?\d{2}|(?:19|20)\d{2})\b/g) || []);
-    const amounts = unique(text.match(/\b\d[\d,،.]*\s*(?:جنيه(?:اً|ا)?|ج\.م|ج م|مليم|قرش|٪|%|يوم(?:اً|ا)?|شهر(?:اً|ا)?|سنة)\b/giu) || []);
+    const amounts = unique(text.match(/[0-9٠-٩][0-9٠-٩,،.]*\\s*(?:جنيه(?:اً|ا)?|ج\\.م|ج م|مليم|قرش|٪|%|يوم(?:اً|ا)?|شهر(?:اً|ا)?|سنة)(?=$|[\\s،,.;:!?)}\\]])/giu) || []);
     const identifiers = unique(text.match(/(?:قضية|دعوى|طعن|حكم|استئناف|جنحة|جناية|محضر|عقد|إنذار|مادة)\s*(?:رقم)?\s*[#№]?\s*[\d٠-٩][\d٠-٩\/-]*/giu) || []);
-    const parties = unique((text.match(/(?:السيد|السيدة|المهندس|المهندسة|الأستاذ|الأستاذة|شركة|مؤسسة|بنك|المدعي|المدعى عليه|المدعية|المدعى عليها|الموكل|الخصم)\s*[\/\-:]?\s*[\u0600-\u06FF][\u0600-\u06FF\s.،-]{1,55}/gu) || [])
-      .map((value) => value.replace(/[\s،.\-]+$/g, '').trim()));
+    const partyPattern = /(?:المدعى\\s+عليها|المدعى\\s+عليه|المدعية|المدعي|السيد|السيدة|المهندس|المهندسة|الأستاذة|الأستاذ|شركة|مؤسسة|بنك|الموكل|الخصم)\\s*[\\/\\-:]?\\s*([\\u0600-\\u06FF]+(?:\\s+[\\u0600-\\u06FF]+){0,3})/gu;
+    const parties = unique([...text.matchAll(partyPattern)].map((match) => match[1] || ''));
+
     for (const value of dates) items.push({ source: label, kind: 'date', value });
     for (const value of amounts) items.push({ source: label, kind: 'amount', value });
     for (const value of identifiers) items.push({ source: label, kind: 'identifier', value });
