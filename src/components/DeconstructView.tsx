@@ -7,6 +7,7 @@ import { StyleTemplate, DEFAULT_STYLE_TEMPLATES } from '../data/styleTemplates.t
 import { AppliedRulesAuditBadge } from './AppliedRulesAuditBadge.tsx';
 import { persistentStorage } from '../utils/persistentStorage.ts';
 import { LegalFollowupChat } from './LegalFollowupChat.tsx';
+import { LegalFactsCompletenessReview } from './LegalFactsCompletenessReview.tsx';
 import {
   ShieldAlert,
   Loader2,
@@ -869,6 +870,15 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
           </div>
         </div>
       </div>
+      {analysisResult && <LegalFactsCompletenessReview
+        sources={[
+          { label: 'مستند الخصم محل الفحص', text: opponentBriefText || '' },
+          { label: 'وقائع وأدلة إضافية', text: additionalFacts || '' },
+          ...(caseContext ? [{ label: 'ملف القضية والمستندات', text: JSON.stringify(caseContext) }] : []),
+        ].filter((source) => source.text.trim())}
+        generatedText={analysisReport}
+        isComplete={!isLoading}
+      />}
       {analysisResult && <LegalFollowupChat taskType="deconstruct" userId={userId} originalContext={`${opponentBriefText}\nالمحكمة: ${courtType}\nطبيعة النزاع: ${caseNature}\nموقفنا: ${ourPosition}\nوقائع إضافية: ${additionalFacts}`} result={analysisReport} onResultChange={(nextResult) => { const updated = combineLegalStrategyOutput(legalStrategyRecommendation, nextResult); setAnalysisResult(updated); persistentStorage.setItem(resultStorageKey, updated); }} />}
     </div>
   );
