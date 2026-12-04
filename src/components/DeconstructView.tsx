@@ -80,6 +80,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
   });
   const [selectedTemplate, setSelectedTemplate] = useState<StyleTemplate>(DEFAULT_STYLE_TEMPLATES[0]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [generationStage, setGenerationStage] = useState<'drafting' | 'reviewing'>('drafting');
   const [isUploadingDoc, setIsUploadingDoc] = useState<boolean>(false);
   const [copied, setCopied] = useState<boolean>(false);
   const [activeOutputTab, setActiveOutputTab] = useState<'full' | 'counterBrief' | 'analysis' | 'table'>('full');
@@ -180,6 +181,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
     } catch {}
     if (!jobId) return () => { active = false; };
     setIsLoading(true);
+    setGenerationStage('drafting');
     setDeconstructError('');
     const taskJobType = taskMode === 'reply' ? 'reply' : 'deconstruct';
     void resumeSavedAiTask(taskJobType, jobId, (chunk) => {
@@ -188,7 +190,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
         persistentStorage.setItem(resultStorageKey, next);
         return next;
       });
-    }, userId).then((result) => {
+    }, userId, (stage) => { if (active && operationId === resultOperationRef.current) setGenerationStage(stage === 'reviewing' ? 'reviewing' : 'drafting'); }).then((result) => {
       if (!active || operationId !== resultOperationRef.current) return;
       setAnalysisResult(result);
       persistentStorage.setItem(resultStorageKey, result);
@@ -212,6 +214,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
     caseResultIdRef.current = caseContext?.caseId ? `result-${caseContext.caseId}-${taskMode}-${Date.now()}` : null;
     const operationId = ++resultOperationRef.current;
     setIsLoading(true);
+    setGenerationStage('drafting');
     setDeconstructError('');
     setAnalysisResult('');
     try {
@@ -231,7 +234,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
           persistentStorage.setItem(resultStorageKey, next);
           return next;
         });
-      });
+      }, (stage) => { if (operationId === resultOperationRef.current) setGenerationStage(stage === 'reviewing' ? 'reviewing' : 'drafting'); });
       if (result && operationId === resultOperationRef.current) {
         setAnalysisResult(result);
       }
@@ -761,10 +764,10 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
                   </div>
                   <div>
                     <h4 className="text-white font-bold text-base mb-1">
-                      جاري تفكيك ادعاءات الخصم واستخراج الثغرات...
+                      {generationStage === 'reviewing' ? 'انتهت مرحلة التفنيد وإعداد الرد — جارٍ الآن إجراء المراجعة القانونية...' : 'جارٍ تفكيك ادعاءات الخصم وإعداد الرد...'}
                     </h4>
                     <p className="text-xs text-slate-400 max-w-md">
-                      يتم فحص الثغرات الإجرائية والموضوعية وصياغة الدفوع المقابلة.
+                      {generationStage === 'reviewing' ? 'يفحص أمين المواد القانونية والأحكام ومدى انطباقها قبل اعتماد النتيجة.' : 'يحلل المستندات ويعد الدفوع والردود؛ ثم تبدأ المراجعة القانونية تلقائياً.'}
                     </p>
                   </div>
                   <Loader2 className="w-6 h-6 animate-spin text-amber-400 mt-2" />
