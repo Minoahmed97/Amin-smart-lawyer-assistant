@@ -28,14 +28,16 @@ export function splitStatuteVerificationReport(value: string): { document: strin
 export const LegalStatuteVerificationReport: React.FC<{ raw?: string }> = ({ raw = '' }) => {
   if (!raw) return null;
   let results: Result[] = [];
+  let reportError = '';
   try {
     const parsed = JSON.parse(raw);
     if (parsed?.version !== 1 || !Array.isArray(parsed.results)) return null;
     results = parsed.results;
+    reportError = String(parsed.error || '');
   } catch {
     return null;
   }
-  if (!results.length) return null;
+  if (!results.length && !reportError) return null;
 
   const label = (status: Result['status']) => status === 'verified'
     ? 'تم التحقق من النص'
@@ -54,6 +56,7 @@ export const LegalStatuteVerificationReport: React.FC<{ raw?: string }> = ({ raw
       <p className="mb-3 text-xs leading-6 text-slate-400">
         يراجع التقرير مطابقة الاقتباس النصي للمادة في مصدر قانوني قابل للوصول. ولا يثبت صحة التفسير القانوني أو انطباق المادة على النزاع.
       </p>
+      {reportError && <div className="mb-3 rounded-lg border border-amber-500/40 bg-amber-950/20 p-3 text-xs leading-6 text-amber-200">{reportError}</div>}
       <div className="space-y-3">
         {results.map((item, index) => (
           <article key={`${item.law}-${item.article}-${index}`} className="rounded-lg border border-slate-700 bg-slate-900 p-3">
