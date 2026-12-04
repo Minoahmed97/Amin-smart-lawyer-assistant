@@ -397,7 +397,6 @@ export default async function handler(req: any, res: any) {
       caseContext,
       vaultContext,
       _resumePartialText,
-      _legalResearchContext,
     } = body || {};
 
     if (!facts || !facts.trim()) {
@@ -511,7 +510,6 @@ ${legalReasoningProtocol}
       workTypeInstruction,
       `المحكمة: ${courtType || ''}؛ الدائرة: ${circuit || ''}؛ الموكل: ${clientName || ''}؛ الصفة: ${clientRole || ''}؛ الخصم: ${opponentName || ''}؛ رقم الدعوى: ${caseNumber || ''}؛ الجلسة: ${sessionDate || ''}`,
       draftingFactsContext,
-      _legalResearchContext ? `مواد البحث القانوني الأولي التي يلزم مراعاتها والتحقق منها: ${_legalResearchContext}` : 'لا توجد نتائج بحث قانوني أولي متاحة؛ لا تخترع مواد أو أرقاماً.',
       'استكمل من آخر موضع في النص السابق. لا تكرر النص المكتمل، ولا تضف وقائع أو طلبات أو أسانيد غير واردة. إذا لم يتوفر نموذج أسلوبي، استخدم أسلوباً قانونياً مهنياً عاماً.'
     ].filter(Boolean).join('\n\n');
 
