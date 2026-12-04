@@ -58,6 +58,7 @@ export interface SavedOcrJob {
 
 export interface SavedOcrTaskLifecycle {
   onStatus?: (status: 'queued' | 'processing' | 'completed' | 'failed') => void | Promise<void>;
+  onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void;
   signal?: AbortSignal;
   enqueueOnly?: boolean;
   deferQueue?: boolean;
@@ -401,6 +402,7 @@ async function requestSavedJob<T extends Record<string, any>>(
       const data = await response.json();
       transientFailures = 0;
       consecutiveNotFound = 0;
+      if (lifecycle?.onStage && ['drafting', 'reviewing', 'completed', 'failed'].includes(String(data?.stage || ''))) lifecycle.onStage(data.stage);
       if (type === 'ocr') {
         const currentStatus = String(data?.status || '');
         const normalizedStatus = currentStatus === 'completed' || currentStatus === 'failed'
@@ -521,15 +523,15 @@ export async function resumeDraftCounterBrief(
   const partial = (() => { try { return localStorage.getItem('amin_judicial_draft_result') || ''; } catch { return ''; } })();
   if (partial && !payload._resumePartialText) payload = { ...payload, _resumePartialText: partial };
   if (typeof payload.facts === 'string' && payload.facts.trim()) saveDraftJobPayload(userId, payload);
-  return requestSavedJob('counter-brief', payload, onChunk, userId, jobId);
+  return requestSavedJob('counter-brief', payload, onChunk, userId, jobId, undefined, undefined, undefined, { onStage });
 }
 
 
-export async function resumeSavedAiTask(type: 'deconstruct' | 'reply' | 'qualify', jobId: string, onChunk?: (text: string) => void, userId?: string): Promise<string> {
+export async function resumeSavedAiTask(type: 'deconstruct' | 'reply' | 'qualify', jobId: string, onChunk?: (text: string) => void, userId?: string, onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void): Promise<string> {
   const payload = readTaskPayload(type, userId) || {};
   const partial = readTaskPartial(type, userId);
   if (partial) payload._resumePartialText = partial;
-  return requestSavedJob(type, payload, onChunk, userId, jobId);
+  return requestSavedJob(type, payload, onChunk, userId, jobId, undefined, undefined, undefined, { onStage });
 }
 
 export async function runSavedPdfOcrTask(
@@ -746,7 +748,7 @@ async function callDirectGeminiApi(_prompt: string, _systemInstruction = EGYPTIA
   throw new Error('تعذر الاتصال بالخادم المركزي للذكاء الاصطناعي.');
 }
 
-export async function deconstructBrief( params: { taskMode?: 'deconstruct' | 'reply'; opponentBriefText: string; caseNature?: string; judicialWorkType?: string; ourPosition?: string; additionalFacts?: string; caseContext?: LegalCaseContext; userId?: string; }, onChunk?: (text: string) => void ): Promise<string> {
+export async function deconstructBrief( params: { taskMode?: 'deconstruct' | 'reply'; opponentBriefText: string; caseNature?: string; judicialWorkType?: string; ourPosition?: string; additionalFacts?: string; caseContext?: LegalCaseContext; userId?: string; }, onChunk?: (text: string) => void, onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void ): Promise<string> {
   await throttleRequests();
   const lawyerVaultContext = getLawyerStyleContext({
     courtType: params.courtType,
@@ -769,14 +771,14 @@ export async function deconstructBrief( params: { taskMode?: 'deconstruct' | 're
 
   try {
     const jobType: SavedJobType = params.taskMode === 'reply' ? 'reply' : 'deconstruct';
-    const result = await requestSavedJob(jobType, payload, onChunk, params.userId);
+    const result = await requestSavedJob(jobType, payload, onChunk, params.userId, undefined, undefined, undefined, undefined, { onStage });
     return cleanDirectResponse(result);
   } catch (err: any) {
     throw new Error(err?.message || 'تعذر إتمام العملية عبر الخادم المركزي.');
   }
 }
 
-export async function draftCounterBrief(params: { courtType?: string; circuit?: string; briefType?: string; judicialWorkType?: string; customJudicialWorkType?: string; clientRole?: string; clientName?: string; opponentName?: string; caseNumber?: string; sessionDate?: string; facts: string; defenses?: string; requests?: string; customInstructions?: string; caseAnalysisContext?: string; userId?: string; }, onChunk?: (text: string) => void ): Promise<string> {
+export async function draftCounterBrief(params: { courtType?: string; circuit?: string; briefType?: string; judicialWorkType?: string; customJudicialWorkType?: string; clientRole?: string; clientName?: string; opponentName?: string; caseNumber?: string; sessionDate?: string; facts: string; defenses?: string; requests?: string; customInstructions?: string; caseAnalysisContext?: string; userId?: string; }, onChunk?: (text: string) => void, onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void ): Promise<string> {
   await throttleRequests();
   const effectiveWorkType =
     params.customJudicialWorkType?.trim()
@@ -813,7 +815,7 @@ export async function draftCounterBrief(params: { courtType?: string; circuit?: 
     if (contextBudget && params.caseAnalysisContext?.trim()) {
       requestPayload.caseAnalysisContext = params.caseAnalysisContext.trim().slice(0, contextBudget);
     }
-    const result = await requestSavedJob('counter-brief', requestPayload, onChunk, params.userId);
+    const result = await requestSavedJob('counter-brief', requestPayload, onChunk, params.userId, undefined, undefined, undefined, undefined, { onStage });
     return cleanDirectResponse(result);
   } catch (err: any) {
     throw new Error(err?.message || 'تعذر إتمام العملية عبر الخادم المركزي.');
