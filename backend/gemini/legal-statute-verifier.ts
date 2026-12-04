@@ -118,7 +118,14 @@ async function searchGoogle(citations: StatuteCitation[]) {
 }
 
 export async function verifyLegalStatuteTexts(documentText: string): Promise<{ document: string; report: string }> {
-  const citations = extractStatuteCitations(documentText);
+  const documentMarker = '[[AMIN_DOCUMENT]]';
+  const documentCloseMarker = '[[/AMIN_DOCUMENT]]';
+  const markerStart = documentText.indexOf(documentMarker);
+  const markerEnd = markerStart >= 0 ? documentText.indexOf(documentCloseMarker, markerStart + documentMarker.length) : -1;
+  const scopeStart = markerStart >= 0 ? markerStart + documentMarker.length : 0;
+  const scopeEnd = markerEnd >= scopeStart ? markerEnd : documentText.length;
+  const legalDocumentText = documentText.slice(scopeStart, scopeEnd);
+  const citations = extractStatuteCitations(legalDocumentText);
   if (!citations.length) return { document: documentText, report: '' };
 
   let chunks: any[] = [];
@@ -195,16 +202,15 @@ export async function verifyLegalStatuteTexts(documentText: string): Promise<{ d
     });
   }
 
-  let safeDocument = documentText;
+  let safeLegalDocument = legalDocumentText;
   for (const result of results) {
     if (result.status === 'verified') continue;
     for (const quote of result.citedTexts) {
-      if (quote.length >= 20) safeDocument = safeDocument.replaceAll(quote, `[حُجب الاقتباس المنسوب إلى المادة ${result.article} من ${result.law} لعدم ثبوت مطابقته لمصدر موثوق]`);
+      if (quote.length >= 20) safeLegalDocument = safeLegalDocument.replaceAll(quote, `[حُجب الاقتباس المنسوب إلى المادة ${result.article} من ${result.law} لعدم ثبوت مطابقته لمصدر موثوق]`);
     }
   }
-
+  const safeDocument = documentText.slice(0, scopeStart) + safeLegalDocument + documentText.slice(scopeEnd);
   const report = JSON.stringify({ version: 1, results });
-
 
   return { document: safeDocument, report };
 }
