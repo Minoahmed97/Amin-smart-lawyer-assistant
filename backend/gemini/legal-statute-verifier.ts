@@ -1,11 +1,64 @@
 import { executeWithKeyRotation, GEMINI_MODELS } from '../keyRotation.ts';
 import { EGYPTIAN_LEGAL_SYSTEM_INSTRUCTION } from './counter-brief.ts';
+import { prepareLegalIntelligenceReport } from './legal-intelligence.ts';
 
 /**
  * A second Gemini generation pass with review-only instructions.
  * No Google Search tool or separate legal-verification service is used.
  */
-export async function reviewLegalDocument(documentText: string): Promise<{ document: string }> {
+function contextValue(value: unknown): string {
+  if (typeof value === 'string') return value.trim();
+  if (value && typeof value === 'object') {
+    try { return JSON.stringify(value); } catch { return ''; }
+  }
+  return '';
+}
+
+async function buildReviewContext(payload: any, taskType: string): Promise<string> {
+  const isDrafting = taskType === 'counter-brief' || payload?.taskMode === 'drafting';
+  const primaryText = contextValue(isDrafting ? payload?.facts : (payload?.opponentBriefText || payload?.facts));
+  const sources: Array<{ label: string; text: string; role?: 'case' | 'style' | 'instructions' | 'opponent' | 'draft' | 'other' }> = [];
+  const add = (label: string, value: unknown, role: 'case' | 'style' | 'instructions' | 'opponent' | 'draft' | 'other' = 'case') => {
+    const text = contextValue(value);
+    if (text) sources.push({ label, text, role });
+  };
+
+  add(isDrafting ? 'وقائع الصياغة الأصلية' : 'مذكرة الخصم الأصلية', primaryText, isDrafting ? 'case' : 'opponent');
+  add('الوقائع والأدلة الإضافية', payload?.additionalFacts, 'case');
+  add('ملف القضية والمستندات المرتبطة', payload?.caseContext, 'case');
+  add('التحليل القانوني السابق المرتبط بالقضية', payload?.caseAnalysisContext, 'case');
+  add('دفوع المحامي', payload?.defenses, 'instructions');
+  add('طلبات المحامي', payload?.requests, 'instructions');
+  add('تعليمات المحامي الإضافية', payload?.customInstructions, 'instructions');
+  add('خزانة المحامي — بصمة أسلوب فقط', payload?.vaultContext, 'style');
+
+  const metadata = [
+    ['نوع المهمة', payload?.taskMode],
+    ['نوع العمل القضائي', payload?.customJudicialWorkType || payload?.effectiveWorkType || payload?.judicialWorkType || payload?.briefType],
+    ['المحكمة', payload?.courtType],
+    ['الدائرة', payload?.circuit],
+    ['طبيعة الدعوى', payload?.caseNature],
+    ['الموكل', payload?.clientName],
+    ['صفة الموكل', payload?.clientRole],
+    ['الخصم', payload?.opponentName],
+    ['رقم الدعوى', payload?.caseNumber],
+    ['الجلسة', payload?.sessionDate],
+    ['موقف الموكل', payload?.ourPosition],
+  ].filter((entry) => entry[1] !== undefined && entry[1] !== null && String(entry[1]).trim())
+    .map(([label, value]) => `${label}: ${String(value)}`)
+    .join('\n');
+  add('بيانات المهمة والدعوى وتعليمات تحديد النطاق', metadata, 'instructions');
+
+  if (!sources.length) return '';
+  return prepareLegalIntelligenceReport(`مراجعة واستكمال قانوني لاحق لمهمة ${taskType}`, sources);
+}
+
+export async function reviewLegalDocument(
+  documentText: string,
+  payload: any = {},
+  taskType = 'counter-brief',
+): Promise<{ document: string }> {
+  const reviewContext = await buildReviewContext(payload, taskType);
   const reviewPrompt = `أنت الآن المراجع القانوني الثاني للمستند بعد انتهاء إعداده. هذه مراجعة لاحقة للمسودة المكتملة، وليست إعادة إنشاء للمستند من الصفر.
 
 مهمتك:
@@ -21,6 +74,9 @@ export async function reviewLegalDocument(documentText: string): Promise<{ docum
 10. احتفظ حرفياً بعلامات الفصل التقنية [[AMIN_STRATEGY]] و[[AMIN_DOCUMENT]] وأي علامات إغلاق مقابلة لها، وبترتيبها كما وردت، حتى لا تتعطل واجهة التطبيق.
 11. أخرج المستند كاملاً بعد المراجعة والتصحيح مباشرة. لا تضف تقرير بحث مستقل أو جدول تحقق آلي أو روابط مصادر غير متاحة. إذا لم تجد إضافة قانونية مؤكدة ومرتبطة بالواقعة، فلا تضف شيئاً لمجرد إظهار أن المراجعة أجرت تعديلات.
 
+سياق القضية الأصلي نفسه الذي استُخدم في المرحلة الأولى، ويُستخدم هنا لفحص انطباق الأسانيد على الوقائع دون اختراع أي واقعة:
+${reviewContext || 'لا يتوفر سياق إضافي محفوظ لهذه المهمة؛ اعتمد على المستند وحده ولا تفترض وقائع.'}
+
 المستند المطلوب مراجعته:
 ${documentText}`;
 
@@ -33,7 +89,7 @@ ${documentText}`;
         temperature: 0.1,
       },
     });
-  }, GEMINI_MODELS, undefined, false, { deadlineAt: Date.now() + 180000 });
+  }, GEMINI_MODELS, undefined, false, { deadlineAt: Date.now() + 180000, draftingMode: true });
 
   const candidate = response?.candidates?.[0] || response?.response?.candidates?.[0];
   const reviewed = String(response?.text || candidate?.content?.parts?.map((part: any) => part?.text || '').join('') || '').trim();
