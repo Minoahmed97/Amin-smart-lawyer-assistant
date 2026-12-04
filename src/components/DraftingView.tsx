@@ -37,6 +37,7 @@ import { persistentStorage } from '../utils/persistentStorage.ts';
 import { AppliedRulesAuditBadge } from './AppliedRulesAuditBadge.tsx';
 import { LegalFollowupChat } from './LegalFollowupChat.tsx';
 import { LegalFactsCompletenessReview } from './LegalFactsCompletenessReview.tsx';
+import { LegalStatuteVerificationReport, splitStatuteVerificationReport } from './LegalStatuteVerificationReport.tsx';
 import { combineLegalStrategyOutput, splitLegalStrategyOutput } from '../utils/legalStrategyOutput.ts';
 
 const sanitizeDraftJobUserId = (value: string | null | undefined): string =>
@@ -130,7 +131,8 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
   const resultOperationRef = useRef(0);
   const clearPersistenceRef = useRef(false);
 
-  const legalStrategyOutput = splitLegalStrategyOutput(generatedBrief);
+  const statuteVerification = splitStatuteVerificationReport(generatedBrief);
+  const legalStrategyOutput = splitLegalStrategyOutput(statuteVerification.document);
   const legalStrategyRecommendation = legalStrategyOutput.strategy;
   const generatedDocument = legalStrategyOutput.document;
 
@@ -1378,6 +1380,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
                 </div>
               )}
             </div>
+            <LegalStatuteVerificationReport raw={statuteVerification.report} />
 
             {generatedBrief && (
               <div className="bg-slate-900/90 border border-slate-700/80 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3 shadow-md">
