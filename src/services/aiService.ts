@@ -505,6 +505,7 @@ export async function resumeDraftCounterBrief(
   onChunk?: (text: string) => void,
   userId?: string,
   fallbackPayload?: Record<string, any>,
+  onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void,
 ): Promise<string> {
   let payload = readDraftJobPayload(userId) || fallbackPayload || {};
   if (typeof payload.facts === 'string' && payload.facts.trim() && !payload.vaultContext) {
