@@ -1,3 +1,5 @@
+import { buildFactCompletenessLedger, formatFactCompletenessLedger } from './legal-facts-completeness.ts';
+
 export type LegalIntelligenceSource = {
   label: string;
   text: string;
@@ -14,15 +16,9 @@ const ROLE_LABELS: Record<NonNullable<LegalIntelligenceSource['role']>, string> 
 };
 
 /**
- * Builds a lossless, source-indexed dossier without making any Gemini calls.
- *
- * The previous implementation called Gemini once for every 18k-character chunk
- * and then repeatedly called Gemini to merge those reports. That multiplied
- * daily Free-tier request consumption before the actual legal task started.
- *
- * This function deliberately preserves each source verbatim. Semantic analysis
- * remains in the task's existing Gemini generation call, while this layer only
- * organizes the full input and keeps source boundaries/roles explicit.
+ * Builds a lossless, source-indexed dossier and a compact deterministic
+ * completeness checklist without making additional Gemini calls.
+ * Original source text is always retained verbatim below the checklist.
  */
 export async function prepareLegalIntelligenceReport(
   task: string,
@@ -46,11 +42,24 @@ export async function prepareLegalIntelligenceReport(
     ].join('\n');
   });
 
+  // Exclude style templates and pure instructions: they must never be treated
+  // as evidence or as facts belonging to the active case.
+  const factSources = validSources.filter((source) => {
+    if (source.role === 'style' || source.role === 'instructions') return false;
+    return !/(?:خزانة المحامي|بصمة أسلوب|تعليمات المحامي)/u.test(String(source.label || ''));
+  }).map((source, index) => ({
+    label: source.label || `مصدر الوقائع ${index + 1}`,
+    text: source.text,
+  }));
+  const factLedger = formatFactCompletenessLedger(buildFactCompletenessLedger(factSources));
+
   return [
     '[ملف السياق القانوني المنظم]',
     `[المهمة: ${task.replace(/[\r\n]+/g, ' ').trim()}]`,
     '[ملاحظة: هذا الملف فهرسة وتجميع أمين للنصوص الأصلية وليس ملخصاً أو تحليلاً مولداً. لا يجوز اعتبار أي معلومة غير واردة في المصادر حقيقة.]',
     '[ضوابط الاستخدام: وقائع القضية الحالية وتعليمات المحامي ومستندات الخصم والمسودة مصادر منفصلة. مصدر الأسلوب/الخزانة للاستفادة من البنية والصياغة فقط، ولا تُنقل منه وقائع أو أسماء أو أرقام قضية نموذجية.]',
+    factLedger,
+    '[المصادر الأصلية الكاملة — المرجع الحاكم عند التعارض مع سجل المؤشرات الآلي]',
     ...sections,
   ].join('\n\n');
 }
