@@ -131,15 +131,41 @@ export type LegalStatuteDiscovery = {
   error?: string;
 };
 
-export async function discoverApplicableLegalStatutes(documentContext: string): Promise<LegalStatuteDiscovery> {
+export async function discoverApplicableLegalStatutes(
+  documentContext: string,
+  diagnostic: { jobId?: string } = {},
+): Promise<LegalStatuteDiscovery> {
+  const startedAt = Date.now();
+  const jobId = String(diagnostic.jobId || '');
+  const citations = extractStatuteCitations(documentContext);
+  console.info('[legal-statute-discovery] search started', {
+    ...(jobId ? { jobId } : {}),
+    inputCitationCount: citations.length,
+    contextCharacters: documentContext.length,
+  });
   try {
-    const citations = extractStatuteCitations(documentContext);
     const response: any = await searchGoogle(citations, documentContext);
     const candidate = response?.candidates?.[0] || response?.response?.candidates?.[0];
     const groundingChunks = candidate?.groundingMetadata?.groundingChunks || response?.groundingMetadata?.groundingChunks || [];
     const text = String(response?.text || candidate?.content?.parts?.map((part: any) => part?.text || '').join('') || '').trim();
-    return { text, groundingChunks: Array.isArray(groundingChunks) ? groundingChunks : [] };
-  } catch {
+    const safeChunks = Array.isArray(groundingChunks) ? groundingChunks : [];
+    const discoveredCitationCount = extractStatuteCitations(text).length;
+    console.info('[legal-statute-discovery] search completed', {
+      ...(jobId ? { jobId } : {}),
+      durationMs: Date.now() - startedAt,
+      responseCharacters: text.length,
+      discoveredCitationCount,
+      groundingSourceCount: safeChunks.length,
+      hasUsableText: Boolean(text),
+    });
+    return { text, groundingChunks: safeChunks };
+  } catch (error: any) {
+    console.warn('[legal-statute-discovery] search failed', {
+      ...(jobId ? { jobId } : {}),
+      durationMs: Date.now() - startedAt,
+      status: Number(error?.status || error?.statusCode || error?.code || 0) || undefined,
+      errorName: String(error?.name || 'Error').slice(0, 80),
+    });
     return { text: '', groundingChunks: [], error: 'تعذر تنفيذ بحث Google عن المواد القانونية قبل الصياغة.' };
   }
 }
