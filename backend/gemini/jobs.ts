@@ -8,7 +8,7 @@ import deconstructHandler from './deconstruct.ts';
 import qualifyHandler from './qualify.ts';
 import refineHandler from './refine.ts';
 import chatHandler from './chat.ts';
-import { reviewLegalDocument, verifyLegalStatuteTexts } from './legal-statute-verifier.ts';
+import { reviewLegalDocument } from './legal-statute-verifier.ts';
 import ocrHandler from '../ocr.ts';
 import { validateBase64Payload, limitBodyString } from '../security.ts';
 
@@ -782,6 +782,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
   let stageYielded = false;
   let handlerJson: any = null;
   let phase = 'start';
+  let lastGeminiConnection: { key: string; model: string } | null = null;
   
   const heartbeat = setInterval(() => {
     void patchJob(jobId, userId, {}).catch(() => {});
@@ -840,7 +841,15 @@ async function processJob(jobId: string, userId: string, token: string, taskType
       ...originalReq,
       method: 'POST',
       headers: { ...(originalReq?.headers || {}), authorization: `Bearer ${token}` },
-      body: { ...payload, stream: true, _jobId: jobId, _jobUserId: userId },
+      body: {
+        ...payload,
+        stream: true,
+        _jobId: jobId,
+        _jobUserId: userId,
+        _onGeminiConnection: (key: string, model: string) => {
+          if (key && model) lastGeminiConnection = { key, model };
+        },
+      },
     };
     phase = 'run-handler';
     await TASK_HANDLERS[taskType](fakeReq, fakeRes);
@@ -861,21 +870,39 @@ async function processJob(jobId: string, userId: string, token: string, taskType
       fullText = JSON.stringify(handlerJson);
     }
 
-    // The first model pass above is unchanged. Only after it completes do we run the independent legal-review pass.
+    // Round two edits the same first-pass document through the same Gemini generator.
     if (['counter-brief', 'deconstruct'].includes(taskType) && fakeRes.statusCode < 400 && !streamError && fullText.trim()) {
+      const reviewStartedAt = Date.now();
       try {
         await patchJob(jobId, userId, { error: 'legal-review' });
         await patchJob(jobId, userId, { partial_result: fullText });
-        const review = await reviewLegalDocument(fullText);
-        const verification = await verifyLegalStatuteTexts(review.document, review.discovery);
-        fullText = verification.document + (verification.report
-          ? `\\n\\n[[AMIN_STATUTE_VERIFICATION_REPORT]]${verification.report}[[/AMIN_STATUTE_VERIFICATION_REPORT]]`
-          : '');
+        const originalCharacters = fullText.length;
+        console.info('[legal-review] started', {
+          jobId,
+          taskType,
+          documentCharacters: originalCharacters,
+          estimatedInputTokens: Math.ceil(originalCharacters / 4),
+          preferredConnectionAvailable: Boolean(lastGeminiConnection),
+        });
+        const review = await reviewLegalDocument(fullText, lastGeminiConnection || undefined);
+        fullText = review.document;
+        console.info('[legal-review] completed', {
+          jobId,
+          taskType,
+          durationMs: Date.now() - reviewStartedAt,
+          originalCharacters,
+          reviewedCharacters: fullText.length,
+        });
         await patchJob(jobId, userId, { error: null });
       } catch (reviewError: any) {
-        console.warn('Post-draft legal review could not complete:', safeDiagnosticMessage(reviewError?.message || reviewError));
+        console.warn('[legal-review] failed', {
+          jobId,
+          taskType,
+          durationMs: Date.now() - reviewStartedAt,
+          error: safeDiagnosticMessage(reviewError?.message || reviewError),
+        });
         reviewFailed = true;
-        streamError = 'تعذر إكمال المراجعة القانونية المستقلة. احتُفظت بالمسودة الأولية ولم تُعتمد كنسخة نهائية.';
+        streamError = 'تعذر إكمال مراجعة المستند وتعديله في الجولة الثانية. احتُفظت بالمسودة الأولى ولم تُعتمد نتيجة غير مكتملة.';
       }
     }
 

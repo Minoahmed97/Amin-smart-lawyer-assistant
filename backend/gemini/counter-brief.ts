@@ -43,7 +43,7 @@ function mergeContinuation(previous: string, next: string): string {
   return next;
 }
 
-export async function generateDeepLegalResponse( prompt: string, onChunk?: (text: string) => void, options: { legalResearch?: boolean; resumeText?: string; resumeGeminiKey?: string; resumeGeminiModel?: string; continuationContext?: string; deadlineAt?: number } = {}, ): Promise<string> {
+export async function generateDeepLegalResponse( prompt: string, onChunk?: (text: string) => void, options: { legalResearch?: boolean; resumeText?: string; resumeGeminiKey?: string; resumeGeminiModel?: string; continuationContext?: string; deadlineAt?: number; onConnection?: (key: string, model: string) => void } = {}, ): Promise<string> {
   // Performance-critical path: the previous implementation generated a full
   // hidden audit response and then sent a second full generation request for
   // the final answer. That doubled model latency and was especially noticeable
@@ -185,6 +185,7 @@ export async function generateDeepLegalResponse( prompt: string, onChunk?: (text
       if (activePair && (!segmentError || segmentBuffer.length > 0)) {
         continuationGeminiStartKey = activePair.split('::')[0];
         continuationGeminiStartModel = activePair.split('::')[1] || '';
+        options.onConnection?.(continuationGeminiStartKey, continuationGeminiStartModel);
       }
       if (segmentError) {
         console.warn('[counter-brief] segment failed; retaining partial output for Gemini continuation', {
@@ -298,6 +299,7 @@ export async function generateDeepLegalResponse( prompt: string, onChunk?: (text
     if (activePair) {
       continuationGeminiStartKey = activePair.split('::')[0];
       continuationGeminiStartModel = activePair.split('::')[1] || '';
+      options.onConnection?.(continuationGeminiStartKey, continuationGeminiStartModel);
     }
     const addition = mergeContinuation(accumulatedText, segmentResult.text || '');
     accumulatedText += addition;
@@ -536,7 +538,7 @@ ${legalReasoningProtocol}
       try {
         // Forward actual model chunks as they arrive. The generator keeps
         // handling continuation internally while the client sees live output.
-        await generateDeepLegalResponse(prompt, writeChunk, { legalResearch, resumeText: typeof _resumePartialText === 'string' ? _resumePartialText : '', continuationContext, deadlineAt: draftingAnalysisDeadline });
+        await generateDeepLegalResponse(prompt, writeChunk, { legalResearch, resumeText: typeof _resumePartialText === 'string' ? _resumePartialText : '', continuationContext, deadlineAt: draftingAnalysisDeadline, onConnection: typeof body?._onGeminiConnection === 'function' ? body._onGeminiConnection : undefined });
         if (!streamedAny) throw new Error('لم تُنتج خدمة الذكاء الاصطناعي نتيجة صالحة.');
         await consumeOperation(req, 'gemini-operation');
         res.write(JSON.stringify({ type: 'done' }) + '\n');
@@ -552,7 +554,7 @@ ${legalReasoningProtocol}
       }
     }
 
-    const resultText = await generateDeepLegalResponse(prompt, undefined, { legalResearch, resumeText: typeof _resumePartialText === 'string' ? _resumePartialText : '', continuationContext, deadlineAt: draftingAnalysisDeadline });
+    const resultText = await generateDeepLegalResponse(prompt, undefined, { legalResearch, resumeText: typeof _resumePartialText === 'string' ? _resumePartialText : '', continuationContext, deadlineAt: draftingAnalysisDeadline, onConnection: typeof body?._onGeminiConnection === 'function' ? body._onGeminiConnection : undefined });
     if (!resultText.trim()) throw new Error('لم تُنتج خدمة الذكاء الاصطناعي نتيجة صالحة.');
     const usage = await consumeOperation(req, 'gemini-operation');
     return res.json({ result: resultText, remainingCredits: usage.remainingCredits, trialRemaining: usage.trialRemaining });
