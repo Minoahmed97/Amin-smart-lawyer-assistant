@@ -863,3 +863,27 @@ export async function refineDraftText( draftText: string, enhancementType: 'more
     throw new Error(err?.message || 'تعذر إتمام العملية عبر الخادم المركزي.');
   }
 }
+
+
+export interface LegalFactsAuditResult {
+  checked: number;
+  found: number;
+  missing: Array<{ source: string; kind: 'date' | 'amount' | 'identifier' | 'party'; value: string }>;
+  coveragePercent: number;
+  notice: string;
+}
+
+export async function auditLegalFactsCompleteness(
+  sources: Array<{ label: string; text: string }>,
+  generatedText: string,
+): Promise<LegalFactsAuditResult> {
+  const response = await fetch('/api/legal/facts-audit', {
+    method: 'POST',
+    headers: getRequestHeaders(),
+    body: JSON.stringify({ sources, generatedText }),
+    cache: 'no-store',
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data?.error || 'تعذرت مراجعة اكتمال الوقائع.');
+  return data as LegalFactsAuditResult;
+}
