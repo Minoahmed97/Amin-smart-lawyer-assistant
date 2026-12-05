@@ -51,9 +51,8 @@ export default async function handler(req: any, res: any) {
     const hasActualLawyerReference = typeof vaultContext === 'string'
       && vaultContext.includes('[النموذج المرجعي المختار')
       && vaultContext.includes('[بصمة أسلوب المحامي — مرجع فعلي');
-    if ((isDrafting || taskMode === 'reply') && !hasActualLawyerReference) {
-      return res.status(400).json({ error: 'لم يتم العثور على نموذج قضائي فعلي في خزنة هذا الحساب. لم يبدأ إعداد المستند؛ أضف أو استعد نموذجك المرجعي أولاً.' });
-    }
+    // Deconstruction is independent from the lawyer vault. Drafting can proceed
+    // with the professional default when no actual reference model is available.
 
     rateLimit(req, 'gemini-deconstruct', 8, 10 * 60 * 1000);
     await enforceAiCooldown(req);
