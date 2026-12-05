@@ -872,7 +872,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
 
     // Review only the proposed court document, never the analytical report.
     // Keep the first-stage report intact and append the reviewed document separately.
-    if (['counter-brief', 'deconstruct', 'reply'].includes(taskType) && fakeRes.statusCode < 400 && !streamError && fullText.trim()) {
+    if (['counter-brief', 'reply'].includes(taskType) && fakeRes.statusCode < 400 && !streamError && fullText.trim()) {
       const reviewStartedAt = Date.now();
       const firstStageText = fullText;
       const isDeconstructionReport = taskType === 'deconstruct' && payload.taskMode !== 'reply' && payload.taskMode !== 'drafting';
@@ -882,21 +882,15 @@ async function processJob(jobId: string, userId: string, token: string, taskType
       if (proposedDocument) {
         try {
           const vaultContext = String(payload.vaultContext || '');
-          if (!vaultContext.includes('[النموذج المرجعي المختار') || !vaultContext.includes('[بصمة أسلوب المحامي — مرجع فعلي')) {
-            throw new Error('لا يمكن اعتماد مستند قضائي دون نموذج فعلي من خزنة المحامي الحالية.');
-          }
+          const hasLawyerReference = vaultContext.includes('[النموذج المرجعي المختار') && vaultContext.includes('[بصمة أسلوب المحامي — مرجع فعلي');
           await patchJob(jobId, userId, { error: 'legal-review' });
           await patchJob(jobId, userId, { partial_result: firstStageText });
           const originalCharacters = proposedDocument.length;
-          console.info('[legal-review] started', { jobId, taskType, documentCharacters: originalCharacters, estimatedInputTokens: Math.ceil(originalCharacters / 4), preferredConnectionAvailable: Boolean(lastGeminiConnection), hasLawyerReference: true });
-          const review = await reviewLegalDocument(proposedDocument, lastGeminiConnection || undefined, vaultContext);
+          console.info('[legal-review] started', { jobId, taskType, documentCharacters: originalCharacters, estimatedInputTokens: Math.ceil(originalCharacters / 4), preferredConnectionAvailable: Boolean(lastGeminiConnection), hasLawyerReference });
+          const review = await reviewLegalDocument(proposedDocument, lastGeminiConnection || undefined, hasLawyerReference ? vaultContext : '');
           const reviewedDocument = review.document.trim();
-          if (isDeconstructionReport) {
-            fullText = `${firstStageText}\n\n[المستند القضائي المقترح بعد المراجعة الثانية — وفق نموذج المحامي المرجعي]\n${reviewedDocument}`;
-          } else {
-            const strategy = firstStageText.match(/\[\[AMIN_STRATEGY\]\][\s\S]*?\[\[\/AMIN_STRATEGY\]\]/)?.[0] || '';
-            fullText = `${strategy ? strategy + '\n\n' : ''}[[AMIN_DOCUMENT]]\n${reviewedDocument}\n[[/AMIN_DOCUMENT]]`;
-          }
+          const strategy = firstStageText.match(/\[\[AMIN_STRATEGY\]\][\s\S]*?\[\[\/AMIN_STRATEGY\]\]/)?.[0] || '';
+          fullText = `${strategy ? strategy + '\n\n' : ''}[[AMIN_DOCUMENT]]\n${reviewedDocument}\n[[/AMIN_DOCUMENT]]`;
           console.info('[legal-review] completed', { jobId, taskType, durationMs: Date.now() - reviewStartedAt, originalCharacters, reviewedCharacters: reviewedDocument.length, firstStageCharacters: firstStageText.length });
           await patchJob(jobId, userId, { error: null });
         } catch (reviewError: any) {
