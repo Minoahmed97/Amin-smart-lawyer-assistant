@@ -381,6 +381,7 @@ export default async function handler(req: any, res: any) {
       } catch {}
     }
     const {
+      taskMode,
       courtType,
       circuit,
       briefType,
@@ -417,7 +418,7 @@ export default async function handler(req: any, res: any) {
     const legalDossier = await prepareLegalIntelligenceReport(
       'صياغة المستند القضائي المطلوب من ملف القضية وبيانات المحامي',
       [
-        { label: 'وقائع القضية', text: facts },
+        { label: taskMode === 'drafting' ? 'مذكرة الخصم أو المستند محل التفنيد — ادعاءات منسوبة للخصم وليست وقائع مسلّماً بصحتها' : 'وقائع القضية', text: facts },
         ...(typeof defenses === 'string' && defenses.trim() ? [{ label: 'دفوع المحامي', text: defenses }] : []),
         ...(typeof requests === 'string' && requests.trim() ? [{ label: 'طلبات المحامي', text: requests }] : []),
         // Custom instructions are passed directly below, without duplicating them in the dossier.
