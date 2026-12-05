@@ -870,41 +870,42 @@ async function processJob(jobId: string, userId: string, token: string, taskType
       fullText = JSON.stringify(handlerJson);
     }
 
-    // Round two edits a single court-ready drafting document. A deconstruction result
-    // also contains the full analytical report, so the generic document editor must not
-    // replace that report with only its proposed pleading.
-    if (taskType === 'counter-brief' && fakeRes.statusCode < 400 && !streamError && fullText.trim()) {
+    // Review only the proposed court document, never the analytical report.
+    // Keep the first-stage report intact and append the reviewed document separately.
+    if (['counter-brief', 'deconstruct', 'reply'].includes(taskType) && fakeRes.statusCode < 400 && !streamError && fullText.trim()) {
       const reviewStartedAt = Date.now();
-      try {
-        await patchJob(jobId, userId, { error: 'legal-review' });
-        await patchJob(jobId, userId, { partial_result: fullText });
-        const originalCharacters = fullText.length;
-        console.info('[legal-review] started', {
-          jobId,
-          taskType,
-          documentCharacters: originalCharacters,
-          estimatedInputTokens: Math.ceil(originalCharacters / 4),
-          preferredConnectionAvailable: Boolean(lastGeminiConnection),
-        });
-        const review = await reviewLegalDocument(fullText, lastGeminiConnection || undefined);
-        fullText = review.document;
-        console.info('[legal-review] completed', {
-          jobId,
-          taskType,
-          durationMs: Date.now() - reviewStartedAt,
-          originalCharacters,
-          reviewedCharacters: fullText.length,
-        });
-        await patchJob(jobId, userId, { error: null });
-      } catch (reviewError: any) {
-        console.warn('[legal-review] failed', {
-          jobId,
-          taskType,
-          durationMs: Date.now() - reviewStartedAt,
-          error: safeDiagnosticMessage(reviewError?.message || reviewError),
-        });
+      const firstStageText = fullText;
+      const proposedDocument = taskType === 'deconstruct'
+        ? firstStageText.match(/\[\[AMIN_PROPOSED_DOCUMENT\]\]([\s\S]*?)\[\[\/AMIN_PROPOSED_DOCUMENT\]\]/)?.[1]?.trim() || ''
+        : firstStageText.match(/\[\[AMIN_DOCUMENT\]\]([\s\S]*?)\[\[\/AMIN_DOCUMENT\]\]/)?.[1]?.trim() || '';
+      if (proposedDocument) {
+        try {
+          const vaultContext = String(payload.vaultContext || '');
+          if (!vaultContext.includes('[النموذج المرجعي المختار') || !vaultContext.includes('[بصمة أسلوب المحامي — مرجع فعلي')) {
+            throw new Error('لا يمكن اعتماد مستند قضائي دون نموذج فعلي من خزنة المحامي الحالية.');
+          }
+          await patchJob(jobId, userId, { error: 'legal-review' });
+          await patchJob(jobId, userId, { partial_result: firstStageText });
+          const originalCharacters = proposedDocument.length;
+          console.info('[legal-review] started', { jobId, taskType, documentCharacters: originalCharacters, estimatedInputTokens: Math.ceil(originalCharacters / 4), preferredConnectionAvailable: Boolean(lastGeminiConnection), hasLawyerReference: true });
+          const review = await reviewLegalDocument(proposedDocument, lastGeminiConnection || undefined, vaultContext);
+          const reviewedDocument = review.document.trim();
+          if (taskType === 'deconstruct') {
+            fullText = `${firstStageText}\n\n[المستند القضائي المقترح بعد المراجعة الثانية — وفق نموذج المحامي المرجعي]\n${reviewedDocument}`;
+          } else {
+            const strategy = firstStageText.match(/\[\[AMIN_STRATEGY\]\][\s\S]*?\[\[\/AMIN_STRATEGY\]\]/)?.[0] || '';
+            fullText = `${strategy ? strategy + '\n\n' : ''}[[AMIN_DOCUMENT]]\n${reviewedDocument}\n[[/AMIN_DOCUMENT]]`;
+          }
+          console.info('[legal-review] completed', { jobId, taskType, durationMs: Date.now() - reviewStartedAt, originalCharacters, reviewedCharacters: reviewedDocument.length, firstStageCharacters: firstStageText.length });
+          await patchJob(jobId, userId, { error: null });
+        } catch (reviewError: any) {
+          console.warn('[legal-review] failed', { jobId, taskType, durationMs: Date.now() - reviewStartedAt, error: safeDiagnosticMessage(reviewError?.message || reviewError) });
+          reviewFailed = true;
+          streamError = 'تعذر إكمال مراجعة المستند وتعديله في الجولة الثانية. احتُفظ بالتقرير والمرحلة الأولى ولم يُعتمد مستند غير مكتمل.';
+        }
+      } else if (taskType !== 'deconstruct') {
         reviewFailed = true;
-        streamError = 'تعذر إكمال مراجعة المستند وتعديله في الجولة الثانية. احتُفظت بالمسودة الأولى ولم تُعتمد نتيجة غير مكتملة.';
+        streamError = 'لم يُعثر على متن المستند المحدد بعلامات المرحلة الأولى؛ لم يُرسل التقرير أو النص المختلط إلى المراجعة الثانية.';
       }
     }
 
