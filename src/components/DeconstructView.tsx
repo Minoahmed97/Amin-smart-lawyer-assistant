@@ -275,6 +275,15 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
     return text;
   };
 
+  // Only transfer an explicitly tagged court document. A deconstruction report
+  // is analysis, not a draft and must never be inserted into the defenses field.
+  const extractProposedCourtDocument = (text: string) => {
+    const match =
+      text.match(/\\[\\[AMIN_PROPOSED_DOCUMENT\\]\\]([\\s\\S]*?)\\[\\[\\/AMIN_PROPOSED_DOCUMENT\\]\\]/)
+      || text.match(/\\[\\[AMIN_DOCUMENT\\]\\]([\\s\\S]*?)\\[\\[\\/AMIN_DOCUMENT\\]\\]/);
+    return match?.[1]?.trim() || '';
+  };
+
   const extractDeconstructOnly = (text: string) => {
     const markers = [
       '12- [الإجراء أو العمل القضائي الأنسب]:',
@@ -637,7 +646,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
                               : extractProposedWorkType(analysisReport);
                           onTransferToDrafting(
                             opponentBriefText,
-                            extractCounterBrief(analysisReport),
+                            extractProposedCourtDocument(analysisReport),
                             caseNature,
                             selectedResponseType,
                             [legalStrategyRecommendation, analysisReport].filter(Boolean).join('\n\n'),
