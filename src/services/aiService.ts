@@ -1,4 +1,4 @@
-import { getCachedLawyerStyleContext, getLawyerStyleContext } from '../utils/legalVaultService.ts';
+import { getLawyerStyleContext } from '../utils/legalVaultService.ts';
 import { getSessionToken } from './authService.ts';
 import type { LegalCaseContext } from '../types.ts';
 
