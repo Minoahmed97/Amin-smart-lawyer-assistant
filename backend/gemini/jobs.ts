@@ -870,8 +870,10 @@ async function processJob(jobId: string, userId: string, token: string, taskType
       fullText = JSON.stringify(handlerJson);
     }
 
-    // Round two edits the same first-pass document through the same Gemini generator.
-    if (['counter-brief', 'deconstruct'].includes(taskType) && fakeRes.statusCode < 400 && !streamError && fullText.trim()) {
+    // Round two edits a single court-ready drafting document. A deconstruction result
+    // also contains the full analytical report, so the generic document editor must not
+    // replace that report with only its proposed pleading.
+    if (taskType === 'counter-brief' && fakeRes.statusCode < 400 && !streamError && fullText.trim()) {
       const reviewStartedAt = Date.now();
       try {
         await patchJob(jobId, userId, { error: 'legal-review' });
