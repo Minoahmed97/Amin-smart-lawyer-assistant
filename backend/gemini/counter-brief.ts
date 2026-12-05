@@ -420,7 +420,7 @@ export default async function handler(req: any, res: any) {
         { label: 'وقائع القضية', text: facts },
         ...(typeof defenses === 'string' && defenses.trim() ? [{ label: 'دفوع المحامي', text: defenses }] : []),
         ...(typeof requests === 'string' && requests.trim() ? [{ label: 'طلبات المحامي', text: requests }] : []),
-        ...(typeof customInstructions === 'string' && customInstructions.trim() ? [{ label: 'تعليمات المحامي', text: customInstructions }] : []),
+        // Custom instructions are passed directly below, without duplicating them in the dossier.
         ...(typeof caseAnalysisContext === 'string' && caseAnalysisContext.trim() ? [{ label: 'التحليل القانوني السابق', text: caseAnalysisContext }] : []),
         ...(typeof caseContext === 'string' && caseContext.trim() ? [{ label: 'ملف القضية والمستندات', text: caseContext }] : []),
       ],
@@ -442,7 +442,7 @@ export default async function handler(req: any, res: any) {
     const draftingVaultContext = typeof vaultContext === 'string' ? vaultContext.trim() : '';
     const draftingDefensesContext = '';
     const draftingRequestsContext = '';
-    const draftingInstructionsContext = '';
+    const draftingInstructionsContext = typeof customInstructions === 'string' ? customInstructions.trim() : '';
     const draftingAnalysisDeadline = Date.now() + 270000;
 
     const legalResearch = /(?:بحث\s+(?:قانوني|عن|في)|تحقق\s+(?:من|من صحة)|مصادر\s+(?:رسمية|موثوقة)|أحكام\s+(?:النقض|الإدارية العليا)|المحكمة\s+الإدارية\s+العليا|رقم\s+طعن|رقم\s+الطعن|مبدأ\s+قضائي|سابقة\s+قضائية|نص\s+المادة|المادة\s+رقم|قانون\s+رقم|آخر\s+تعديل|أحدث\s+تعديل)/i.test([facts, defenses, requests, customInstructions].filter(Boolean).join(' '));
