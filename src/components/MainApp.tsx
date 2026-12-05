@@ -266,14 +266,6 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
   const handleDraftFromQualify = (facts: string, qualificationAnalysis = '', clientGoals = '') => {
     const capturedAt = new Date().toISOString();
     const existingCase = activeCaseId && draftingData.caseContext?.caseId === activeCaseId ? draftingData.caseContext : null;
-    // Keep analytical output out of the defenses field. Older saved cases may
-    // already contain the old accidental report-as-defenses transfer.
-    const previousDefenses = String(existingCase?.defenses || '').trim();
-    const preservedDefenses = previousDefenses
-      && previousDefenses !== draftCounter.trim()
-      && !(analysisContext?.trim() || '').includes(previousDefenses)
-      ? previousDefenses
-      : '';
     const caseContext: LegalCaseContext = {
       schemaVersion: 1,
       caseId: existingCase?.caseId || createCaseId(),
@@ -375,6 +367,14 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
 
     const capturedAt = new Date().toISOString();
     const existingCase = activeCaseId && draftingData.caseContext?.caseId === activeCaseId ? draftingData.caseContext : null;
+    // Keep analytical output out of the defenses field. Older saved cases may
+    // already contain the old accidental report-as-defenses transfer.
+    const previousDefenses = String(existingCase?.defenses || '').trim();
+    const preservedDefenses = previousDefenses
+      && previousDefenses !== draftCounter.trim()
+      && !(analysisContext?.trim() || '').includes(previousDefenses)
+      ? previousDefenses
+      : '';
     const caseContext: LegalCaseContext = {
       schemaVersion: 1,
       caseId: existingCase?.caseId || createCaseId(),
