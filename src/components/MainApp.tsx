@@ -266,6 +266,14 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
   const handleDraftFromQualify = (facts: string, qualificationAnalysis = '', clientGoals = '') => {
     const capturedAt = new Date().toISOString();
     const existingCase = activeCaseId && draftingData.caseContext?.caseId === activeCaseId ? draftingData.caseContext : null;
+    // Keep analytical output out of the defenses field. Older saved cases may
+    // already contain the old accidental report-as-defenses transfer.
+    const previousDefenses = String(existingCase?.defenses || '').trim();
+    const preservedDefenses = previousDefenses
+      && previousDefenses !== draftCounter.trim()
+      && !(analysisContext?.trim() || '').includes(previousDefenses)
+      ? previousDefenses
+      : '';
     const caseContext: LegalCaseContext = {
       schemaVersion: 1,
       caseId: existingCase?.caseId || createCaseId(),
@@ -362,6 +370,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
         ? `نوع المستند المطلوب للرد: "${selectedResponseType}". التزم بهذا النوع ولا تحوله إلى نوع آخر.`
         : 'نوع المستند المطلوب لم يُحدد يدوياً؛ استخدم نوع المستند الذي حددته مرحلة التفكيك، ولا تفترض تلقائياً أنها مذكرة دفاع.',
       'افصل دائماً بين طبيعة الدعوى ونوع المستند المطلوب صياغته.',
+      'تقرير التفنيد السابق مادة تحليلية للاستفادة منها فقط، وليس مذكرة أو نصاً جاهزاً للنسخ. استخلص منه الدفوع والنتائج التي تسندها الوقائع والمستندات، وأعد بناءها داخل متن المستند القضائي المطلوب. لا تُخرج تقرير التفنيد أو عناوينه أو تقسيماته بديلاً عن المستند.',
     ].join('\n');
 
     const capturedAt = new Date().toISOString();
@@ -380,7 +389,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
       caseNature: lockedCaseNature || existingCase?.caseNature || '',
       selectedDocumentType: selectedResponseType || existingCase?.selectedDocumentType || '',
       sessionDate: existingCase?.sessionDate || '',
-      defenses: draftCounter || existingCase?.defenses || '',
+      defenses: preservedDefenses,
       requests: existingCase?.requests || '',
       proceduralStage: existingCase?.proceduralStage || '',
       proceduralStageSource: existingCase?.proceduralStageSource || 'not_provided',
@@ -415,7 +424,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
 
     setDraftingData({
       facts: opponentFacts,
-      defenses: draftCounter,
+      defenses: preservedDefenses,
       briefType: selectedResponseType,
       judicialWorkType: selectedResponseType,
       customInstructions: transferInstruction,
