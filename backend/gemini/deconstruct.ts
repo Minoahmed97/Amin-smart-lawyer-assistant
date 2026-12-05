@@ -178,7 +178,7 @@ ${vaultContext || ''}
 [تنسيق الإخراج]
 أخرج توصية موجزة للمحامي بين [[AMIN_STRATEGY]] و[[/AMIN_STRATEGY]]، ثم المستند كاملاً وحده بين [[AMIN_DOCUMENT]] و[[/AMIN_DOCUMENT]]. لا تخلط التوصية بمتن المستند.` : '';
     const prompt = isDrafting
-      ? legalIntelligenceReport + '\\n\\n' + [facts, defenses, requests, customInstructions, caseAnalysisContext, caseContextText, vaultContext].filter((source) => typeof source === 'string' && source.length > 0).reduce((currentPrompt, source) => currentPrompt.replaceAll(source, ''), draftingPrompt)
+      ? legalIntelligenceReport + '\n\n' + [facts, defenses, requests, customInstructions, caseAnalysisContext, caseContextText, vaultContext].filter((source) => typeof source === 'string' && source.length > 0).reduce((currentPrompt, source) => currentPrompt.replaceAll(source, ''), draftingPrompt)
       : deconstructPrompt.replace(opponentBriefText, () => legalIntelligenceReport).replace(caseContextText, '');
 
     // One centralized source-verification gate for drafting, deconstruction, and reply.
