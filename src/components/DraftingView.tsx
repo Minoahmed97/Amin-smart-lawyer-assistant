@@ -521,6 +521,10 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
         proceduralStageSource: formData.caseContext.proceduralStageSource,
         clientGoals: formData.caseContext.clientGoals,
         verificationNotes: formData.caseContext.verificationNotes,
+        // Preserve the deconstruction report as prior analysis so the drafting
+        // request can use it as source material without putting it in defenses.
+        priorAnalysis: (Array.isArray(formData.caseContext.priorAnalysis) ? formData.caseContext.priorAnalysis : [])
+          .map((item) => ({ type: item.type, content: item.content, capturedAt: item.capturedAt })),
         materials: (Array.isArray(formData.caseContext.materials) ? formData.caseContext.materials : [])
           .filter((item) => item.content.trim() && item.content.trim() !== String(formData.facts || '').trim())
           .map((item) => ({
