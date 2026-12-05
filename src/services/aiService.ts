@@ -790,12 +790,15 @@ export async function draftCounterBrief(params: { courtType?: string; circuit?: 
           ? params.briefType.trim()
           : String((params as typeof params & { caseContext?: LegalCaseContext }).caseContext?.selectedDocumentType || '').trim();
 
-  const lawyerVaultContext = getCachedLawyerStyleContext({
+  const lawyerVaultContext = getLawyerStyleContext({
     courtType: params.courtType,
     briefType: params.briefType,
     judicialWorkType: effectiveWorkType,
     factsOrSubject: params.facts,
   }, params.userId);
+  if (!lawyerVaultContext.includes('[النموذج المرجعي المختار') || !lawyerVaultContext.includes('[بصمة أسلوب المحامي — مرجع فعلي')) {
+    throw new Error('لا يمكن إصدار مستند قضائي قبل إضافة نموذج فعلي إلى خزنة هذا الحساب.');
+  }
 
   try {
     const { userId: _userId, caseAnalysisContext: _caseAnalysisContext, ...requestParams } = params;
