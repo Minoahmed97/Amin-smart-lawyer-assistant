@@ -521,10 +521,6 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
         proceduralStageSource: formData.caseContext.proceduralStageSource,
         clientGoals: formData.caseContext.clientGoals,
         verificationNotes: formData.caseContext.verificationNotes,
-        // Preserve the deconstruction report as prior analysis so the drafting
-        // request can use it as source material without putting it in defenses.
-        priorAnalysis: (Array.isArray(formData.caseContext.priorAnalysis) ? formData.caseContext.priorAnalysis : [])
-          .map((item) => ({ type: item.type, content: item.content, capturedAt: item.capturedAt })),
         materials: (Array.isArray(formData.caseContext.materials) ? formData.caseContext.materials : [])
           .filter((item) => item.content.trim() && item.content.trim() !== String(formData.facts || '').trim())
           .map((item) => ({
@@ -535,11 +531,12 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
             content: item.content,
           })),
       } : null;
+      const priorAnalysisContext = (Array.isArray(formData.caseContext?.priorAnalysis) ? formData.caseContext.priorAnalysis : [])
+        .map((item) => `[تحليل سابق — ${item.type}]\n${item.content}`)
+        .join('\n\n');
       const caseAnalysisContextForPrompt = [
         formData.caseAnalysisContext?.trim() || '',
-        caseContextForPrompt
-          ? `[البيانات المنظمة المحدثة لملف القضية — لا تفترض القيم الفارغة ولا تستنتج المرحلة الإجرائية]:\n${JSON.stringify(caseContextForPrompt, null, 2)}`
-          : '',
+        priorAnalysisContext,
       ].filter(Boolean).join('\n\n');
 
       const aiText = await draftCounterBrief({
