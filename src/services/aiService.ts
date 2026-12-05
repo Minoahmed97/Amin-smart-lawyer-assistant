@@ -785,9 +785,10 @@ export async function draftCounterBrief(params: { courtType?: string; circuit?: 
   }, params.userId);
   try {
     const { userId: _userId, caseAnalysisContext: _caseAnalysisContext, ...requestParams } = params;
+    const { priorAnalysis: _priorAnalysis, ...caseContextWithoutPriorAnalysis } = params.caseContext || {};
     const requestPayload = {
       ...requestParams,
-      caseContext: params.caseContext ? JSON.stringify(params.caseContext) : '',
+      caseContext: params.caseContext ? JSON.stringify(caseContextWithoutPriorAnalysis) : '',
       effectiveWorkType,
       taskMode: 'drafting',
       _routeTaskType: 'deconstruct',
