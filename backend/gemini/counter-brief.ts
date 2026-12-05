@@ -422,7 +422,6 @@ export default async function handler(req: any, res: any) {
         ...(typeof customInstructions === 'string' && customInstructions.trim() ? [{ label: 'تعليمات المحامي', text: customInstructions }] : []),
         ...(typeof caseAnalysisContext === 'string' && caseAnalysisContext.trim() ? [{ label: 'التحليل القانوني السابق', text: caseAnalysisContext }] : []),
         ...(typeof caseContext === 'string' && caseContext.trim() ? [{ label: 'ملف القضية والمستندات', text: caseContext }] : []),
-        ...(typeof vaultContext === 'string' && vaultContext.trim() ? [{ label: 'خزانة المحامي — بصمة أسلوب فقط', text: vaultContext }] : []),
       ],
     );
 
@@ -438,13 +437,15 @@ export default async function handler(req: any, res: any) {
     // Pack long inputs locally; avoid duplicate raw payloads and extra Gemini calls.
     const draftingFactsContext = legalDossier;
     const draftingPriorAnalysisContext = '';
-    const draftingVaultContext = '';
+    // Keep the selected lawyer template separate from the fact-dossier compressor so its structure remains intact.
+    const draftingVaultContext = typeof vaultContext === 'string' ? vaultContext.trim() : '';
     const draftingDefensesContext = '';
     const draftingRequestsContext = '';
     const draftingInstructionsContext = '';
     const draftingAnalysisDeadline = Date.now() + 270000;
 
     const legalResearch = /(?:بحث\s+(?:قانوني|عن|في)|تحقق\s+(?:من|من صحة)|مصادر\s+(?:رسمية|موثوقة)|أحكام\s+(?:النقض|الإدارية العليا)|المحكمة\s+الإدارية\s+العليا|رقم\s+طعن|رقم\s+الطعن|مبدأ\s+قضائي|سابقة\s+قضائية|نص\s+المادة|المادة\s+رقم|قانون\s+رقم|آخر\s+تعديل|أحدث\s+تعديل)/i.test([facts, defenses, requests, customInstructions].filter(Boolean).join(' '));
+    console.info('[counter-brief] lawyer template context', { hasVaultContext: Boolean(draftingVaultContext), hasExactReference: draftingVaultContext.includes('[النموذج المرجعي المختار') && draftingVaultContext.includes('[بصمة أسلوب المحامي — مرجع فعلي'), requestedWorkType: finalWorkType || 'unspecified' });
 
     const legalReasoningProtocol = `[بروتوكول الاستدلال القانوني والتطبيق — إلزامي لكل دفع جوهري]
 لا تكتفِ بذكر القاعدة القانونية أو رقم المادة أو استخدام عبارات إنشائية مثل «استقر القانون» و«من المقرر» و«مما يتعين معه». لا يُعد الدفع مؤسساً قانوناً إلا إذا أوضحت في سياقه، بصورة مترابطة ومحددة:
@@ -489,9 +490,7 @@ ${draftingPriorAnalysisContext ? `[تحليل سابق مرتبط بالقضية
 ${draftingPriorAnalysisContext}
 طابقه مع الوقائع الحالية، ولا تنقل منه معلومة أو دفعاً أو طلباً دون التحقق من سنده، وقدّم البيانات الحالية عند التعارض.` : ''}
 
-${draftingVaultContext ? `[مرجع الخزانة — أسلوب وبنية فقط]
-${draftingVaultContext}
-استخلص منه بصمة المحامي والترويسة وتسلسل الأقسام والعبارات وطريقة الطلبات. لا تنقل وقائع أو أسماء أو تواريخ أو أرقاماً أو دفوعاً أو طلبات تخص النموذج المرجعي.` : ''}
+${draftingVaultContext ? `[النموذج المرجعي الفعلي المختار من خزنة المحامي — مرجع بنيوي ملزم عند تطابق النوع]\n${draftingVaultContext}\nإذا كان النموذج المرجعي من نوع المستند نفسه والفرع القضائي نفسه، فاتبعه عملياً في الترويسة والديباجة وترتيب الأقسام والعناوين وتسلسل عرض الوقائع والدفوع وبناء الفقرات والانتقالات وصياغة الطلبات والخاتمة، ولا تستبدله بقالب عام. حافظ على البنية والخصائص المميزة للنموذج ما دامت ملائمة قانوناً للمهمة الحالية. إذا اختلف نوعه، فلا تنقل هيكله الخاص؛ استفد من بصمته الأسلوبية فقط. في جميع الأحوال استبدل بيانات القضية المرجعية ببيانات القضية الحالية، ولا تنقل أي أسماء أو وقائع أو تواريخ أو أرقام أو مستندات أو دفوع أو طلبات تخص القضية المرجعية.` : '[لا يوجد نموذج مرجعي فعلي صالح من خزنة هذا الحساب؛ استخدم الأصول المهنية العامة دون الادعاء بتطبيق نموذج محفوظ.]'}
 
 [منهج التنفيذ]
 طبّق قواعد العمل القانونية الثابتة في تعليمات النظام على كامل ملف القضية، واختر نوع المستند وهيكله وفق المهمة وبصمة النموذج المرجعي إن توفر، وإلا استخدم أسلوباً قانونياً مهنياً عاماً، دون إسقاط واقعة أو إضافة طلب غير مفوض.
