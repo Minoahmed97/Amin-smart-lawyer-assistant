@@ -894,8 +894,8 @@ async function processJob(jobId: string, userId: string, token: string, taskType
             ['التحليل القانوني السابق', payload.caseAnalysisContext],
           ]
             .filter(([, value]) => typeof value === 'string' && value.trim())
-            .map(([label, value]) => `[${label}]\\n${String(value).trim()}`)
-            .join('\\n\\n');
+            .map(([label, value]) => `[${label}]\n${String(value).trim()}`)
+            .join('\n\n');
           await patchJob(jobId, userId, { error: 'legal-review' });
           await patchJob(jobId, userId, { partial_result: firstStageText });
           const originalCharacters = proposedDocument.length;
