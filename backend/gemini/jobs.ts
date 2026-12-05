@@ -872,7 +872,8 @@ async function processJob(jobId: string, userId: string, token: string, taskType
 
     // Review only the proposed court document, never the analytical report.
     // Keep the first-stage report intact and append the reviewed document separately.
-    if (['counter-brief', 'reply'].includes(taskType) && fakeRes.statusCode < 400 && !streamError && fullText.trim()) {
+    const shouldReviewLegalDocument = ['counter-brief', 'reply'].includes(taskType) || (taskType === 'deconstruct' && payload.taskMode === 'drafting');
+    if (shouldReviewLegalDocument && fakeRes.statusCode < 400 && !streamError && fullText.trim()) {
       const reviewStartedAt = Date.now();
       const firstStageText = fullText;
       const isDeconstructionReport = taskType === 'deconstruct' && payload.taskMode !== 'reply' && payload.taskMode !== 'drafting';
