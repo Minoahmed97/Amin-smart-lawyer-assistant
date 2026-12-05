@@ -508,23 +508,11 @@ export async function resumeDraftCounterBrief(
   onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void,
 ): Promise<string> {
   let payload = readDraftJobPayload(userId) || fallbackPayload || {};
-  if (typeof payload.facts === 'string' && payload.facts.trim() &&
-      (!payload.vaultContext || !String(payload.vaultContext).includes('[النموذج المرجعي المختار') ||
-       !String(payload.vaultContext).includes('[بصمة أسلوب المحامي — مرجع فعلي'))) {
-    const effectiveWorkType = String(
-      payload.customJudicialWorkType || payload.judicialWorkType || payload.briefType ||
-      payload.caseContext?.selectedDocumentType || '',
-    ).trim();
-    const vaultContext = getLawyerStyleContext({
-      courtType: payload.courtType,
-      briefType: payload.briefType,
-      judicialWorkType: effectiveWorkType,
-      factsOrSubject: payload.facts,
-    }, userId);
-    if (!vaultContext.includes('[النموذج المرجعي المختار') || !vaultContext.includes('[بصمة أسلوب المحامي — مرجع فعلي')) {
-      throw new Error('لا يمكن استئناف صياغة مستند قضائي دون نموذج فعلي من خزنة هذا الحساب.');
-    }
-    payload = { ...payload, effectiveWorkType, vaultContext };
+  if (typeof payload.facts === 'string' && payload.facts.trim() && !payload.effectiveWorkType) {
+    payload = {
+      ...payload,
+      effectiveWorkType: String(payload.customJudicialWorkType || payload.judicialWorkType || payload.briefType || payload.caseContext?.selectedDocumentType || '').trim(),
+    };
   }
   const partial = (() => { try { return localStorage.getItem('amin_judicial_draft_result') || ''; } catch { return ''; } })();
   if (partial && !payload._resumePartialText) payload = { ...payload, _resumePartialText: partial };
@@ -756,12 +744,6 @@ async function callDirectGeminiApi(_prompt: string, _systemInstruction = EGYPTIA
 
 export async function deconstructBrief( params: { taskMode?: 'deconstruct' | 'reply'; opponentBriefText: string; caseNature?: string; judicialWorkType?: string; ourPosition?: string; additionalFacts?: string; caseContext?: LegalCaseContext; userId?: string; }, onChunk?: (text: string) => void, onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void ): Promise<string> {
   await throttleRequests();
-  const lawyerVaultContext = getLawyerStyleContext({
-    courtType: params.courtType,
-    judicialWorkType: params.judicialWorkType,
-    factsOrSubject: [params.caseNature, params.additionalFacts, params.opponentBriefText].filter(Boolean).join('\n'),
-  }, params.userId);
-
   const payload = {
     taskMode: params.taskMode || 'deconstruct',
     ...(params.taskMode === 'reply' ? { _routeTaskType: 'deconstruct' } : {}),
@@ -772,7 +754,7 @@ export async function deconstructBrief( params: { taskMode?: 'deconstruct' | 're
     ourPosition: params.ourPosition || '',
     additionalFacts: params.additionalFacts || '',
     caseContext: params.caseContext ? JSON.stringify(params.caseContext) : '',
-    vaultContext: lawyerVaultContext,
+    vaultContext: '',
   };
 
   try {
@@ -801,10 +783,6 @@ export async function draftCounterBrief(params: { courtType?: string; circuit?: 
     judicialWorkType: effectiveWorkType,
     factsOrSubject: params.facts,
   }, params.userId);
-  if (!lawyerVaultContext.includes('[النموذج المرجعي المختار') || !lawyerVaultContext.includes('[بصمة أسلوب المحامي — مرجع فعلي')) {
-    throw new Error('لا يمكن إصدار مستند قضائي قبل إضافة نموذج فعلي إلى خزنة هذا الحساب.');
-  }
-
   try {
     const { userId: _userId, caseAnalysisContext: _caseAnalysisContext, ...requestParams } = params;
     const requestPayload = {
