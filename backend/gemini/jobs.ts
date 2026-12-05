@@ -707,7 +707,7 @@ async function retryDeadlineDraftingJob(
   const attempts = Math.max(0, Number(mergedPayload._draftingRetryCount || 0));
   if (attempts >= 8) return false;
 
-  const nextPayload = { ...mergedPayload, _draftingRetryCount: String(attempts + 1) };
+  const nextPayload: Record<string, string> = { ...mergedPayload, _draftingRetryCount: String(attempts + 1) };
   delete nextPayload._resumePartialText;
   const response = await supabase(
     `${JOB_TABLE}?id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.counter-brief&status=eq.running`,
@@ -734,7 +734,7 @@ async function retryDeadlineDraftingJob(
   }
   console.info('Drafting job checkpoint retained for automatic resume:', JSON.stringify({
     jobId, retryCount: attempts + 1, savedOutputCharacters: partialText.length,
-    hasLedgerCheckpoint: Boolean(nextPayload._draftingState),
+    hasLedgerCheckpoint: Boolean(nextPayload['_draftingState']),
   }));
   return true;
 }
