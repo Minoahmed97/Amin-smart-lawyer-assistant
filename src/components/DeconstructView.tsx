@@ -279,8 +279,8 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
   // is analysis, not a draft and must never be inserted into the defenses field.
   const extractProposedCourtDocument = (text: string) => {
     const match =
-      text.match(/\\[\\[AMIN_PROPOSED_DOCUMENT\\]\\]([\\s\\S]*?)\\[\\[\\/AMIN_PROPOSED_DOCUMENT\\]\\]/)
-      || text.match(/\\[\\[AMIN_DOCUMENT\\]\\]([\\s\\S]*?)\\[\\[\\/AMIN_DOCUMENT\\]\\]/);
+      text.match(/\[\[AMIN_PROPOSED_DOCUMENT\]\]([\s\S]*?)\[\[\/AMIN_PROPOSED_DOCUMENT\]\]/)
+      || text.match(/\[\[AMIN_DOCUMENT\]\]([\s\S]*?)\[\[\/AMIN_DOCUMENT\]\]/);
     return match?.[1]?.trim() || '';
   };
 
