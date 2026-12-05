@@ -137,7 +137,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
       if (selected) {
         setActiveCaseId(selected.case_id);
         restoreCaseIntoDrafting(selected.case_data);
-        setCaseSelectionRevision((value) => value + 1);
+        // Initial restoration is not a user-selected case change; preserve any saved drafting output.
       } else {
         setActiveCaseId('');
         persistentStorage.removeItem(`amin_active_legal_case_${String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`);
