@@ -81,6 +81,8 @@ ${documentText}
     promptCharacters: reviewPrompt.length,
     reviewContextCharacters: reviewContext.length,
     estimatedInputTokens: Math.ceil(reviewPrompt.length / 4),
+    legalResearchRequested: true,
+    googleSearchConfigured: process.env.GEMINI_ENABLE_GOOGLE_SEARCH === 'true',
     preferredConnectionAvailable: Boolean(connection.key && connection.model),
   });
 
@@ -88,6 +90,7 @@ ${documentText}
     const reviewed = await generateDeepLegalResponse(reviewPrompt, () => {}, {
       resumeGeminiKey: connection.key,
       resumeGeminiModel: connection.model,
+      legalResearch: true,
       continuationContext: reviewPrompt,
       deadlineAt: Date.now() + 270000,
     });
