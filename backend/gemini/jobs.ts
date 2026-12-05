@@ -885,7 +885,17 @@ async function processJob(jobId: string, userId: string, token: string, taskType
         try {
           const vaultContext = String(payload.vaultContext || '');
           const hasLawyerReference = vaultContext.includes('[النموذج المرجعي المختار') && vaultContext.includes('[بصمة أسلوب المحامي — مرجع فعلي');
-          const reviewContext = String(payload.caseAnalysisContext || '').trim();
+          const reviewContext = [
+            ['الوقائع الأصلية التي أدخلها المحامي', payload.facts],
+            ['ملف القضية والمستندات المرتبطة', payload.caseContext],
+            ['دفوع المحامي', payload.defenses],
+            ['طلبات المحامي', payload.requests],
+            ['تعليمات المحامي', payload.customInstructions],
+            ['التحليل القانوني السابق', payload.caseAnalysisContext],
+          ]
+            .filter(([, value]) => typeof value === 'string' && value.trim())
+            .map(([label, value]) => `[${label}]\\n${String(value).trim()}`)
+            .join('\\n\\n');
           await patchJob(jobId, userId, { error: 'legal-review' });
           await patchJob(jobId, userId, { partial_result: firstStageText });
           const originalCharacters = proposedDocument.length;
