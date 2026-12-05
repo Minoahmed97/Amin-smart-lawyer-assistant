@@ -396,7 +396,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
       }] : [])],
       priorAnalysis: [...(existingCase?.priorAnalysis || []), ...(analysisContext?.trim() ? [{
         type: 'deconstruction',
-        content: analysisContext.trim().slice(0, 26000),
+        content: analysisContext.trim(),
         capturedAt,
       }] : [])],
       verificationNotes: [
@@ -410,7 +410,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
       '[بيانات ملف القضية المنظمة]:',
       JSON.stringify(caseContextSummary, null, 2),
       ...(existingCase?.priorAnalysis || []).map((item) => `[تحليل سابق - ${item.type}]:\n${item.content}`),
-      analysisContext?.trim() ? `[نتائج التفنيد والتحليل السابق — مرتبطة بذات النزاع]:\n${analysisContext.trim().slice(0, 26000)}\n\nأعد مطابقة كل نتيجة مع الوقائع والمستندات الحالية، ولا تنقل استنتاجاً أو دفعاً دون التحقق من سنده. عند وجود تعارض، اعرضه ولا تتجاهله.` : '',
+      analysisContext?.trim() ? `[نتائج التفنيد والتحليل السابق — مرتبطة بذات النزاع]:\n${analysisContext.trim()}\n\nأعد مطابقة كل نتيجة مع الوقائع والمستندات الحالية، ولا تنقل استنتاجاً أو دفعاً دون التحقق من سنده. عند وجود تعارض، اعرضه ولا تتجاهله.` : '',
     ].filter(Boolean).join('\n\n');
 
     setDraftingData({
@@ -424,7 +424,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
     });
     setCaseSelectionRevision((value) => value + 1);
     setAiWorkMode('drafting');
-    setActiveTab('deconstruct');
+    setActiveTab('draft');
   };
 
   const handleEnableNotifications = async () => {
