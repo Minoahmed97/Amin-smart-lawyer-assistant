@@ -414,13 +414,9 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
         'لم تُحدد المرحلة الإجرائية صراحةً؛ لا يجوز استنتاجها من مجرد نص مذكرة الخصم.',
       ],
     };
-    const caseContextSummary = { schemaVersion: caseContext.schemaVersion, caseId: caseContext.caseId, updatedAt: caseContext.updatedAt, court: caseContext.court, circuit: caseContext.circuit, caseNumber: caseContext.caseNumber, clientName: caseContext.clientName, clientRole: caseContext.clientRole, opponentName: caseContext.opponentName, caseNature: caseContext.caseNature, selectedDocumentType: caseContext.selectedDocumentType, sessionDate: caseContext.sessionDate, defenses: caseContext.defenses, requests: caseContext.requests, proceduralStage: caseContext.proceduralStage, proceduralStageSource: caseContext.proceduralStageSource, clientGoals: caseContext.clientGoals, verificationNotes: caseContext.verificationNotes };
-    const caseAnalysisContext = [
-      '[بيانات ملف القضية المنظمة]:',
-      JSON.stringify(caseContextSummary, null, 2),
-      ...(existingCase?.priorAnalysis || []).map((item) => `[تحليل سابق - ${item.type}]:\n${item.content}`),
-      analysisContext?.trim() ? `[نتائج التفنيد والتحليل السابق — مرتبطة بذات النزاع]:\n${analysisContext.trim()}\n\nأعد مطابقة كل نتيجة مع الوقائع والمستندات الحالية، ولا تنقل استنتاجاً أو دفعاً دون التحقق من سنده. عند وجود تعارض، اعرضه ولا تتجاهله.` : '',
-    ].filter(Boolean).join('\n\n');
+    // The full deconstruction report is already stored once in caseContext.priorAnalysis.
+    // Do not duplicate that large report in caseAnalysisContext as well.
+    const caseAnalysisContext = '';
 
     setDraftingData({
       facts: opponentFacts,
