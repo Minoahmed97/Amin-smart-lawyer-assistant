@@ -783,6 +783,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
   let handlerJson: any = null;
   let phase = 'start';
   let lastGeminiConnection: { key: string; model: string } | null = null;
+  const preservePayloadOnFailure = taskType === 'counter-brief' || (taskType === 'deconstruct' && payload.taskMode === 'drafting');
   
   const heartbeat = setInterval(() => {
     void patchJob(jobId, userId, {}).catch(() => {});
@@ -918,7 +919,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
         });
         if (!finalized) return;
       } else {
-        await patchJob(jobId, userId, { status: 'failed', error, partial_result: fullText, payload: taskType === 'counter-brief' ? payload : {} });
+        await patchJob(jobId, userId, { status: 'failed', error, partial_result: fullText, payload: preservePayloadOnFailure ? payload : {} });
       }
       await sendCompletionPush(userId, jobId, taskType, 'failed', payload.fileName || '');
       return;
@@ -955,7 +956,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
         });
         if (!finalized) return;
       } else {
-        await patchJob(jobId, userId, { status: 'failed', error: message, partial_result: fullText, payload: taskType === 'counter-brief' ? payload : {} });
+        await patchJob(jobId, userId, { status: 'failed', error: message, partial_result: fullText, payload: preservePayloadOnFailure ? payload : {} });
       }
       await sendCompletionPush(userId, jobId, taskType, 'failed', payload.fileName || '');
     } catch (persistError: any) {
