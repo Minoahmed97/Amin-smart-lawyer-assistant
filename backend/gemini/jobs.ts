@@ -875,7 +875,8 @@ async function processJob(jobId: string, userId: string, token: string, taskType
     if (['counter-brief', 'deconstruct', 'reply'].includes(taskType) && fakeRes.statusCode < 400 && !streamError && fullText.trim()) {
       const reviewStartedAt = Date.now();
       const firstStageText = fullText;
-      const proposedDocument = taskType === 'deconstruct'
+      const isDeconstructionReport = taskType === 'deconstruct' && payload.taskMode !== 'reply' && payload.taskMode !== 'drafting';
+      const proposedDocument = isDeconstructionReport
         ? firstStageText.match(/\[\[AMIN_PROPOSED_DOCUMENT\]\]([\s\S]*?)\[\[\/AMIN_PROPOSED_DOCUMENT\]\]/)?.[1]?.trim() || ''
         : firstStageText.match(/\[\[AMIN_DOCUMENT\]\]([\s\S]*?)\[\[\/AMIN_DOCUMENT\]\]/)?.[1]?.trim() || '';
       if (proposedDocument) {
@@ -890,7 +891,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
           console.info('[legal-review] started', { jobId, taskType, documentCharacters: originalCharacters, estimatedInputTokens: Math.ceil(originalCharacters / 4), preferredConnectionAvailable: Boolean(lastGeminiConnection), hasLawyerReference: true });
           const review = await reviewLegalDocument(proposedDocument, lastGeminiConnection || undefined, vaultContext);
           const reviewedDocument = review.document.trim();
-          if (taskType === 'deconstruct') {
+          if (isDeconstructionReport) {
             fullText = `${firstStageText}\n\n[المستند القضائي المقترح بعد المراجعة الثانية — وفق نموذج المحامي المرجعي]\n${reviewedDocument}`;
           } else {
             const strategy = firstStageText.match(/\[\[AMIN_STRATEGY\]\][\s\S]*?\[\[\/AMIN_STRATEGY\]\]/)?.[0] || '';
@@ -903,7 +904,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
           reviewFailed = true;
           streamError = 'تعذر إكمال مراجعة المستند وتعديله في الجولة الثانية. احتُفظ بالتقرير والمرحلة الأولى ولم يُعتمد مستند غير مكتمل.';
         }
-      } else if (taskType !== 'deconstruct') {
+      } else if (!isDeconstructionReport) {
         reviewFailed = true;
         streamError = 'لم يُعثر على متن المستند المحدد بعلامات المرحلة الأولى؛ لم يُرسل التقرير أو النص المختلط إلى المراجعة الثانية.';
       }
