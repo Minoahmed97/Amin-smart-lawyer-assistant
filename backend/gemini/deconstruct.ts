@@ -211,7 +211,7 @@ ${vaultContext || ''}
 6) الاتساق والطلبات: تأكد من عدم تناقض الخلاصة مع التحليل أو الاستراتيجية أو نوع العمل المقترح، ومن أن الطلبات وتعليمات الصياغة تتفق مع الوقائع والمركز القانوني ومرحلة الدعوى.
 7) المراجعة النهائية: أصلح كل خطأ تكتشفه قبل الإخراج، ثم أخرج التقرير النهائي المصحح فقط. لا تعرض قائمة تفكيرك أو مسودة المراجعة أو تقريراً منفصلاً، ولا تستدعِ Gemini مرة أخرى؛ هذه المراجعة جزء من المهمة الحالية وطلب التوليد الحالي فقط.`
       : '';
-    const verifiedFinalPrompt = `${finalPrompt}\n\n${sourceVerificationGate}\n\n${vaultEnforcementInstruction}${deconstructSelfReviewInstruction ? '\\n\\n' + deconstructSelfReviewInstruction : ''}`;
+    const verifiedFinalPrompt = `${finalPrompt}\n\n${sourceVerificationGate}\n\n${vaultEnforcementInstruction}${deconstructSelfReviewInstruction ? '\n\n' + deconstructSelfReviewInstruction : ''}`;
 
     if (body?.stream === true) {
       res.statusCode = 200;
