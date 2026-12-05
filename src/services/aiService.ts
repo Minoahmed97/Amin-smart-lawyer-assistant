@@ -508,17 +508,22 @@ export async function resumeDraftCounterBrief(
   onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void,
 ): Promise<string> {
   let payload = readDraftJobPayload(userId) || fallbackPayload || {};
-  if (typeof payload.facts === 'string' && payload.facts.trim() && !payload.vaultContext) {
+  if (typeof payload.facts === 'string' && payload.facts.trim() &&
+      (!payload.vaultContext || !String(payload.vaultContext).includes('[النموذج المرجعي المختار') ||
+       !String(payload.vaultContext).includes('[بصمة أسلوب المحامي — مرجع فعلي'))) {
     const effectiveWorkType = String(
       payload.customJudicialWorkType || payload.judicialWorkType || payload.briefType ||
       payload.caseContext?.selectedDocumentType || '',
     ).trim();
-    const vaultContext = getCachedLawyerStyleContext({
+    const vaultContext = getLawyerStyleContext({
       courtType: payload.courtType,
       briefType: payload.briefType,
       judicialWorkType: effectiveWorkType,
       factsOrSubject: payload.facts,
     }, userId);
+    if (!vaultContext.includes('[النموذج المرجعي المختار') || !vaultContext.includes('[بصمة أسلوب المحامي — مرجع فعلي')) {
+      throw new Error('لا يمكن استئناف صياغة مستند قضائي دون نموذج فعلي من خزنة هذا الحساب.');
+    }
     payload = { ...payload, effectiveWorkType, vaultContext };
   }
   const partial = (() => { try { return localStorage.getItem('amin_judicial_draft_result') || ''; } catch { return ''; } })();
