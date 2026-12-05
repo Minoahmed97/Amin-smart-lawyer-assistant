@@ -884,11 +884,12 @@ async function processJob(jobId: string, userId: string, token: string, taskType
         try {
           const vaultContext = String(payload.vaultContext || '');
           const hasLawyerReference = vaultContext.includes('[النموذج المرجعي المختار') && vaultContext.includes('[بصمة أسلوب المحامي — مرجع فعلي');
+          const reviewContext = String(payload.caseAnalysisContext || '').trim();
           await patchJob(jobId, userId, { error: 'legal-review' });
           await patchJob(jobId, userId, { partial_result: firstStageText });
           const originalCharacters = proposedDocument.length;
-          console.info('[legal-review] started', { jobId, taskType, documentCharacters: originalCharacters, estimatedInputTokens: Math.ceil(originalCharacters / 4), preferredConnectionAvailable: Boolean(lastGeminiConnection), hasLawyerReference });
-          const review = await reviewLegalDocument(proposedDocument, lastGeminiConnection || undefined, hasLawyerReference ? vaultContext : '');
+          console.info('[legal-review] started', { jobId, taskType, documentCharacters: originalCharacters, reviewContextCharacters: reviewContext.length, estimatedInputTokens: Math.ceil((originalCharacters + reviewContext.length) / 4), preferredConnectionAvailable: Boolean(lastGeminiConnection), hasLawyerReference });
+          const review = await reviewLegalDocument(proposedDocument, lastGeminiConnection || undefined, hasLawyerReference ? vaultContext : '', reviewContext);
           const reviewedDocument = review.document.trim();
           const strategy = firstStageText.match(/\[\[AMIN_STRATEGY\]\][\s\S]*?\[\[\/AMIN_STRATEGY\]\]/)?.[0] || '';
           fullText = `${strategy ? strategy + '\n\n' : ''}[[AMIN_DOCUMENT]]\n${reviewedDocument}\n[[/AMIN_DOCUMENT]]`;
