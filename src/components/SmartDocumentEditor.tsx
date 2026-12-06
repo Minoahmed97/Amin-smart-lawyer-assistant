@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as mammoth from 'mammoth';
+import JSZip from 'jszip';
 import { Bold, Italic, AlignRight, AlignCenter, AlignJustify, List, ListOrdered, FileUp, FilePlus2, Download, Sparkles, Paperclip, X, Loader2, Heading2, Undo2, Redo2, ArrowRight } from 'lucide-react';
 import { editLegalDocumentWithGemini } from '../services/aiService.ts';
 import { exportRichLegalDocToWord } from '../utils/exportHelper.ts';
@@ -49,6 +50,55 @@ const sanitizeDocumentHtml = (value: string): string => {
 const resultHtml = (value: string): string => {
   const cleaned = sanitizeDocumentHtml(value);
   return /<(p|div|h[1-4]|table|ul|ol|blockquote|hr)\b/i.test(cleaned) ? cleaned : textToHtml(value);
+};
+
+const enrichDocxLayout = async (file: File, html: string): Promise<string> => {
+  try {
+    const zip = await JSZip.loadAsync(await file.arrayBuffer());
+    const documentXml = await zip.file('word/document.xml')?.async('text');
+    if (!documentXml) return html;
+    const xml = new DOMParser().parseFromString(documentXml, 'application/xml');
+    const htmlDoc = new DOMParser().parseFromString(html, 'text/html');
+    const borderCss = (node?: Element): string => {
+      if (!node) return '';
+      const edge = Array.from(node.children).find((item) => !['nil','none'].includes(item.getAttribute('w:val') || ''));
+      if (!edge) return '';
+      return Math.max(1, Number(edge.getAttribute('w:sz') || 6) / 8) + 'px solid #' + (edge.getAttribute('w:color') || '64748B');
+    };
+    const xmlTables = Array.from(xml.getElementsByTagName('w:tbl'));
+    const htmlTables = Array.from(htmlDoc.body.querySelectorAll('table'));
+    xmlTables.forEach((table, index) => {
+      const target = htmlTables[index];
+      if (!target) return;
+      const border = borderCss(table.getElementsByTagName('w:tblBorders')[0]);
+      if (border) { target.style.borderCollapse = 'collapse'; target.style.border = border; }
+      const xmlCells = Array.from(table.getElementsByTagName('w:tc'));
+      const htmlCells = Array.from(target.querySelectorAll('td,th'));
+      xmlCells.forEach((cell, cellIndex) => {
+        const targetCell = htmlCells[cellIndex];
+        if (!targetCell) return;
+        const properties = cell.getElementsByTagName('w:tcPr')[0];
+        const fill = properties?.getElementsByTagName('w:shd')[0]?.getAttribute('w:fill');
+        if (fill && fill !== 'auto') targetCell.style.backgroundColor = '#' + fill;
+        const border = borderCss(properties?.getElementsByTagName('w:tcBorders')[0]);
+        if (border) targetCell.style.border = border;
+        targetCell.style.padding = targetCell.style.padding || '6px';
+      });
+    });
+    const xmlParagraphs = Array.from(xml.getElementsByTagName('w:p'));
+    const htmlParagraphs = Array.from(htmlDoc.body.querySelectorAll('p'));
+    xmlParagraphs.forEach((paragraph, index) => {
+      const target = htmlParagraphs[index];
+      if (!target) return;
+      const properties = paragraph.getElementsByTagName('w:pPr')[0];
+      const border = borderCss(properties?.getElementsByTagName('w:pBdr')[0]);
+      if (border) target.style.border = border;
+      const fill = properties?.getElementsByTagName('w:shd')[0]?.getAttribute('w:fill');
+      if (fill && fill !== 'auto') target.style.backgroundColor = '#' + fill;
+      if (border || fill) target.style.padding = target.style.padding || '8px';
+    });
+    return htmlDoc.body.innerHTML;
+  } catch { return html; }
 };
 
 export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId, theme, initialDocument, onOpenDrafting }) => {
@@ -132,7 +182,8 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
       let text = '';
       if (/\.docx$/i.test(file.name)) {
         const result = await mammoth.convertToHtml({ arrayBuffer: await file.arrayBuffer() });
-        const layoutHtml = sanitizeDocumentHtml(result.value || '');
+        const structuredHtml = await enrichDocxLayout(file, result.value || '');
+        const layoutHtml = sanitizeDocumentHtml(structuredHtml);
         text = '[النص المستخرج من النموذج المرجعي]\n' + htmlToText(layoutHtml) + '\n\n[بنية النموذج وتنسيقه بصيغة HTML]\n' + layoutHtml;
       } else if (/\.(txt|md)$/i.test(file.name)) {
         text = await file.text();
