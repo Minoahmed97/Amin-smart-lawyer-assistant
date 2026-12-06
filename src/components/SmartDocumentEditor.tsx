@@ -30,6 +30,8 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
   const [referenceName, setReferenceName] = useState('');
   const [selectedText, setSelectedText] = useState('');
   const [isApplying, setIsApplying] = useState(false);
+  const [geminiResult, setGeminiResult] = useState('');
+  const [pendingWasSelection, setPendingWasSelection] = useState(false);
   const [notice, setNotice] = useState('');
   const [fontFamily, setFontFamily] = useState('Traditional Arabic');
   const [fontSize, setFontSize] = useState('18px');
@@ -147,6 +149,8 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
       return;
     }
     const targetText = selectedText.trim() || savedRangeRef.current?.toString().trim() || '';
+    setPendingWasSelection(Boolean(targetText));
+    setGeminiResult('');
     setIsApplying(true);
     setNotice('جارٍ تنفيذ الأمر بواسطة Gemini...');
     try {
@@ -156,13 +160,10 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
         selectedText: targetText,
         referenceText,
         userId,
-      });
+      }, (chunk) => setGeminiResult((previous) => previous + chunk));
       if (!result.trim()) throw new Error('لم يصل تعديل صالح من Gemini.');
-      const applied = replaceSelection(result.trim(), Boolean(targetText));
-      if (applied) {
-        setCommand('');
-        setNotice(targetText ? 'تم تطبيق تعديل Gemini على الجزء المحدد.' : 'تم تحديث المستند وفق أمر Gemini.');
-      }
+      setGeminiResult(result.trim());
+      setNotice('اكتملت نتيجة Gemini. راجعها أدناه ثم اختر اعتماد التعديل أو رفضه؛ المستند الأصلي لم يتغير بعد.');
     } catch (error: any) {
       setNotice(error?.message || 'تعذر تنفيذ أمر Gemini.');
     } finally {
@@ -175,8 +176,41 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
     setTitle('مستند قانوني جديد');
     setReferenceName('');
     setReferenceText('');
+    setGeminiResult('');
+    setSelectedText('');
+    savedRangeRef.current = null;
     setNotice('تم فتح مستند فارغ.');
     persistHtml();
+  };
+
+  const insertShape = (kind: 'box' | 'line' | 'note') => {
+    const snippets: Record<typeof kind, string> = {
+      box: '<div data-legal-shape="box" style="border:1.5px solid #475569;padding:14px;margin:12px 0;min-height:48px;text-align:right;">اكتب داخل الإطار</div>',
+      line: '<div data-legal-shape="line" style="border-bottom:2px solid #475569;height:12px;margin:12px 0;"><br></div>',
+      note: '<div data-legal-shape="note" style="border:1px solid #d97706;background:#fffbeb;padding:12px;margin:12px 0;text-align:right;">ملاحظة أو تنبيه</div>',
+    };
+    const editor = editorRef.current;
+    if (!editor) return;
+    editor.focus();
+    if (savedRangeRef.current && editor.contains(savedRangeRef.current.commonAncestorContainer)) {
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(savedRangeRef.current);
+    }
+    document.execCommand('insertHTML', false, snippets[kind]);
+    savedRangeRef.current = null;
+    setSelectedText('');
+    persistHtml();
+  };
+
+  const acceptGeminiResult = () => {
+    if (!geminiResult.trim()) return;
+    const applied = replaceSelection(geminiResult.trim(), pendingWasSelection);
+    if (applied) {
+      setGeminiResult('');
+      setCommand('');
+      setNotice(pendingWasSelection ? 'تم اعتماد تعديل Gemini على الجزء المحدد.' : 'تم اعتماد نتيجة Gemini في المستند.');
+    }
   };
 
   const shell = theme === 'warm-light'
@@ -202,8 +236,8 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
           </div>
         </div>
         <input ref={fileInputRef} type="file" accept=".docx" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void importWord(file); event.currentTarget.value = ''; }}/>
-        <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2">
-          <button type="button" title="عريض" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('bold')} className="rounded-md border bg-white p-2 text-slate-800"><Bold size={16}/></button>
+        <div className={`mt-4 flex flex-wrap items-center gap-2 rounded-xl border p-2 ${theme === 'warm-light' ? 'border-slate-300 bg-slate-100' : 'border-slate-600 bg-slate-800'}`}>
+          <button type="button" title="عريض" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('bold')} className={`rounded-md border p-2 ${theme === 'warm-light' ? 'border-slate-300 bg-white text-slate-900 hover:bg-slate-200' : 'border-slate-500 bg-slate-900 text-slate-100 hover:bg-slate-700'}`}><Bold size={16}/></button>
           <button type="button" title="مائل" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('italic')} className="rounded-md border bg-white p-2 text-slate-800"><Italic size={16}/></button>
           <button type="button" title="عنوان" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('formatBlock', 'h2')} className="rounded-md border bg-white p-2 text-slate-800"><Heading2 size={16}/></button>
           <button type="button" title="محاذاة لليمين" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('justifyRight')} className="rounded-md border bg-white p-2 text-slate-800"><AlignRight size={16}/></button>
@@ -211,12 +245,15 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
           <button type="button" title="ضبط" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('justifyFull')} className="rounded-md border bg-white p-2 text-slate-800"><AlignJustify size={16}/></button>
           <button type="button" title="قائمة نقطية" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('insertUnorderedList')} className="rounded-md border bg-white p-2 text-slate-800"><List size={16}/></button>
           <button type="button" title="قائمة مرقمة" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('insertOrderedList')} className="rounded-md border bg-white p-2 text-slate-800"><ListOrdered size={16}/></button>
-          <select aria-label="نوع الخط" value={fontFamily} onChange={(e) => { setFontFamily(e.target.value); if (savedRangeRef.current) runFormat('fontName', e.target.value); else if (editorRef.current) { editorRef.current.style.fontFamily = e.target.value; persistHtml(); } }} className="rounded-md border bg-white px-2 py-2 text-xs text-slate-900"><option>Traditional Arabic</option><option>Arial</option><option>Amiri</option><option>Cairo</option></select>
+          <select aria-label="نوع الخط" value={fontFamily} onChange={(e) => { setFontFamily(e.target.value); if (savedRangeRef.current) runFormat('fontName', e.target.value); else if (editorRef.current) { editorRef.current.style.fontFamily = e.target.value; persistHtml(); } }} className={`rounded-md border px-2 py-2 text-xs ${theme === 'warm-light' ? 'border-slate-300 bg-white text-slate-900' : 'border-slate-500 bg-slate-900 text-slate-100'}`}><option>Traditional Arabic</option><option>Arial</option><option>Amiri</option><option>Cairo</option></select>
           <select aria-label="حجم الخط" value={fontSize} onChange={(e) => { setFontSize(e.target.value); const sizeMap: Record<string, string> = { '16px': '3', '18px': '4', '20px': '5', '22px': '6', '24px': '7' }; if (savedRangeRef.current) runFormat('fontSize', sizeMap[e.target.value] || '4'); else if (editorRef.current) { editorRef.current.style.fontSize = e.target.value; persistHtml(); } }} className="rounded-md border bg-white px-2 py-2 text-xs text-slate-900"><option value="16px">16</option><option value="18px">18</option><option value="20px">20</option><option value="22px">22</option><option value="24px">24</option></select>
           <button type="button" title="تراجع" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('undo')} className="rounded-md border bg-white p-2 text-slate-800"><Undo2 size={16}/></button>
           <button type="button" title="إعادة" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('redo')} className="rounded-md border bg-white p-2 text-slate-800"><Redo2 size={16}/></button>
-          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('insertText', 'الديباجة: ')} className="rounded-md border bg-white px-2 py-2 text-xs text-slate-800">إدراج الديباجة</button>
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('insertText', 'الديباجة: ')} className={`rounded-md border px-2 py-2 text-xs ${theme === 'warm-light' ? 'border-slate-300 bg-white text-slate-900 hover:bg-slate-200' : 'border-slate-500 bg-slate-900 text-slate-100 hover:bg-slate-700'}`}>إدراج الديباجة</button>
           <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('insertText', '\nالطلبات الختامية: ')} className="rounded-md border bg-white px-2 py-2 text-xs text-slate-800">الطلبات الختامية</button>
+          <button type="button" title="إدراج إطار" onMouseDown={(e) => e.preventDefault()} onClick={() => insertShape('box')} className={`rounded-md border px-2 py-2 text-xs font-semibold ${theme === 'warm-light' ? 'border-slate-300 bg-white text-slate-900 hover:bg-slate-200' : 'border-slate-500 bg-slate-900 text-slate-100 hover:bg-slate-700'}`}>إطار</button>
+          <button type="button" title="إدراج خط فاصل" onMouseDown={(e) => e.preventDefault()} onClick={() => insertShape('line')} className={`rounded-md border px-2 py-2 text-xs font-semibold ${theme === 'warm-light' ? 'border-slate-300 bg-white text-slate-900 hover:bg-slate-200' : 'border-slate-500 bg-slate-900 text-slate-100 hover:bg-slate-700'}`}>خط فاصل</button>
+          <button type="button" title="إدراج مربع ملاحظة" onMouseDown={(e) => e.preventDefault()} onClick={() => insertShape('note')} className={`rounded-md border px-2 py-2 text-xs font-semibold ${theme === 'warm-light' ? 'border-amber-400 bg-amber-50 text-amber-950 hover:bg-amber-100' : 'border-amber-500 bg-amber-950 text-amber-100 hover:bg-amber-900'}`}>مربع ملاحظة</button>
         </div>
         <div className="mt-3">
           <input value={title} onChange={(e) => setTitle(e.target.value)} className={`w-full rounded-lg border px-3 py-2 text-sm font-bold ${field}`} placeholder="عنوان المستند"/>
@@ -230,7 +267,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
           onInput={persistHtml}
           onMouseUp={captureSelection}
           onKeyUp={captureSelection}
-          className={`mt-3 min-h-[55vh] rounded-xl border p-5 text-right leading-[2] shadow-inner outline-none focus:border-amber-500 sm:min-h-[680px] ${theme === 'warm-light' ? 'border-slate-300 bg-white text-slate-950' : 'border-slate-600 bg-slate-50 text-slate-950'}`}
+          className={`mt-3 mx-auto min-h-[1123px] w-full max-w-[794px] rounded-sm border p-[2.5cm] text-right leading-[2] shadow-xl outline-none focus:border-amber-500 ${theme === 'warm-light' ? 'border-slate-300 bg-white text-slate-950' : 'border-slate-500 bg-white text-slate-950'}`}
           style={{ fontFamily, fontSize, direction: 'rtl', unicodeBidi: 'plaintext', textAlign: 'right', whiteSpace: 'pre-wrap' }}
         />
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
@@ -251,7 +288,13 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
           <button type="button" disabled={isApplying || !command.trim()} onClick={() => void applyGemini()} className="inline-flex items-center gap-2 rounded-xl bg-amber-600 px-5 py-3 text-sm font-black text-white disabled:opacity-50">{isApplying ? <Loader2 size={17} className="animate-spin"/> : <Sparkles size={17}/>} تنفيذ وتطبيق التعديل</button>
           {isApplying && <span className="text-xs text-slate-500">جارٍ الاتصال بمهمة Gemini المحفوظة؛ لا تغلق الصفحة قبل ظهور النتيجة.</span>}
         </div>
-        {notice && <p role="status" className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs leading-6 text-slate-700">{notice}</p>}
+        {isApplying && <div className={`mt-3 rounded-lg border p-3 text-sm ${theme === 'warm-light' ? 'border-amber-300 bg-amber-50 text-amber-950' : 'border-amber-700 bg-amber-950 text-amber-100'}`} role="status">{geminiResult ? 'Gemini يكتب النتيجة — يتم حفظها هنا للمراجعة...' : 'تم إرسال الطلب إلى Gemini، وجارٍ انتظار النتيجة من المهمة الخلفية...'}</div>}
+        {geminiResult && <div className={`mt-4 rounded-xl border p-4 ${theme === 'warm-light' ? 'border-emerald-300 bg-emerald-50 text-slate-900' : 'border-emerald-700 bg-slate-900 text-slate-100'}`}>
+          <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-black">نتيجة Gemini — معاينة قبل الاعتماد</h4><span className="text-xs opacity-70">{geminiResult.length.toLocaleString('ar-EG')} حرف</span></div>
+          <pre dir="rtl" className="mt-3 max-h-[520px] overflow-auto whitespace-pre-wrap break-words rounded-lg border border-current/20 bg-white p-4 text-right font-[inherit] leading-8 text-slate-950">{geminiResult}</pre>
+          {!isApplying && <div className="mt-3 flex flex-wrap gap-2"><button type="button" onClick={acceptGeminiResult} className="rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-800">اعتماد وإدراج النتيجة</button><button type="button" onClick={() => { setGeminiResult(''); setNotice('تم رفض النتيجة؛ المستند الأصلي لم يتغير.'); }} className={`rounded-lg border px-4 py-2.5 text-sm font-bold ${theme === 'warm-light' ? 'border-rose-300 bg-white text-rose-800 hover:bg-rose-50' : 'border-rose-700 bg-slate-950 text-rose-300 hover:bg-rose-950'}`}>رفض النتيجة</button></div>}
+        </div>}
+        {notice && <p role="status" className={`mt-3 rounded-lg border p-3 text-xs leading-6 ${theme === 'warm-light' ? 'border-slate-300 bg-slate-100 text-slate-800' : 'border-slate-600 bg-slate-800 text-slate-100'}`}>{notice}</p>}
       </section>
     </div>
   );

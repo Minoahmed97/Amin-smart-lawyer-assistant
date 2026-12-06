@@ -173,7 +173,11 @@ function htmlToWordParagraphs(html: string): string {
       ? `${Array.from(listParent.children).indexOf(block) + 1}. `
       : '• ';
     const markerRun = listMarker ? `<w:r><w:rPr><w:rFonts w:ascii="Traditional Arabic" w:hAnsi="Traditional Arabic" w:cs="Traditional Arabic"/></w:rPr><w:t xml:space="preserve">${xmlEscape(listMarker)}</w:t></w:r>` : '';
-    return `<w:p><w:pPr><w:bidi/><w:jc w:val="${heading ? 'center' : 'both'}"/><w:spacing w:after="180" w:line="360" w:lineRule="auto"/>${listIndent}${heading ? '<w:keepNext/>' : ''}</w:pPr>${markerRun}${runs.join('')}</w:p>`;
+    const shape = block.getAttribute('data-legal-shape') || '';
+    const shapeBorder = shape === 'box' || shape === 'note'
+      ? '<w:pBdr><w:top w:val="single" w:sz="8" w:space="6" w:color="64748B"/><w:left w:val="single" w:sz="8" w:space="6" w:color="64748B"/><w:bottom w:val="single" w:sz="8" w:space="6" w:color="64748B"/><w:right w:val="single" w:sz="8" w:space="6" w:color="64748B"/></w:pBdr>'
+      : shape === 'line' ? '<w:pBdr><w:bottom w:val="single" w:sz="12" w:space="4" w:color="64748B"/></w:pBdr>' : '';
+    return `<w:p><w:pPr><w:bidi/><w:jc w:val="${heading ? 'center' : 'both'}"/><w:spacing w:after="180" w:line="360" w:lineRule="auto"/>${listIndent}${shapeBorder}${heading ? '<w:keepNext/>' : ''}</w:pPr>${markerRun}${runs.join('')}</w:p>`;
   }).filter(Boolean).join('') || '<w:p><w:pPr><w:bidi/><w:jc w:val="both"/></w:pPr></w:p>';
 }
 
