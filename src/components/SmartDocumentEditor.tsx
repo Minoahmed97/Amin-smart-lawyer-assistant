@@ -18,6 +18,39 @@ const htmlToText = (value: string) => {
   return (doc.body.innerText || doc.body.textContent || '').trim();
 };
 
+// Keep document-formatting markup returned by Gemini; discard scripts and active attributes.
+const sanitizeDocumentHtml = (value: string): string => {
+  const source = value.replace(/^```(?:html)?\s*/i, '').replace(/\s*```$/, '');
+  const doc = new DOMParser().parseFromString(source, 'text/html');
+  const allowedTags = new Set(['P','DIV','SPAN','BR','STRONG','B','EM','I','U','S','H1','H2','H3','H4','UL','OL','LI','TABLE','THEAD','TBODY','TR','TH','TD','BLOCKQUOTE','HR']);
+  const allowedStyles = new Set(['text-align','direction','font-family','font-size','font-weight','font-style','text-decoration','border','border-top','border-bottom','border-left','border-right','padding','margin','background-color','width','height','vertical-align']);
+  const clean = (element: Element) => {
+    Array.from(element.attributes).forEach((attribute) => {
+      const name = attribute.name.toLowerCase();
+      if (name === 'style') {
+        const declarations = attribute.value.split(';').map((part) => part.trim()).filter(Boolean).filter((part) => {
+          const colon = part.indexOf(':');
+          return colon > 0 && allowedStyles.has(part.slice(0, colon).trim().toLowerCase()) && !/url\s*\(|expression|javascript:/i.test(part);
+        });
+        if (declarations.length) element.setAttribute('style', declarations.join(';')); else element.removeAttribute('style');
+      } else if (['colspan','rowspan'].includes(name) && ['TD','TH'].includes(element.tagName)) {
+        if (!/^\d{1,2}$/.test(attribute.value)) element.removeAttribute(name);
+      } else if (name !== 'data-legal-shape') element.removeAttribute(name);
+    });
+    Array.from(element.children).forEach((child) => {
+      if (!allowedTags.has(child.tagName)) child.replaceWith(...Array.from(child.childNodes)); else clean(child);
+    });
+  };
+  Array.from(doc.body.children).forEach((child) => {
+    if (allowedTags.has(child.tagName)) clean(child); else child.replaceWith(...Array.from(child.childNodes));
+  });
+  return doc.body.innerHTML.trim() || textToHtml(value);
+};
+const resultHtml = (value: string): string => {
+  const cleaned = sanitizeDocumentHtml(value);
+  return /<(p|div|h[1-4]|table|ul|ol|blockquote|hr)\b/i.test(cleaned) ? cleaned : textToHtml(value);
+};
+
 export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId, theme, initialDocument, onOpenDrafting }) => {
   const editorRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -98,8 +131,9 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
     try {
       let text = '';
       if (/\.docx$/i.test(file.name)) {
-        const result = await mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() });
-        text = result.value;
+        const result = await mammoth.convertToHtml({ arrayBuffer: await file.arrayBuffer() });
+        const layoutHtml = sanitizeDocumentHtml(result.value || '');
+        text = '[النص المستخرج من النموذج المرجعي]\n' + htmlToText(layoutHtml) + '\n\n[بنية النموذج وتنسيقه بصيغة HTML]\n' + layoutHtml;
       } else if (/\.(txt|md)$/i.test(file.name)) {
         text = await file.text();
       } else {
@@ -107,7 +141,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
       }
       setReferenceText(text.slice(0, 120000));
       setReferenceName(file.name);
-      setNotice('تم إرفاق المستند المرجعي وإتاحته لأوامر Gemini.');
+      setNotice('تم إرفاق النموذج المرجعي بنصه وبنيته وتنسيقه المتاحين للتحليل.');
     } catch (error: any) {
       setNotice(error?.message || 'تعذر قراءة المستند المرجعي.');
     }
@@ -118,16 +152,11 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
     const range = savedRangeRef.current;
     if (editor && range && editor.contains(range.commonAncestorContainer)) {
       range.deleteContents();
-      const fragment = document.createDocumentFragment();
-      const lines = replacement.replace(/\r\n?/g, '\n').split('\n');
-      lines.forEach((line, index) => {
-        if (index) fragment.appendChild(document.createElement('br'));
-        fragment.appendChild(document.createTextNode(line));
-      });
+      const fragment = document.createRange().createContextualFragment(resultHtml(replacement));
       range.insertNode(fragment);
       savedRangeRef.current = null;
     } else if (editor && !wasSelection) {
-      editor.innerHTML = textToHtml(replacement);
+      editor.innerHTML = resultHtml(replacement);
     } else {
       setNotice('لم نطبق التعديل لأن موضع النص المحدد لم يعد صالحاً. أعد تحديد الفقرة ثم حاول مرة أخرى.');
       return false;
@@ -291,7 +320,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
         {isApplying && <div className={`mt-3 rounded-lg border p-3 text-sm ${theme === 'warm-light' ? 'border-amber-300 bg-amber-50 text-amber-950' : 'border-amber-700 bg-amber-950 text-amber-100'}`} role="status">{geminiResult ? 'Gemini يكتب النتيجة — يتم حفظها هنا للمراجعة...' : 'تم إرسال الطلب إلى Gemini، وجارٍ انتظار النتيجة من المهمة الخلفية...'}</div>}
         {geminiResult && <div className={`mt-4 rounded-xl border p-4 ${theme === 'warm-light' ? 'border-emerald-300 bg-emerald-50 text-slate-900' : 'border-emerald-700 bg-slate-900 text-slate-100'}`}>
           <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-black">نتيجة Gemini — معاينة قبل الاعتماد</h4><span className="text-xs opacity-70">{geminiResult.length.toLocaleString('ar-EG')} حرف</span></div>
-          <pre dir="rtl" className="mt-3 max-h-[520px] overflow-auto whitespace-pre-wrap break-words rounded-lg border border-current/20 bg-white p-4 text-right font-[inherit] leading-8 text-slate-950">{geminiResult}</pre>
+          <div dir="rtl" className="mt-3 max-h-[620px] overflow-auto rounded-lg border border-current/20 bg-white p-4 text-right text-slate-950 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-slate-500 [&_td]:p-2 [&_th]:border [&_th]:border-slate-500 [&_th]:bg-slate-100 [&_th]:p-2 [&_p]:my-2 [&_hr]:my-4 [&_hr]:border-slate-400" dangerouslySetInnerHTML={{ __html: sanitizeDocumentHtml(geminiResult) }} />
           {!isApplying && <div className="mt-3 flex flex-wrap gap-2"><button type="button" onClick={acceptGeminiResult} className="rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-800">اعتماد وإدراج النتيجة</button><button type="button" onClick={() => { setGeminiResult(''); setNotice('تم رفض النتيجة؛ المستند الأصلي لم يتغير.'); }} className={`rounded-lg border px-4 py-2.5 text-sm font-bold ${theme === 'warm-light' ? 'border-rose-300 bg-white text-rose-800 hover:bg-rose-50' : 'border-rose-700 bg-slate-950 text-rose-300 hover:bg-rose-950'}`}>رفض النتيجة</button></div>}
         </div>}
         {notice && <p role="status" className={`mt-3 rounded-lg border p-3 text-xs leading-6 ${theme === 'warm-light' ? 'border-slate-300 bg-slate-100 text-slate-800' : 'border-slate-600 bg-slate-800 text-slate-100'}`}>{notice}</p>}
