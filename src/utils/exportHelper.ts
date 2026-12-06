@@ -147,9 +147,22 @@ function xmlEscape(value: string): string {
 function htmlToWordParagraphs(html: string): string {
   const parser = new DOMParser();
   const doc = parser.parseFromString(html || '<p></p>', 'text/html');
-  const blocks = Array.from(doc.body.querySelectorAll('p,h1,h2,h3,div,li,blockquote'));
+  const blocks = Array.from(doc.body.querySelectorAll('p,h1,h2,h3,div,li,blockquote,table,hr')).filter((block) => !block.closest('table') || block.tagName.toLowerCase() === 'table');
   const sourceBlocks = blocks.length ? blocks : [doc.body];
   return sourceBlocks.map((block) => {
+    const blockTag = block.tagName.toLowerCase();
+    if (blockTag === 'hr') return '<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="12" w:space="4" w:color="64748B"/></w:pBdr></w:pPr></w:p>';
+    if (blockTag === 'table') {
+      const rows = Array.from(block.querySelectorAll('tr')).map((row) => {
+        const cells = Array.from(row.children).filter((cell) => ['TD','TH'].includes(cell.tagName)).map((cell) => {
+          const isHeader = cell.tagName === 'TH';
+          const cellText = xmlEscape((cell.textContent || '').trim());
+          return '<w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/><w:tcBorders><w:top w:val="single" w:sz="6" w:color="475569"/><w:left w:val="single" w:sz="6" w:color="475569"/><w:bottom w:val="single" w:sz="6" w:color="475569"/><w:right w:val="single" w:sz="6" w:color="475569"/></w:tcBorders>' + (isHeader ? '<w:shd w:fill="E2E8F0"/>' : '') + '</w:tcPr><w:p><w:pPr><w:bidi/><w:jc w:val="right"/></w:pPr><w:r><w:rPr>' + (isHeader ? '<w:b/><w:bCs/>' : '') + '<w:rFonts w:ascii="Traditional Arabic" w:hAnsi="Traditional Arabic" w:cs="Traditional Arabic"/></w:rPr><w:t xml:space="preserve">' + cellText + '</w:t></w:r></w:p></w:tc>';
+        }).join('');
+        return '<w:tr>' + cells + '</w:tr>';
+      }).join('');
+      return '<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblBorders><w:top w:val="single" w:sz="6" w:color="475569"/><w:left w:val="single" w:sz="6" w:color="475569"/><w:bottom w:val="single" w:sz="6" w:color="475569"/><w:right w:val="single" w:sz="6" w:color="475569"/><w:insideH w:val="single" w:sz="4" w:color="94A3B8"/><w:insideV w:val="single" w:sz="4" w:color="94A3B8"/></w:tblBorders></w:tblPr>' + rows + '</w:tbl>';
+    }
     const runs: string[] = [];
     const walk = (node: Node, bold = false, italic = false) => {
       if (node.nodeType === Node.TEXT_NODE) {
