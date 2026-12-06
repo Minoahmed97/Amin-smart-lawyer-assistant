@@ -62,7 +62,17 @@ function replaceDocxBodyXml(documentXml: string, content: string): string {
   const body = xmlDoc.getElementsByTagNameNS(ns, 'body')[0];
   if (!body) throw new Error('لم يتم العثور على متن المستند داخل قالب وورد.');
   const getText = (el: Element) => Array.from(el.getElementsByTagNameNS(ns, 't')).map((node) => node.textContent || '').join('').replace(/\s+/g, ' ').trim();
-  const isBodyStart = (text: string) => /مذكرة\s+بدفاع|^مذكرة$|^بدفاع\b|صحيفة\s+دعوى|أمام\s+محكمة|الوقائع|أسباب\s+الطعن|الموضوع\s*[:：]|المدعي\s*[:：]|المدعى\s+عليه|بدفاع\s+السيد/.test(text);
+  const normalizeArabicMarker = (text: string) => text
+    .normalize('NFKC')
+    .replace(/[\u0640\u064B-\u065F\u0670]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/\s+/g, '')
+    .trim();
+  const isBodyStart = (text: string) => {
+    const normalized = normalizeArabicMarker(text);
+    return /مذكره|بدفاعالسيد|صحيفهدعوى|اماممحكمه|الوقائع|اسبابالطعن|الموضوع[:：]?|المدعي[:：]?|المدعىعليه/.test(normalized);
+  };
   const allParagraphs = Array.from(body.getElementsByTagNameNS(ns, 'p'));
   const markerIndex = allParagraphs.findIndex((paragraph) => isBodyStart(getText(paragraph)));
   if (markerIndex < 0) throw new Error('لم أجد بداية متن القضية القديمة داخل النموذج. يجب أن يحتوي النموذج على عنوان واضح مثل «مذكرة» أو «صحيفة دعوى» أو «الموضوع:» حتى أستبدل المتن دون المساس بالدباجة.');
