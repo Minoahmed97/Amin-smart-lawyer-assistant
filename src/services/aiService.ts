@@ -862,7 +862,7 @@ export async function editLegalDocumentWithGemini(params: {
 }, onChunk?: (text: string) => void): Promise<string> {
   await throttleRequests();
   const result = await requestSavedJob('refine', {
-    draftText: params.documentText,
+    draftText: params.documentText || 'لا يوجد مستند مفتوح؛ أنشئ مستنداً جديداً بالاستناد إلى المستند المرجعي المرفق وفق أمر المحامي.',
     operationMode: 'editor',
     editorCommand: params.command,
     selectedText: params.selectedText || '',

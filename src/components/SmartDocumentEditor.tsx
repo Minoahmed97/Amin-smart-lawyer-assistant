@@ -135,10 +135,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
       setNotice('اكتب أمر Gemini المطلوب تنفيذه.');
       return;
     }
-    captureSelection();
-    const selection = window.getSelection();
-    if (selection?.rangeCount && editor?.contains(selection.anchorNode)) savedRangeRef.current = selection.getRangeAt(0).cloneRange();
-    const targetText = selectedText.trim() || selection?.toString().trim() || '';
+    const targetText = selectedText.trim() || savedRangeRef.current?.toString().trim() || '';
     setIsApplying(true);
     setNotice('جارٍ تنفيذ الأمر بواسطة Gemini...');
     try {

@@ -173,6 +173,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
   };
 
   const handleTabChange = (targetTab: 'draft' | 'deconstruct' | 'qualify' | 'editor' | 'defenses' | 'vault' | 'community') => {
+    if (targetTab === 'qualify') { setActiveTab('editor'); return; }
     if (targetTab === 'draft') {
       setAiWorkMode('drafting');
       setActiveTab('deconstruct');

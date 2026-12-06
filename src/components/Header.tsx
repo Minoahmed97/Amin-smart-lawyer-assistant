@@ -232,8 +232,8 @@ export const Header: React.FC<HeaderProps> = ({
                       <button onClick={() => { setActiveTab('defenses'); closeMenu(); }} className="header-menu-item" role="menuitem">
                         <BookOpen className="w-4 h-4 text-indigo-300" /><span>موسوعة الدفوع</span>
                       </button>
-                      <button onClick={() => { setActiveTab('qualify'); closeMenu(); }} className="header-menu-item" role="menuitem">
-                        <Compass className="w-4 h-4 text-emerald-300" /><span>دراسة الموقف القانوني والبدائل قبل التقاضي</span>
+                      <button onClick={() => { setActiveTab('editor'); closeMenu(); }} className="header-menu-item" role="menuitem">
+                        <FileText className="w-4 h-4 text-emerald-300" /><span>محرر المستندات الذكي (Word + Gemini)</span>
                       </button>
                       <button onClick={() => { setActiveTab('community'); closeMenu(); }} className="header-menu-item" role="menuitem">
                         <Megaphone className="w-4 h-4 text-amber-300" /><span>مجتمع المنظومة</span>
