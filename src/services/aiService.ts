@@ -1,6 +1,6 @@
 import { getLawyerStyleContext } from '../utils/legalVaultService.ts';
 import { getSessionToken } from './authService.ts';
-import type { LegalCaseContext } from '../types.ts';
+import type { LegalCaseContext, SmartDocumentEditorRequest } from '../types.ts';
 
 // Throttling control to prevent burst requests
 let lastRequestTimestamp = 0;
@@ -853,13 +853,7 @@ export async function refineDraftText( draftText: string, enhancementType: 'more
 }
 
 
-export async function editLegalDocumentWithGemini(params: {
-  documentText: string;
-  command: string;
-  selectedText?: string;
-  referenceText?: string;
-  userId?: string;
-}, onChunk?: (text: string) => void): Promise<string> {
+export async function editLegalDocumentWithGemini(params: SmartDocumentEditorRequest, onChunk?: (text: string) => void): Promise<string> {
   await throttleRequests();
   const result = await requestSavedJob('refine', {
     draftText: params.documentText || 'لا يوجد مستند مفتوح؛ أنشئ مستنداً جديداً بالاستناد إلى المستند المرجعي المرفق وفق أمر المحامي.',

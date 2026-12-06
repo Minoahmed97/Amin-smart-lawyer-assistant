@@ -35,6 +35,14 @@ export interface DeconstructionDraftingTransfer {
   sourceDocumentText?: string;
 }
 
+export interface SmartDocumentEditorRequest {
+  documentText: string;
+  command: string;
+  selectedText?: string;
+  referenceText?: string;
+  userId?: string;
+}
+
 export interface LegalCaseContext {
   schemaVersion: 1;
   caseId: string;

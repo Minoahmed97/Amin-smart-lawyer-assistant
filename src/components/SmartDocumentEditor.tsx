@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import mammoth from 'mammoth';
+import * as mammoth from 'mammoth';
 import { Bold, Italic, AlignRight, AlignCenter, AlignJustify, List, ListOrdered, FileUp, FilePlus2, Download, Sparkles, Paperclip, X, Loader2, Heading2, Undo2, Redo2, ArrowRight } from 'lucide-react';
 import { editLegalDocumentWithGemini } from '../services/aiService.ts';
 import { exportRichLegalDocToWord } from '../utils/exportHelper.ts';
@@ -104,7 +104,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
     }
   };
 
-  const replaceSelection = (replacement: string) => {
+  const replaceSelection = (replacement: string, wasSelection: boolean): boolean => {
     const editor = editorRef.current;
     const range = savedRangeRef.current;
     if (editor && range && editor.contains(range.commonAncestorContainer)) {
@@ -117,11 +117,15 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
       });
       range.insertNode(fragment);
       savedRangeRef.current = null;
-    } else if (editor) {
+    } else if (editor && !wasSelection) {
       editor.innerHTML = textToHtml(replacement);
+    } else {
+      setNotice('لم نطبق التعديل لأن موضع النص المحدد لم يعد صالحاً. أعد تحديد الفقرة ثم حاول مرة أخرى.');
+      return false;
     }
     persistHtml();
     setSelectedText('');
+    return true;
   };
 
   const applyGemini = async () => {
@@ -147,9 +151,11 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
         userId,
       });
       if (!result.trim()) throw new Error('لم يصل تعديل صالح من Gemini.');
-      replaceSelection(result.trim());
-      setCommand('');
-      setNotice(targetText ? 'تم تطبيق تعديل Gemini على الجزء المحدد.' : 'تم تحديث المستند وفق أمر Gemini.');
+      const applied = replaceSelection(result.trim(), Boolean(targetText));
+      if (applied) {
+        setCommand('');
+        setNotice(targetText ? 'تم تطبيق تعديل Gemini على الجزء المحدد.' : 'تم تحديث المستند وفق أمر Gemini.');
+      }
     } catch (error: any) {
       setNotice(error?.message || 'تعذر تنفيذ أمر Gemini.');
     } finally {
@@ -210,7 +216,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
         </div>
         <div
           ref={editorRef}
-          contentEditable
+          contentEditable={!isApplying}
           suppressContentEditableWarning
           dir="rtl"
           lang="ar"
