@@ -53,7 +53,14 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
   }, [initialDocument.revision, storageKey]);
 
   const runFormat = (commandName: string, value?: string) => {
-    editorRef.current?.focus();
+    const editor = editorRef.current;
+    if (!editor) return;
+    editor.focus();
+    if (savedRangeRef.current && editor.contains(savedRangeRef.current.commonAncestorContainer)) {
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(savedRangeRef.current);
+    }
     document.execCommand(commandName, false, value);
     persistHtml();
   };
@@ -204,8 +211,8 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
           <button type="button" title="ضبط" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('justifyFull')} className="rounded-md border bg-white p-2 text-slate-800"><AlignJustify size={16}/></button>
           <button type="button" title="قائمة نقطية" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('insertUnorderedList')} className="rounded-md border bg-white p-2 text-slate-800"><List size={16}/></button>
           <button type="button" title="قائمة مرقمة" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('insertOrderedList')} className="rounded-md border bg-white p-2 text-slate-800"><ListOrdered size={16}/></button>
-          <select aria-label="نوع الخط" value={fontFamily} onChange={(e) => { setFontFamily(e.target.value); runFormat('fontName', e.target.value); }} className="rounded-md border bg-white px-2 py-2 text-xs text-slate-900"><option>Traditional Arabic</option><option>Arial</option><option>Amiri</option><option>Cairo</option></select>
-          <select aria-label="حجم الخط" value={fontSize} onChange={(e) => { setFontSize(e.target.value); if (editorRef.current) editorRef.current.style.fontSize = e.target.value; }} className="rounded-md border bg-white px-2 py-2 text-xs text-slate-900"><option value="16px">16</option><option value="18px">18</option><option value="20px">20</option><option value="22px">22</option><option value="24px">24</option></select>
+          <select aria-label="نوع الخط" value={fontFamily} onChange={(e) => { setFontFamily(e.target.value); if (savedRangeRef.current) runFormat('fontName', e.target.value); else if (editorRef.current) { editorRef.current.style.fontFamily = e.target.value; persistHtml(); } }} className="rounded-md border bg-white px-2 py-2 text-xs text-slate-900"><option>Traditional Arabic</option><option>Arial</option><option>Amiri</option><option>Cairo</option></select>
+          <select aria-label="حجم الخط" value={fontSize} onChange={(e) => { setFontSize(e.target.value); const sizeMap: Record<string, string> = { '16px': '3', '18px': '4', '20px': '5', '22px': '6', '24px': '7' }; if (savedRangeRef.current) runFormat('fontSize', sizeMap[e.target.value] || '4'); else if (editorRef.current) { editorRef.current.style.fontSize = e.target.value; persistHtml(); } }} className="rounded-md border bg-white px-2 py-2 text-xs text-slate-900"><option value="16px">16</option><option value="18px">18</option><option value="20px">20</option><option value="22px">22</option><option value="24px">24</option></select>
           <button type="button" title="تراجع" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('undo')} className="rounded-md border bg-white p-2 text-slate-800"><Undo2 size={16}/></button>
           <button type="button" title="إعادة" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('redo')} className="rounded-md border bg-white p-2 text-slate-800"><Redo2 size={16}/></button>
           <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('insertText', 'الديباجة: ')} className="rounded-md border bg-white px-2 py-2 text-xs text-slate-800">إدراج الديباجة</button>

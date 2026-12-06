@@ -168,7 +168,12 @@ function htmlToWordParagraphs(html: string): string {
     const tag = block.tagName.toLowerCase();
     const heading = /^h[1-3]$/.test(tag);
     const listIndent = tag === 'li' ? '<w:ind w:right="360"/>' : '';
-    return `<w:p><w:pPr><w:bidi/><w:jc w:val="${heading ? 'center' : 'both'}"/><w:spacing w:after="180" w:line="360" w:lineRule="auto"/>${listIndent}${heading ? '<w:keepNext/>' : ''}</w:pPr>${runs.join('')}</w:p>`;
+    const listParent = block.parentElement;
+    const listMarker = tag !== 'li' ? '' : listParent?.tagName.toLowerCase() === 'ol'
+      ? `${Array.from(listParent.children).indexOf(block) + 1}. `
+      : '• ';
+    const markerRun = listMarker ? `<w:r><w:rPr><w:rFonts w:ascii="Traditional Arabic" w:hAnsi="Traditional Arabic" w:cs="Traditional Arabic"/></w:rPr><w:t xml:space="preserve">${xmlEscape(listMarker)}</w:t></w:r>` : '';
+    return `<w:p><w:pPr><w:bidi/><w:jc w:val="${heading ? 'center' : 'both'}"/><w:spacing w:after="180" w:line="360" w:lineRule="auto"/>${listIndent}${heading ? '<w:keepNext/>' : ''}</w:pPr>${markerRun}${runs.join('')}</w:p>`;
   }).filter(Boolean).join('') || '<w:p><w:pPr><w:bidi/><w:jc w:val="both"/></w:pPr></w:p>';
 }
 
