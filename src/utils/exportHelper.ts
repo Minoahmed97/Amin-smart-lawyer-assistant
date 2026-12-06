@@ -195,8 +195,21 @@ function htmlToWordParagraphs(html: string): string {
 }
 
 /** Export editor HTML as a real Office Open XML .docx file. */
-export async function exportRichLegalDocToWord(html: string, baseTitle = 'مستند_قانوني'): Promise<void> {
+export async function exportRichLegalDocToWord(html: string, baseTitle = 'مستند_قانوني', templateBlob?: Blob): Promise<void> {
   if (!html?.trim()) return;
+  if (templateBlob) {
+    try {
+      const parsed = new DOMParser().parseFromString(html, 'text/html');
+      const content = Array.from(parsed.body.querySelectorAll('p,h1,h2,h3,h4,li,blockquote,div')).filter((node) => !node.parentElement?.closest('table')).map((node) => (node.textContent || '').trim()).filter(Boolean).join('\n');
+      const blob = await makeTemplateDocxBlob(content || (parsed.body.innerText || parsed.body.textContent || ''), templateBlob);
+      const cleanTitle = baseTitle.replace(/[\\\\/:*?\"<>|]/g, '_').slice(0, 90) || 'مستند_قانوني';
+      downloadBlob(blob, `${cleanTitle}_مطابق_للقالب_${Date.now()}.docx`);
+    } catch (error) {
+      console.error('Original Word template export failed:', error);
+      window.alert('تعذر إنشاء المستند من القالب الأصلي. لم يتم تنزيل ملف بتنسيق بديل حتى لا تفقد الدباجة أو اللوجو أو الهوامش.');
+    }
+    return;
+  }
   const zip = new JSZip();
   zip.file('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>`);
   zip.folder('_rels')!.file('.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`);
