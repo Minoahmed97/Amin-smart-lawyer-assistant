@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Header } from './Header.tsx';
 import { DraftingView } from './DraftingView.tsx';
 import { DeconstructView } from './DeconstructView.tsx';
-import { LegalQualifyView } from './LegalQualifyView.tsx';
+import { SmartDocumentEditor } from './SmartDocumentEditor.tsx';
 import { DefensesCodexView } from './DefensesCodexView.tsx';
 import { LegalVaultView } from './LegalVaultView.tsx';
 import { CommunityWallView } from './CommunityWallView.tsx';
@@ -51,11 +51,11 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
   };
 
   // Tab State Persistence
-  const [activeTab, setActiveTab] = useState<'draft' | 'deconstruct' | 'qualify' | 'defenses' | 'vault' | 'community'>(() => {
+  const [activeTab, setActiveTab] = useState<'draft' | 'deconstruct' | 'qualify' | 'editor' | 'defenses' | 'vault' | 'community'>(() => {
     try {
       const savedTab = persistentStorage.getItem('judicial_active_tab', '');
-      if (savedTab && ['draft', 'deconstruct', 'qualify', 'defenses', 'vault', 'community'].includes(savedTab)) {
-        return savedTab === 'draft' ? 'deconstruct' : savedTab as any;
+      if (savedTab && ['draft', 'deconstruct', 'qualify', 'editor', 'defenses', 'vault', 'community'].includes(savedTab)) {
+        return savedTab === 'draft' ? 'deconstruct' : savedTab === 'qualify' ? 'editor' : savedTab as any;
       }
     } catch {}
     return 'deconstruct';
@@ -92,6 +92,11 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
 
   // Shared form data for cross-tab workflows
   const [draftingData, setDraftingData] = useState<Partial<DraftingFormData>>({});
+  const [editorInitialDocument, setEditorInitialDocument] = useState<{ content: string; title: string; revision: number }>({ content: '', title: '', revision: 0 });
+  const handleOpenDraftInEditor = (content: string, title = 'مستند قضائي') => {
+    setEditorInitialDocument({ content, title, revision: Date.now() });
+    setActiveTab('editor');
+  };
 
   const [legalCases, setLegalCases] = useState<LegalCaseRecord[]>([]);
   const [activeCaseId, setActiveCaseId] = useState<string>(() => persistentStorage.getItem(`amin_active_legal_case_${String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`, ''));
@@ -167,7 +172,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
     setActiveTab('deconstruct');
   };
 
-  const handleTabChange = (targetTab: 'draft' | 'deconstruct' | 'qualify' | 'defenses' | 'vault' | 'community') => {
+  const handleTabChange = (targetTab: 'draft' | 'deconstruct' | 'qualify' | 'editor' | 'defenses' | 'vault' | 'community') => {
     if (targetTab === 'draft') {
       setAiWorkMode('drafting');
       setActiveTab('deconstruct');
@@ -644,16 +649,16 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
                 onSaveCaseResult={saveCaseResult}
                 caseSelectionRevision={caseSelectionRevision}
                     onSwitchTab={handleTabChange}
+                onOpenInEditor={handleOpenDraftInEditor}
               />
             </div>
 
-            <div style={{ display: activeTab === 'qualify' ? 'block' : 'none' }}>
-              <LegalQualifyView
+            <div style={{ display: activeTab === 'editor' ? 'block' : 'none' }}>
+              <SmartDocumentEditor
                 userId={userId}
-                onDraftBriefFromQualify={handleDraftFromQualify}
-                caseContext={draftingData.caseContext}
-                onSaveCaseResult={saveCaseResult}
-                isClientOnly={false}
+                theme={theme}
+                initialDocument={editorInitialDocument}
+                onOpenDrafting={() => handleTabChange('draft')}
               />
             </div>
 

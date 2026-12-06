@@ -16,7 +16,7 @@ export default async function handler(req: any, res: any) {
         body = JSON.parse(body);
       } catch {}
     }
-    const { draftText, enhancementType, vaultContext, caseContext } = body || {};
+    const { draftText, enhancementType, vaultContext, caseContext, operationMode, editorCommand, selectedText, referenceText } = body || {};
 
     if (!draftText || !draftText.trim()) {
       return res.status(400).json({ error: 'يرجى تقديم نص المسودة المراد تدقيقها.' });
@@ -28,6 +28,72 @@ export default async function handler(req: any, res: any) {
     limitBodyString(draftText, 200000, 'المسودة');
     limitBodyString(vaultContext, 30000, 'سياق الخزانة');
     limitBodyString(caseContext, 28000, 'سياق القضية المرتبط بالمسودة');
+    limitBodyString(editorCommand, 10000, 'أمر المحرر');
+    limitBodyString(selectedText, 120000, 'النص المحدد في المحرر');
+    limitBodyString(referenceText, 120000, 'المستند المرجعي');
+
+    if (operationMode === 'editor') {
+      if (typeof editorCommand !== 'string' || !editorCommand.trim()) {
+        return res.status(400).json({ error: 'اكتب الأمر المطلوب تنفيذه على المستند.' });
+      }
+      const hasSelection = typeof selectedText === 'string' && selectedText.trim().length > 0;
+      const editorPrompt = `[محرر المستندات الذكي — تنفيذ أمر تحرير محدد]
+المستند المفتوح كاملاً:
+${draftText}
+${hasSelection ? `
+النص المحدد وحده والمصرح بتغييره:
+<<<SELECTED_TEXT>>>
+${selectedText}
+<<<END_SELECTED_TEXT>>>
+` : ''}
+${typeof referenceText === 'string' && referenceText.trim() ? `
+المستند المرجعي المرفق — للاستئناس والمقارنة فقط:
+<<<REFERENCE_DOCUMENT>>>
+${referenceText}
+<<<END_REFERENCE_DOCUMENT>>>
+` : ''}
+أمر المحامي:
+${editorCommand.trim()}
+
+قواعد التنفيذ:
+- عند وجود نص محدد، أخرج النص البديل لهذا الجزء فقط، دون إعادة المستند كله أو إضافة شرح.
+- عند عدم وجود تحديد، أخرج المستند كاملاً بعد تنفيذ الأمر.
+- لا تغيّر أي جزء خارج نطاق الأمر أو التحديد.
+- حافظ على الوقائع والأسماء والتواريخ والأرقام والطلبات، ولا تخترع مواد أو أحكاماً أو أرقام طعون.
+- إذا تعذر التيقن من مرجع قانوني، ضع تنبيهاً بأنه يحتاج إلى تحقق بدلاً من اختلاقه.
+- عند الاستناد إلى المستند المرجعي، لا تنقل بيانات قضاياه أو أطرافه أو وقائعه أو طلباته إلى المستند الحالي.
+- لا تعرض سلسلة التفكير أو مقدمة محادثية أو علامات إخراج خاصة.
+أخرج النص المطلوب إدراجه في المحرر فقط.`;
+      if (body?.stream === true) {
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache, no-transform');
+        res.setHeader('Connection', 'keep-alive');
+        res.setHeader('X-Accel-Buffering', 'no');
+        res.flushHeaders?.();
+        res.write(JSON.stringify({ type: 'start' }) + '\\n');
+        const heartbeat = setInterval(() => { if (!res.writableEnded) res.write(JSON.stringify({ type: 'keepalive' }) + '\\n'); }, 5000);
+        let streamedAny = false;
+        try {
+          await generateDeepLegalResponse(editorPrompt, (chunk) => {
+            if (!chunk) return;
+            streamedAny = true;
+            res.write(JSON.stringify({ type: 'chunk', text: chunk }) + '\\n');
+          });
+          if (!streamedAny) throw new Error('لم يُنتج Gemini تعديلاً صالحاً.');
+          await consumeOperation(req, 'gemini-operation');
+          res.write(JSON.stringify({ type: 'done' }) + '\\n');
+          return res.end();
+        } catch (error: any) {
+          if (!res.writableEnded) { res.write(JSON.stringify({ type: 'error', error: error?.message || 'تعذر تعديل المستند.' }) + '\\n'); return res.end(); }
+          return;
+        } finally { clearInterval(heartbeat); }
+      }
+      const edited = await generateDeepLegalResponse(editorPrompt);
+      if (!edited.trim()) throw new Error('لم يُنتج Gemini تعديلاً صالحاً.');
+      const usage = await consumeOperation(req, 'gemini-operation');
+      return res.json({ result: edited, remainingCredits: usage.remainingCredits, trialRemaining: usage.trialRemaining });
+    }
 
     const refinementDossier = await prepareLegalIntelligenceReport(
       'تدقيق وتحسين مسودة المستند القضائي مع الحفاظ على جميع الوقائع والطلبات والبنية',

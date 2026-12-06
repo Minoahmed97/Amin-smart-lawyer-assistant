@@ -140,6 +140,52 @@ async function makeTemplateDocxBlob(content: string, templateBlob: Blob): Promis
   return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
 }
 
+function xmlEscape(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+}
+
+function htmlToWordParagraphs(html: string): string {
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(html || '<p></p>', 'text/html');
+  const blocks = Array.from(doc.body.querySelectorAll('p,h1,h2,h3,div,li,blockquote'));
+  const sourceBlocks = blocks.length ? blocks : [doc.body];
+  return sourceBlocks.map((block) => {
+    const runs: string[] = [];
+    const walk = (node: Node, bold = false, italic = false) => {
+      if (node.nodeType === Node.TEXT_NODE) {
+        const value = node.textContent || '';
+        if (!value) return;
+        runs.push(`<w:r><w:rPr>${bold ? '<w:b/><w:bCs/>' : ''}${italic ? '<w:i/><w:iCs/>' : ''}<w:rFonts w:ascii="Traditional Arabic" w:hAnsi="Traditional Arabic" w:cs="Traditional Arabic"/></w:rPr><w:t xml:space="preserve">${xmlEscape(value.replace(/\\s+/g, ' '))}</w:t></w:r>`);
+        return;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) return;
+      const element = node as Element;
+      const tag = element.tagName.toLowerCase();
+      Array.from(element.childNodes).forEach((child) => walk(child, bold || tag === 'b' || tag === 'strong', italic || tag === 'i' || tag === 'em'));
+    };
+    Array.from(block.childNodes).forEach((child) => walk(child));
+    if (!(block.textContent || '').trim()) return '';
+    const tag = block.tagName.toLowerCase();
+    const heading = /^h[1-3]$/.test(tag);
+    const listIndent = tag === 'li' ? '<w:ind w:right="360"/>' : '';
+    return `<w:p><w:pPr><w:bidi/><w:jc w:val="${heading ? 'center' : 'both'}"/><w:spacing w:after="180" w:line="360" w:lineRule="auto"/>${listIndent}${heading ? '<w:keepNext/>' : ''}</w:pPr>${runs.join('')}</w:p>`;
+  }).filter(Boolean).join('') || '<w:p><w:pPr><w:bidi/><w:jc w:val="both"/></w:pPr></w:p>';
+}
+
+/** Export editor HTML as a real Office Open XML .docx file. */
+export async function exportRichLegalDocToWord(html: string, baseTitle = 'مستند_قانوني'): Promise<void> {
+  if (!html?.trim()) return;
+  const zip = new JSZip();
+  zip.file('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>`);
+  zip.folder('_rels')!.file('.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`);
+  zip.folder('word')!.file('document.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${htmlToWordParagraphs(html)}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`);
+  zip.folder('word')!.file('styles.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Traditional Arabic" w:hAnsi="Traditional Arabic" w:cs="Traditional Arabic"/><w:sz w:val="32"/><w:szCs w:val="32"/><w:rtl/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:bidi/><w:jc w:val="both"/></w:pPr></w:pPrDefault></w:docDefaults></w:styles>`);
+  zip.folder('word')!.folder('_rels')!.file('document.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`);
+  const blob = await zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+  const cleanTitle = baseTitle.replace(/[\\\\/:*?"<>|]/g, '_').slice(0, 90) || 'مستند_قانوني';
+  downloadBlob(blob, `${cleanTitle}_${Date.now()}.docx`);
+}
+
 /** Exports using a stored original .docx template when available; otherwise uses the legacy generic .doc export. */
 export async function exportLegalDocToWord(content: string, baseTitle = 'صياغة_قضائية', options: LegalWordExportOptions = {}): Promise<void> {
   if (!content?.trim()) return;

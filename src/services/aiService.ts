@@ -853,6 +853,24 @@ export async function refineDraftText( draftText: string, enhancementType: 'more
 }
 
 
+export async function editLegalDocumentWithGemini(params: {
+  documentText: string;
+  command: string;
+  selectedText?: string;
+  referenceText?: string;
+  userId?: string;
+}, onChunk?: (text: string) => void): Promise<string> {
+  await throttleRequests();
+  const result = await requestSavedJob('refine', {
+    draftText: params.documentText,
+    operationMode: 'editor',
+    editorCommand: params.command,
+    selectedText: params.selectedText || '',
+    referenceText: params.referenceText || '',
+  }, onChunk, params.userId);
+  return cleanDirectResponse(result);
+}
+
 export interface LegalFactsAuditResult {
   checked: number;
   found: number;

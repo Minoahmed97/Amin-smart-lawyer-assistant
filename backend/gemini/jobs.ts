@@ -339,6 +339,18 @@ function safePayload(input: any, taskType: string) {
     error.statusCode = 413;
     throw error;
   }
+  if (taskType === 'refine' && payload.operationMode === 'editor') {
+    limitBodyString(payload.editorCommand, 10000, 'أمر المحرر');
+    limitBodyString(payload.selectedText, 120000, 'النص المحدد في المحرر');
+    limitBodyString(payload.referenceText, 120000, 'المستند المرجعي');
+    const editorPayloadLength = Object.values(payload).reduce((sum, value) => sum + value.length, 0);
+    if (editorPayloadLength > MAX_FACTS + MAX_CONTEXT) {
+      const error: any = new Error('حجم المستند والأمر المرجعي أكبر من الحد المسموح.');
+      error.statusCode = 413;
+      throw error;
+    }
+  }
+
   const requiredByType: Record<string, string> = {
     'counter-brief': 'facts',
     deconstruct: payload.taskMode === 'drafting' ? 'facts' : 'opponentBriefText',

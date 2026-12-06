@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Scale,
   Crosshair,
-  Compass,
+  FileText,
   BookOpen,
   Sparkles,
   FolderArchive,
@@ -23,8 +23,8 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 interface HeaderProps {
-  activeTab: 'draft' | 'deconstruct' | 'qualify' | 'defenses' | 'vault' | 'community';
-  setActiveTab: (tab: 'draft' | 'deconstruct' | 'qualify' | 'defenses' | 'vault' | 'community') => void;
+  activeTab: 'draft' | 'deconstruct' | 'qualify' | 'editor' | 'defenses' | 'vault' | 'community';
+  setActiveTab: (tab: 'draft' | 'deconstruct' | 'qualify' | 'editor' | 'defenses' | 'vault' | 'community') => void;
   onOpenAdmin?: () => void;
   userName?: string;
   vaultModelsCount?: number;
@@ -179,7 +179,7 @@ export const Header: React.FC<HeaderProps> = ({
             </h1>
             <p className="text-[11px] sm:text-xs text-slate-300 font-medium">
               {isClient
-                ? 'دراسة المواقف القانونية والبدائل قبل التقاضي وفق القانون المصري'
+                ? 'تحرير المستندات القانونية يدوياً وبمساعدة Gemini'
                 : 'تفكيك مذكرات الخصوم • إعداد المذكرات وصحف الدعاوى والطعون بالنقض'}
             </p>
           </div>
@@ -213,8 +213,8 @@ export const Header: React.FC<HeaderProps> = ({
                 <div className="grid gap-1">
                   {isClient ? (
                     <>
-                      <button onClick={() => { setActiveTab('qualify'); closeMenu(); }} className="header-menu-item" role="menuitem">
-                        <Compass className="w-4 h-4 text-emerald-300" /><span>دراسة الموقف القانوني والبدائل قبل التقاضي</span>
+                      <button onClick={() => { setActiveTab('editor'); closeMenu(); }} className="header-menu-item" role="menuitem">
+                        <FileText className="w-4 h-4 text-emerald-300" /><span>محرر المستندات الذكي (Word + Gemini)</span>
                       </button>
                       <button onClick={() => { setActiveTab('community'); closeMenu(); }} className="header-menu-item" role="menuitem">
                         <Megaphone className="w-4 h-4 text-amber-300" /><span>مجتمع المنظومة</span>
