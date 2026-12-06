@@ -376,7 +376,7 @@ export const LegalQualifyView: React.FC<LegalQualifyViewProps> = ({
               ) : (
                 <>
                   <Compass className="w-5 h-5 text-emerald-200" />
-                  <span>دراسة الموقف والبدائل قبل التقاضي</span>
+                  <span>دراسة الموقف القانوني والبدائل قبل التقاضي</span>
                 </>
               )}
             </button>
