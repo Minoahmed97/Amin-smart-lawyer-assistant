@@ -59,35 +59,40 @@ function replaceDocxBodyXml(documentXml: string, content: string): string {
   const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
   const body = xmlDoc.getElementsByTagNameNS(ns, 'body')[0];
   if (!body) throw new Error('لم يتم العثور على متن المستند داخل قالب وورد.');
-  const direct = Array.from(body.children) as Element[];
-  const sectPr = direct.find((el) => el.localName === 'sectPr') || null;
-  const isCaseStart = (text: string) => /مذكرة\s+بدفاع|صحيفة\s+دعوى|أمام\s+محكمة|الوقائع|أسباب\s+الطعن|الموضوع\s*[:：]|المدعي\s*[:：]|المدعى\s+عليه/.test(text);
-  const getText = (el: Element) => Array.from(el.getElementsByTagNameNS(ns, 't')).map((n) => n.textContent || '').join('').replace(/\s+/g, ' ').trim();
-  const directParagraphs = direct.filter((el) => el.localName === 'p');
-  const firstCaseIndex = directParagraphs.findIndex((p) => isCaseStart(getText(p)));
-  const firstCaseBodyIndex = firstCaseIndex >= 0 ? direct.indexOf(directParagraphs[firstCaseIndex]) : -1;
-  // Keep the original letterhead and every layout element (tables, borders, section settings,
-  // headers/footers). Only replace the case-text paragraphs in the body, retaining paragraph/run styles.
-  let contentParagraphs = firstCaseIndex >= 0 ? directParagraphs.slice(firstCaseIndex) : directParagraphs.filter((p) => getText(p).length > 0);
-  if (!contentParagraphs.length) contentParagraphs = directParagraphs.slice(-1);
-  if (!contentParagraphs.length) throw new Error('القالب لا يحتوي على فقرات متن قابلة للاستبدال.');
-  let lines = content.replace(/\r\n?/g, '\n').split('\n');
-  // The template's letterhead remains in place. Remove duplicate opening lines
-  // from generated content, accounting for common Arabic spelling/formatting variants.
-  if (firstCaseBodyIndex > 0) {
+  const getText = (el: Element) => Array.from(el.getElementsByTagNameNS(ns, 't')).map((n) => n.textContent || '').join('').replace(/\\s+/g, ' ').trim();
+  const isCaseStart = (text: string) => /مذكرة\\s+بدفاع|صحيفة\\s+دعوى|أمام\\s+محكمة|الوقائع|أسباب\\s+الطعن|الموضوع\\s*[:：]|المدعي\\s*[:：]|المدعى\\s+عليه/.test(text);
+  // Search recursively: many Word letterheads and side margins are built as
+  // layout tables, with the actual pleading text inside a table cell.
+  const allParagraphs = Array.from(body.getElementsByTagNameNS(ns, 'p'));
+  const firstCaseParagraph = allParagraphs.find((paragraph) => isCaseStart(getText(paragraph))) || null;
+  let contentParagraphs: Element[] = [];
+  let contentParent: Node = body;
+  let precedingElements: Element[] = [];
+  if (firstCaseParagraph?.parentNode) {
+    contentParent = firstCaseParagraph.parentNode;
+    const siblings = Array.from(contentParent.childNodes);
+    const markerIndex = siblings.indexOf(firstCaseParagraph);
+    contentParagraphs = siblings.slice(markerIndex).filter((node): node is Element =>
+      node.nodeType === 1 && (node as Element).namespaceURI === ns && (node as Element).localName === 'p'
+    );
+    precedingElements = siblings.slice(0, markerIndex).filter((node): node is Element => node.nodeType === 1) as Element[];
+  } else {
+    const directParagraphs = Array.from(body.children).filter((el) => el.localName === 'p');
+    contentParagraphs = directParagraphs.filter((paragraph) => getText(paragraph).length > 0);
+    if (!contentParagraphs.length) throw new Error('لم يتم العثور على موضع واضح لمتن المذكرة داخل القالب. أضف بداية المتن مثل «مذكرة بدفاع» أو «الموضوع:» إلى النموذج.');
+    contentParent = body;
+  }
+  if (!contentParagraphs.length) throw new Error('لم يتم العثور على فقرات متن قابلة للاستبدال في موضع بداية المستند.');
+  let lines = content.replace(/\\r\\n?/g, '\\n').split('\\n');
+  if (precedingElements.length) {
     const normalizeHeader = (value: string) => value
-      .replace(/[\u064B-\u065F\u0670]/g, '')
+      .replace(/[\\u064B-\\u065F\\u0670]/g, '')
       .replace(/[أإآٱ]/g, 'ا')
       .replace(/ى/g, 'ي')
-      .replace(/[ـ\s:：،,؛;|.\-–—]+/g, ' ')
+      .replace(/[ـ\\s:：،,؛;|.\\-–—]+/g, ' ')
       .trim()
       .toLowerCase();
-    // Include text inside tables as well as paragraphs; many lawyer letterheads
-    // are stored in a Word table rather than in ordinary body paragraphs.
-    const existingHeaderLines = direct
-      .slice(0, firstCaseBodyIndex)
-      .map((element) => normalizeHeader(getText(element)))
-      .filter((value) => value.length >= 3);
+    const existingHeaderLines = precedingElements.map((element) => normalizeHeader(getText(element))).filter((value) => value.length >= 3);
     const repeatsTemplateHeader = (candidate: string) => existingHeaderLines.some((header) => {
       if (candidate === header) return true;
       const shorter = Math.min(candidate.length, header.length);
@@ -117,14 +122,13 @@ function replaceDocxBodyXml(documentXml: string, content: string): string {
   const headingSource = contentParagraphs.find((p) => /title|heading/i.test(p.getAttribute('style') || '') || /موضوع|مذكرة|الطلبات|الوقائع/.test(getText(p))) || contentParagraphs[0];
   const bodySource = contentParagraphs.find((p) => p !== headingSource) || contentParagraphs[0];
   const anchor = contentParagraphs[0];
-  const parent = anchor.parentNode;
-  if (!parent) throw new Error('تعذر تحديد موضع متن المستند في القالب.');
-  const newParagraphs = lines.map((line) => createParagraph((/^(الموضوع|مذكرة|الوقائع|الدفاع|الدفوع|أولاً|ثانياً|ثالثاً|رابعاً|الطلبات|بناءً عليه|لذلك|أسباب الطعن|أمام محكمة)/.test(line.trim()) ? headingSource : bodySource), line));
-  // Replace only the detected main-body paragraph range; don't clear w:body or rebuild the document.
-  const last = contentParagraphs[contentParagraphs.length - 1];
-  const next = last.nextSibling;
-  for (const p of contentParagraphs) p.remove();
-  for (const p of newParagraphs) parent.insertBefore(p, next && next.parentNode === parent ? next : sectPr);
+  const next = contentParagraphs[contentParagraphs.length - 1].nextSibling;
+  for (const paragraph of contentParagraphs) paragraph.remove();
+  const newParagraphs = lines.map((line) => createParagraph(
+    /^(الموضوع|مذكرة|الوقائع|الدفاع|الدفوع|أولاً|ثانياً|ثالثاً|رابعاً|الطلبات|بناءً عليه|لذلك|أسباب الطعن|أمام محكمة)/.test(line.trim()) ? headingSource : bodySource,
+    line,
+  ));
+  for (const paragraph of newParagraphs) contentParent.insertBefore(paragraph, next && next.parentNode === contentParent ? next : null);
   const serialized = new XMLSerializer().serializeToString(xmlDoc);
   if (!serialized || !serialized.includes('document')) throw new Error('تعذر إعادة إنشاء محتوى مستند وورد.');
   return serialized;
