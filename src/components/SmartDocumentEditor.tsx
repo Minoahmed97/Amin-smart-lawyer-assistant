@@ -4,7 +4,6 @@ import JSZip from 'jszip';
 import { Bold, Italic, AlignRight, AlignCenter, AlignJustify, List, ListOrdered, FileUp, FilePlus2, Download, Sparkles, Paperclip, X, Loader2, Heading2, Undo2, Redo2, ArrowRight } from 'lucide-react';
 import { editLegalDocumentWithGemini } from '../services/aiService.ts';
 import { exportRichLegalDocToWord } from '../utils/exportHelper.ts';
-import { getLegalDocTemplates, getLegalDocTemplate, type LegalDocTemplate } from '../utils/legalTemplateService.ts';
 
 interface SmartDocumentEditorProps {
   userId: string;
@@ -112,11 +111,6 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
   const [command, setCommand] = useState('');
   const [referenceText, setReferenceText] = useState('');
   const [referenceName, setReferenceName] = useState('');
-  const [referenceFileBlob, setReferenceFileBlob] = useState<Blob | null>(null);
-  const [referenceTemplates, setReferenceTemplates] = useState<LegalDocTemplate[]>([]);
-  const [selectedTemplateId, setSelectedTemplateId] = useState('');
-  const [activeTemplateBlob, setActiveTemplateBlob] = useState<Blob | null>(null);
-  const [activeTemplateName, setActiveTemplateName] = useState('');
   const [selectedText, setSelectedText] = useState('');
   const [isApplying, setIsApplying] = useState(false);
   const [geminiResult, setGeminiResult] = useState('');
@@ -130,12 +124,6 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
     try { localStorage.setItem(storageKey, html); } catch {}
     return html;
   };
-
-  useEffect(() => {
-    let cancelled = false;
-    void getLegalDocTemplates(userId).then((templates) => { if (!cancelled) setReferenceTemplates(templates); }).catch((error) => console.warn('Word template list unavailable:', error));
-    return () => { cancelled = true; };
-  }, [userId]);
 
   useEffect(() => {
     if (!editorRef.current) return;
@@ -182,8 +170,6 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
       if (!editorRef.current) return;
       editorRef.current.innerHTML = result.value || '<p><br></p>';
       setTitle(file.name.replace(/\.docx$/i, ''));
-      setActiveTemplateBlob(file.slice(0, file.size, file.type || 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'));
-      setActiveTemplateName(file.name);
       persistHtml();
       setNotice('تم استيراد ملف Word. راجع التنسيق قبل الاعتماد.');
     } catch (error: any) {
@@ -206,12 +192,6 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
       }
       setReferenceText(text.slice(0, 120000));
       setReferenceName(file.name);
-      if (/\.docx$/i.test(file.name)) {
-        setReferenceFileBlob(file.slice(0, file.size, file.type || 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'));
-        setActiveTemplateBlob(file.slice(0, file.size, file.type || 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'));
-        setActiveTemplateName(file.name);
-        setSelectedTemplateId('');
-      }
       setNotice('تم إرفاق النموذج المرجعي بنصه وبنيته وتنسيقه المتاحين للتحليل.');
     } catch (error: any) {
       setNotice(error?.message || 'تعذر قراءة المستند المرجعي.');
@@ -276,10 +256,6 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
     setTitle('مستند قانوني جديد');
     setReferenceName('');
     setReferenceText('');
-    setReferenceFileBlob(null);
-    setActiveTemplateBlob(null);
-    setActiveTemplateName('');
-    setSelectedTemplateId('');
     setGeminiResult('');
     setSelectedText('');
     savedRangeRef.current = null;
@@ -335,7 +311,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={newDocument} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold"><FilePlus2 size={15}/> مستند جديد</button>
             <button type="button" onClick={() => fileInputRef.current?.click()} className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-700 px-3 py-2 text-xs font-bold text-white"><FileUp size={15}/> استيراد Word</button>
-            <button type="button" onClick={() => void exportRichLegalDocToWord(editorRef.current?.innerHTML || '', title, activeTemplateBlob || undefined)} className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white"><Download size={15}/> تصدير Word A4</button>
+            <button type="button" onClick={() => void exportRichLegalDocToWord(editorRef.current?.innerHTML || '', title)} className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white"><Download size={15}/> تصدير DOCX</button>
             {onOpenDrafting && <button type="button" onClick={onOpenDrafting} className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 px-3 py-2 text-xs font-bold"><ArrowRight size={15}/> الصياغة القانونية</button>}
           </div>
         </div>
@@ -372,7 +348,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
           onMouseUp={captureSelection}
           onKeyUp={captureSelection}
           className={`mt-3 mx-auto min-h-[calc(100vw*1.414)] w-full max-w-[794px] rounded-sm border p-4 sm:min-h-[1123px] sm:p-[2.5cm] text-right leading-[2] shadow-xl outline-none focus:border-amber-500 ${theme === 'warm-light' ? 'border-slate-300 bg-white text-slate-950' : 'border-slate-500 bg-white text-slate-950'}`}
-          style={{ width: '210mm', maxWidth: '100%', minHeight: 'min(297mm, calc(100vw * 1.414))', aspectRatio: '210 / 297', boxSizing: 'border-box', fontFamily, fontSize, direction: 'rtl', unicodeBidi: 'plaintext', textAlign: 'right', whiteSpace: 'pre-wrap' }}
+          style={{ fontFamily, fontSize, direction: 'rtl', unicodeBidi: 'plaintext', textAlign: 'right', whiteSpace: 'pre-wrap' }}
         />
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
           <span>{selectedText ? `تم تحديد ${selectedText.length} حرفاً — أمر Gemini سيطبق على التحديد فقط` : 'لا يوجد تحديد — أمر Gemini سيطبق على المستند كله'}</span>
@@ -386,16 +362,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
           <button type="button" onClick={() => referenceInputRef.current?.click()} className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 px-3 py-2 text-xs font-bold"><Paperclip size={15}/> إرفاق مستند مرجعي</button>
           <input ref={referenceInputRef} type="file" accept=".docx,.txt,.md" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void importReference(file); event.currentTarget.value = ''; }}/>
         </div>
-        <div className={`mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 ${field.includes('bg-white') ? 'text-slate-900' : 'text-slate-100'}`}>
-          <label className="text-xs font-bold">قالب Word من خزنة المكتبة القانونية
-            <select value={selectedTemplateId} onChange={(e) => { const id = e.target.value; setSelectedTemplateId(id); if (!id) { if (!referenceFileBlob) { setActiveTemplateBlob(null); setActiveTemplateName(''); } return; } void getLegalDocTemplate(id, userId).then((template) => { if (template) { setActiveTemplateBlob(template.blob); setActiveTemplateName(template.fileName); setNotice('تم اختيار قالب الخزنة؛ سيُستخدم ملف Word الأصلي عند التصدير.'); } else setNotice('تعذر تحميل القالب المختار من الخزنة.'); }).catch(() => setNotice('تعذر قراءة ملف القالب من الخزنة.')); }} className={`mt-1 w-full rounded-lg border p-2 ${field}`}>
-              <option value="">بدون قالب من الخزنة</option>
-              {referenceTemplates.map((template) => <option key={template.id} value={template.id}>{template.title} — {template.workType}</option>)}
-            </select>
-          </label>
-          <div className="flex items-end text-xs opacity-80">يمكنك اختيار قالب الخزنة أو إرفاق ملف DOCX خاص بهذا الطلب. الملف المرفق يصبح قالب التصدير النشط.</div>
-        </div>
-        {referenceName && <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-sky-500/30 bg-sky-50 p-2 text-xs text-slate-800"><span className="truncate">المرجع المرفق: {referenceName}</span><button type="button" onClick={() => {setReferenceName('');setReferenceText('');setReferenceFileBlob(null); if (selectedTemplateId) { void getLegalDocTemplate(selectedTemplateId, userId).then((t) => { if(t){setActiveTemplateBlob(t.blob);setActiveTemplateName(t.fileName);} }); } else {setActiveTemplateBlob(null);setActiveTemplateName('');} }} aria-label="إزالة المرجع"><X size={15}/></button></div>}
+        {referenceName && <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-sky-500/30 bg-sky-50 p-2 text-xs text-slate-800"><span className="truncate">المرجع المرفق: {referenceName}</span><button type="button" onClick={() => {setReferenceName('');setReferenceText('');}} aria-label="إزالة المرجع"><X size={15}/></button></div>}
         <textarea value={command} onChange={(e) => setCommand(e.target.value)} rows={3} placeholder="مثال: أعد صياغة الفقرة المحددة بأسلوب قضائي أقوى، مع الحفاظ على معناها..." className={`mt-3 w-full rounded-xl border p-3 text-sm leading-7 ${field}`}/>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <button type="button" disabled={isApplying || !command.trim()} onClick={() => void applyGemini()} className="inline-flex items-center gap-2 rounded-xl bg-amber-600 px-5 py-3 text-sm font-black text-white disabled:opacity-50">{isApplying ? <Loader2 size={17} className="animate-spin"/> : <Sparkles size={17}/>} تنفيذ وتطبيق التعديل</button>

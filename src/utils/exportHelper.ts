@@ -8,8 +8,6 @@ export interface LegalWordExportOptions {
   courtType?: string;
   workType?: string;
   facts?: string;
-  /** Original .docx uploaded for this export; takes precedence over saved templates. */
-  templateBlob?: Blob;
 }
 
 function downloadBlob(blob: Blob, fileName: string) {
@@ -61,87 +59,77 @@ function replaceDocxBodyXml(documentXml: string, content: string): string {
   const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
   const body = xmlDoc.getElementsByTagNameNS(ns, 'body')[0];
   if (!body) throw new Error('لم يتم العثور على متن المستند داخل قالب وورد.');
-  const getText = (el: Element) => Array.from(el.getElementsByTagNameNS(ns, 't')).map((node) => node.textContent || '').join('').replace(/\s+/g, ' ').trim();
-  const normalizeArabicMarker = (text: string) => text
-    .normalize('NFKC')
-    .replace(/[\u0640\u064B-\u065F\u0670]/g, '')
-    .replace(/[أإآ]/g, 'ا')
-    .replace(/ة/g, 'ه')
-    .replace(/\s+/g, '')
-    .trim();
-  const isBodyStart = (text: string) => {
-    const normalized = normalizeArabicMarker(text);
-    return /مذكره|بدفاعالسيد|صحيفهدعوى|اماممحكمه|الوقائع|اسبابالطعن|الموضوع[:：]?|المدعي[:：]?|المدعىعليه/.test(normalized);
-  };
-  const allParagraphs = Array.from(body.getElementsByTagNameNS(ns, 'p'));
-  const markerIndex = allParagraphs.findIndex((paragraph) => isBodyStart(getText(paragraph)));
-  if (markerIndex < 0) throw new Error('لم أجد بداية متن القضية القديمة داخل النموذج. يجب أن يحتوي النموذج على عنوان واضح مثل «مذكرة» أو «صحيفة دعوى» أو «الموضوع:» حتى أستبدل المتن دون المساس بالدباجة.');
-  const marker = allParagraphs[markerIndex];
-  const contentParent = marker.parentNode;
-  if (!contentParent) throw new Error('موضع متن المستند غير صالح داخل قالب Word.');
-  const followingParagraphs = allParagraphs.slice(markerIndex + 1);
-  const styleSources = [marker, ...followingParagraphs];
-  const headingSource = styleSources.find((paragraph) => /title|heading/i.test(paragraph.getAttribute('style') || '') || /موضوع|مذكرة|الطلبات|الوقائع/.test(getText(paragraph))) || marker;
-  const bodySource = styleSources.find((paragraph) => paragraph !== headingSource && getText(paragraph).length > 0) || marker;
-  // Clone style samples before clearing any old body text from later paragraphs.
-  const headingStyleSource = headingSource.cloneNode(true) as Element;
-  const bodyStyleSource = bodySource.cloneNode(true) as Element;
-  const siblings = Array.from(contentParent.childNodes);
-  const markerSiblingIndex = siblings.indexOf(marker);
-  const nextSibling = siblings[markerSiblingIndex + 1] || null;
-
-  // Clear all old case text after the marker, including later pages and nested
-  // table cells, but retain the original layout structures and paragraph settings.
-  for (const paragraph of followingParagraphs) {
-    if (paragraph.parentNode === contentParent) {
-      paragraph.remove();
-    } else {
-      const pPr = Array.from(paragraph.children).find((child) => child.localName === 'pPr');
-      while (paragraph.firstChild) paragraph.removeChild(paragraph.firstChild);
-      if (pPr) paragraph.appendChild(pPr.cloneNode(true));
+  const direct = Array.from(body.children) as Element[];
+  const sectPr = direct.find((el) => el.localName === 'sectPr') || null;
+  const isCaseStart = (text: string) => /مذكرة\s+بدفاع|صحيفة\s+دعوى|أمام\s+محكمة|الوقائع|أسباب\s+الطعن|الموضوع\s*[:：]|المدعي\s*[:：]|المدعى\s+عليه/.test(text);
+  const getText = (el: Element) => Array.from(el.getElementsByTagNameNS(ns, 't')).map((n) => n.textContent || '').join('').replace(/\s+/g, ' ').trim();
+  const directParagraphs = direct.filter((el) => el.localName === 'p');
+  const firstCaseIndex = directParagraphs.findIndex((p) => isCaseStart(getText(p)));
+  const firstCaseBodyIndex = firstCaseIndex >= 0 ? direct.indexOf(directParagraphs[firstCaseIndex]) : -1;
+  // Keep the original letterhead and every layout element (tables, borders, section settings,
+  // headers/footers). Only replace the case-text paragraphs in the body, retaining paragraph/run styles.
+  let contentParagraphs = firstCaseIndex >= 0 ? directParagraphs.slice(firstCaseIndex) : directParagraphs.filter((p) => getText(p).length > 0);
+  if (!contentParagraphs.length) contentParagraphs = directParagraphs.slice(-1);
+  if (!contentParagraphs.length) throw new Error('القالب لا يحتوي على فقرات متن قابلة للاستبدال.');
+  let lines = content.replace(/\r\n?/g, '\n').split('\n');
+  // The template's letterhead remains in place. Remove duplicate opening lines
+  // from generated content, accounting for common Arabic spelling/formatting variants.
+  if (firstCaseBodyIndex > 0) {
+    const normalizeHeader = (value: string) => value
+      .replace(/[\u064B-\u065F\u0670]/g, '')
+      .replace(/[أإآٱ]/g, 'ا')
+      .replace(/ى/g, 'ي')
+      .replace(/[ـ\s:：،,؛;|.\-–—]+/g, ' ')
+      .trim()
+      .toLowerCase();
+    // Include text inside tables as well as paragraphs; many lawyer letterheads
+    // are stored in a Word table rather than in ordinary body paragraphs.
+    const existingHeaderLines = direct
+      .slice(0, firstCaseBodyIndex)
+      .map((element) => normalizeHeader(getText(element)))
+      .filter((value) => value.length >= 3);
+    const repeatsTemplateHeader = (candidate: string) => existingHeaderLines.some((header) => {
+      if (candidate === header) return true;
+      const shorter = Math.min(candidate.length, header.length);
+      const longer = Math.max(candidate.length, header.length);
+      return shorter >= 12 && shorter / longer >= 0.72 &&
+        (candidate.startsWith(header) || header.startsWith(candidate));
+    });
+    while (lines.length) {
+      const candidate = normalizeHeader(lines[0]);
+      if (!candidate || repeatsTemplateHeader(candidate)) { lines.shift(); continue; }
+      break;
     }
   }
-  marker.remove();
-
-  const createParagraph = (templateParagraph: Element, rawLine: string) => {
-    const paragraph = xmlDoc.createElementNS(ns, 'w:p');
-    const pPr = Array.from(templateParagraph.children).find((child) => child.localName === 'pPr');
-    if (pPr) paragraph.appendChild(pPr.cloneNode(true));
-    const sourceRun = Array.from(templateParagraph.getElementsByTagNameNS(ns, 'r')).find((run) => run.getElementsByTagNameNS(ns, 't').length > 0);
+  const createParagraph = (source: Element, rawLine: string) => {
+    const p = xmlDoc.createElementNS(ns, 'w:p');
+    const pPr = Array.from(source.children).find((el) => el.localName === 'pPr');
+    if (pPr) p.appendChild(pPr.cloneNode(true));
+    const sourceRun = Array.from(source.getElementsByTagNameNS(ns, 'r')).find((r) => r.getElementsByTagNameNS(ns, 't').length > 0);
     const run = xmlDoc.createElementNS(ns, 'w:r');
-    const rPr = sourceRun ? Array.from(sourceRun.children).find((child) => child.localName === 'rPr') : null;
+    const rPr = sourceRun ? Array.from(sourceRun.children).find((el) => el.localName === 'rPr') : null;
     if (rPr) run.appendChild(rPr.cloneNode(true));
-    const textNode = xmlDoc.createElementNS(ns, 'w:t');
-    textNode.setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve');
-    textNode.textContent = rawLine;
-    run.appendChild(textNode);
-    paragraph.appendChild(run);
-    return paragraph;
+    const t = xmlDoc.createElementNS(ns, 'w:t');
+    t.setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve');
+    t.textContent = rawLine;
+    run.appendChild(t); p.appendChild(run); return p;
   };
-
-  const lines = content.replace(/\r\n?/g, '\n').split('\n');
-  const newParagraphs = lines.map((line) => createParagraph(
-    /^(الموضوع|مذكرة|الوقائع|الدفاع|الدفوع|أولاً|ثانياً|ثالثاً|رابعاً|الطلبات|بناءً عليه|لذلك|أسباب الطعن|أمام محكمة)/.test(line.trim()) ? headingStyleSource : bodyStyleSource,
-    line,
-  ));
-  for (const paragraph of newParagraphs) contentParent.insertBefore(paragraph, nextSibling && nextSibling.parentNode === contentParent ? nextSibling : null);
-
-  // Force A4 portrait while retaining original margins, headers, footers,
-  // page borders, logos, tables and side layout.
-  for (const section of Array.from(body.getElementsByTagNameNS(ns, 'sectPr'))) {
-    let pageSize = Array.from(section.children).find((child) => child.localName === 'pgSz');
-    if (!pageSize) {
-      pageSize = xmlDoc.createElementNS(ns, 'w:pgSz');
-      section.insertBefore(pageSize, section.firstChild);
-    }
-    pageSize.setAttributeNS(ns, 'w:w', '11906');
-    pageSize.setAttributeNS(ns, 'w:h', '16838');
-    pageSize.setAttributeNS(ns, 'w:orient', 'portrait');
-  }
+  const headingSource = contentParagraphs.find((p) => /title|heading/i.test(p.getAttribute('style') || '') || /موضوع|مذكرة|الطلبات|الوقائع/.test(getText(p))) || contentParagraphs[0];
+  const bodySource = contentParagraphs.find((p) => p !== headingSource) || contentParagraphs[0];
+  const anchor = contentParagraphs[0];
+  const parent = anchor.parentNode;
+  if (!parent) throw new Error('تعذر تحديد موضع متن المستند في القالب.');
+  const newParagraphs = lines.map((line) => createParagraph((/^(الموضوع|مذكرة|الوقائع|الدفاع|الدفوع|أولاً|ثانياً|ثالثاً|رابعاً|الطلبات|بناءً عليه|لذلك|أسباب الطعن|أمام محكمة)/.test(line.trim()) ? headingSource : bodySource), line));
+  // Replace only the detected main-body paragraph range; don't clear w:body or rebuild the document.
+  const last = contentParagraphs[contentParagraphs.length - 1];
+  const next = last.nextSibling;
+  for (const p of contentParagraphs) p.remove();
+  for (const p of newParagraphs) parent.insertBefore(p, next && next.parentNode === parent ? next : sectPr);
   const serialized = new XMLSerializer().serializeToString(xmlDoc);
   if (!serialized || !serialized.includes('document')) throw new Error('تعذر إعادة إنشاء محتوى مستند وورد.');
   return serialized;
 }
+
 async function makeTemplateDocxBlob(content: string, templateBlob: Blob): Promise<Blob> {
   const zip = await JSZip.loadAsync(templateBlob);
   const documentEntry = zip.file('word/document.xml');
@@ -207,25 +195,8 @@ function htmlToWordParagraphs(html: string): string {
 }
 
 /** Export editor HTML as a real Office Open XML .docx file. */
-export async function exportRichLegalDocToWord(html: string, baseTitle = 'مستند_قانوني', templateBlob?: Blob): Promise<void> {
+export async function exportRichLegalDocToWord(html: string, baseTitle = 'مستند_قانوني'): Promise<void> {
   if (!html?.trim()) return;
-  if (templateBlob) {
-    try {
-      const parsed = new DOMParser().parseFromString(html, 'text/html');
-      const contentBlocks = Array.from(parsed.body.querySelectorAll('p,h1,h2,h3,h4,li,blockquote')).filter((node) => !node.closest('table'));
-      const content = (contentBlocks.length
-        ? contentBlocks.map((node) => (node.textContent || '').trim())
-        : Array.from(parsed.body.children).map((node) => (node.textContent || '').trim())
-      ).filter(Boolean).join('\n');
-      const blob = await makeTemplateDocxBlob(content || (parsed.body.innerText || parsed.body.textContent || ''), templateBlob);
-      const cleanTitle = baseTitle.replace(/[\\\\/:*?\"<>|]/g, '_').slice(0, 90) || 'مستند_قانوني';
-      downloadBlob(blob, `${cleanTitle}_مطابق_للقالب_${Date.now()}.docx`);
-    } catch (error) {
-      console.error('Original Word template export failed:', error);
-      window.alert('تعذر إنشاء المستند من القالب الأصلي. لم يتم تنزيل ملف بتنسيق بديل حتى لا تفقد الدباجة أو اللوجو أو الهوامش.');
-    }
-    return;
-  }
   const zip = new JSZip();
   zip.file('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>`);
   zip.folder('_rels')!.file('.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`);
@@ -242,16 +213,6 @@ export async function exportLegalDocToWord(content: string, baseTitle = 'صيا�
   if (!content?.trim()) return;
   const cleanTitle = baseTitle.replace(/[\\/:*?"<>|]/g, '_').slice(0, 90) || 'صياغة_قضائية';
   const userId = options.userId;
-  if (options.templateBlob) {
-    try {
-      const blob = await makeTemplateDocxBlob(content, options.templateBlob);
-      downloadBlob(blob, cleanTitle + '_مطابق_للقالب_' + Date.now() + '.docx');
-    } catch (error) {
-      console.error('Uploaded Word template export failed:', error);
-      window.alert('تعذر تطبيق ملف Word الاسترشادي المرفق. لم يتم تنزيل مستند عادي بديل حتى لا تفقد الإطار أو الشعار أو الهوامش.');
-    }
-    return;
-  }
   if (userId && options.templateMode !== undefined) {
     try {
       let template: LegalDocTemplate | null = null;
