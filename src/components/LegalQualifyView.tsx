@@ -77,7 +77,7 @@ export const LegalQualifyView: React.FC<LegalQualifyViewProps> = ({
     onSaveCaseResult?.({
       id: caseResultIdRef.current || `result-${caseId}-qualification`,
       kind: 'qualification',
-      title: 'نتيجة تكييف النزاع',
+      title: 'دراسة الموقف القانوني والبدائل قبل التقاضي',
       content: qualificationResult,
       sourceText: [disputeDetails, clientGoals ? '[أهداف الموكل]:\n' + clientGoals : ''].filter(Boolean).join('\n\n'),
       sourceContext: caseId,
@@ -225,7 +225,7 @@ export const LegalQualifyView: React.FC<LegalQualifyViewProps> = ({
 
   const shareResult = async () => {
     if (!qualificationReport) return;
-    await shareLegalDoc(qualificationReport, 'تقرير التكييف القانوني', () => {
+    await shareLegalDoc(qualificationReport, 'دراسة الموقف القانوني والبدائل قبل التقاضي', () => {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     });
@@ -242,13 +242,13 @@ export const LegalQualifyView: React.FC<LegalQualifyViewProps> = ({
             </div>
             <div>
               <h2 className="text-base sm:text-xl font-bold text-white flex items-center gap-2 flex-wrap">
-                <span>التكييف القانوني وتحديد المسار القضائي</span>
+                <span>دراسة الموقف القانوني والبدائل قبل التقاضي</span>
                 <span className="text-[11px] bg-emerald-950 text-emerald-300 px-2 py-0.5 rounded border border-emerald-500/40 font-medium">
-                  استشارة قانونية وتأصيل فقهي
+                  فحص الموقف والأدلة والخيارات العملية
                 </span>
               </h2>
               <p className="text-xs sm:text-sm text-slate-300 mt-1">
-                اطرح وقائع النزاع ليحدد لك المساعد القضائي المحكمة المختصة والنصوص الواجبة التطبيق.
+                اعرض موقفك ومستنداتك لتقييم القوة والمخاطر ونواقص الإثبات، ودراسة البدائل العملية قبل رفع الدعوى مثل التسوية أو الإنذار أو الإجراء الأنسب.
               </p>
             </div>
           </div>
@@ -371,12 +371,12 @@ export const LegalQualifyView: React.FC<LegalQualifyViewProps> = ({
               ) : isLoading ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin text-emerald-200" />
-                  <span>جارٍ التكييف القانوني الدقيق...</span>
+                  <span>جارٍ دراسة الموقف القانوني والبدائل...</span>
                 </>
               ) : (
                 <>
                   <Compass className="w-5 h-5 text-emerald-200" />
-                  <span>تكييف النزاع واستخراج الرأي القانوني</span>
+                  <span>دراسة الموقف والبدائل قبل التقاضي</span>
                 </>
               )}
             </button>
@@ -393,7 +393,7 @@ export const LegalQualifyView: React.FC<LegalQualifyViewProps> = ({
                 </div>
                 <div>
                   <h3 className="font-bold text-white text-base">
-                    تقرير التكييف والتأصيل القضائي
+                    دراسة الموقف القانوني والبدائل العملية
                   </h3>
                   <span className="text-[11px] text-slate-400">
                     مستند إلى نصوص القانون وأحكام النقض
@@ -423,9 +423,9 @@ export const LegalQualifyView: React.FC<LegalQualifyViewProps> = ({
                     <button
                       onClick={() => onDraftBriefFromQualify(disputeDetails, [legalStrategyRecommendation, qualificationReport].filter(Boolean).join('\n\n'), clientGoals)}
                       className="px-3 py-1.5 rounded-lg bg-[#b45309] hover:bg-amber-600 text-white text-xs font-bold flex items-center gap-1.5 shadow transition-colors cursor-pointer"
-                      title="تحويل الوقائع إلى صياغة مذكرة"
+                      title="نقل الوقائع والدراسة إلى الصياغة القانونية"
                     >
-                      <span>صياغة مذكرة بهذا التكييف</span>
+                      <span>نقل الوقائع والدراسة إلى الصياغة</span>
                       <ArrowLeft className="w-3.5 h-3.5" />
                     </button>
                   )}
@@ -515,7 +515,7 @@ export const LegalQualifyView: React.FC<LegalQualifyViewProps> = ({
                   </div>
                   <div>
                     <h4 className="text-white font-bold text-base mb-1">
-                      جارٍ تكييف النزاع واستخراج السند القانوني...
+                      جارٍ فحص الموقف والأدلة والبدائل القانونية...
                     </h4>
                     <p className="text-xs text-slate-400 max-w-md">
                       يتم فحص أصول النزاع وفقاً للقانون المدني والمرافعات وأحكام النقض.
@@ -577,10 +577,10 @@ export const LegalQualifyView: React.FC<LegalQualifyViewProps> = ({
                 <div className="h-full flex flex-col items-center justify-center py-24 sm:py-28 text-center text-slate-400 gap-3">
                   <Compass className="w-14 h-14 text-slate-600" />
                   <h4 className="text-base font-bold text-slate-300">
-                    تقرير التكييف القضائي سيظهر هنا
+                    ستظهر دراسة الموقف القانوني هنا
                   </h4>
                   <p className="text-xs max-w-md leading-relaxed text-slate-400">
-                    ادخل تفاصيل النزاع على اليمين ثم اضغط تكييف النزاع للحصول على دراسة قانونية وافية.
+                    أدخل تفاصيل الموقف والأدلة المتاحة ثم اطلب دراسة البدائل ونواقص الإثبات والإجراء العملي قبل التقاضي.
                   </p>
                 </div>
               )}

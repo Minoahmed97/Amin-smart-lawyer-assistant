@@ -269,7 +269,7 @@ function topicTokens(value: string): Set<string> {
   return new Set(tokens);
 }
 
-function rankVaultModels(models: LawModelItem[], criteria: LawVaultSearchCriteria): Array<{ model: LawModelItem; score: number; index: number; modelDocFamily: string; modelLegalFamily: string }> {
+function rankVaultModels(models: LawModelItem[], criteria: LawVaultSearchCriteria): Array<{ model: LawModelItem; score: number; index: number; modelDocFamily: string; modelLegalFamily: string; exactTypeMatch: boolean; sameLegalFamily: boolean; sameCourt: boolean; sameDocumentFamily: boolean }> {
   const requestedType = criteria.judicialWorkType || criteria.briefType || '';
   const requestedDocFamily = documentFamily(requestedType);
   const requestedLegalFamily = legalFamily(`${criteria.courtType || ''} ${requestedType} ${criteria.factsOrSubject || ''}`);
@@ -336,8 +336,8 @@ function rankVaultModels(models: LawModelItem[], criteria: LawVaultSearchCriteri
     // Weight is a small tie-breaker only. It must never override a much closer
     // case subject, court, or judicial-work type.
     score += Math.max(1, Math.min(5, Number(model.weight) || 3));
-    return { model, score, index, modelDocFamily, modelLegalFamily };
-  }).sort((a, b) => b.score - a.score || a.index - b.index);
+    return { model, score, index, modelDocFamily, modelLegalFamily, exactTypeMatch: modelMatchesRequestedType(model, requestedType), sameLegalFamily: Boolean(requestedLegalFamily && modelLegalFamily === requestedLegalFamily), sameCourt: Boolean(normalizedCourt && (normalizedMeta.includes(normalizedCourt) || normalizedContent.includes(normalizedCourt))), sameDocumentFamily: Boolean(requestedDocFamily && modelDocFamily === requestedDocFamily) };
+  }).sort((a, b) => Number(b.exactTypeMatch) - Number(a.exactTypeMatch) || Number(b.sameLegalFamily) - Number(a.sameLegalFamily) || Number(b.sameCourt) - Number(a.sameCourt) || Number(b.sameDocumentFamily) - Number(a.sameDocumentFamily) || b.score - a.score || a.index - b.index);
 }
 
 export function findSimilarModels(criteria: LawVaultSearchCriteria, userId?: string): LawModelItem[] {

@@ -214,7 +214,7 @@ export const Header: React.FC<HeaderProps> = ({
                   {isClient ? (
                     <>
                       <button onClick={() => { setActiveTab('qualify'); closeMenu(); }} className="header-menu-item" role="menuitem">
-                        <Compass className="w-4 h-4 text-emerald-300" /><span>تكييف النزاع واستشارة</span>
+                        <Compass className="w-4 h-4 text-emerald-300" /><span>دراسة الموقف والبدائل قبل التقاضي</span>
                       </button>
                       <button onClick={() => { setActiveTab('community'); closeMenu(); }} className="header-menu-item" role="menuitem">
                         <Megaphone className="w-4 h-4 text-amber-300" /><span>مجتمع المنظومة</span>
@@ -233,7 +233,7 @@ export const Header: React.FC<HeaderProps> = ({
                         <BookOpen className="w-4 h-4 text-indigo-300" /><span>موسوعة الدفوع</span>
                       </button>
                       <button onClick={() => { setActiveTab('qualify'); closeMenu(); }} className="header-menu-item" role="menuitem">
-                        <Compass className="w-4 h-4 text-emerald-300" /><span>تكييف النزاع</span>
+                        <Compass className="w-4 h-4 text-emerald-300" /><span>دراسة الموقف القانوني والبدائل</span>
                       </button>
                       <button onClick={() => { setActiveTab('community'); closeMenu(); }} className="header-menu-item" role="menuitem">
                         <Megaphone className="w-4 h-4 text-amber-300" /><span>مجتمع المنظومة</span>
