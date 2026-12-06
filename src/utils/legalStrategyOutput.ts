@@ -81,3 +81,50 @@ export function splitLegalStrategyOutput(raw: string, allowUnstructuredFallback 
     structured: false,
   };
 }
+
+
+export interface DeconstructionTransferSections {
+  report: string;
+  facts: string;
+  defenses: string;
+  documentType: string;
+}
+
+/**
+ * Reads the explicit hand-off fields appended by the deconstruction prompt.
+ * Their markers are removed from the report shown to the lawyer.
+ */
+export function splitDeconstructionTransferOutput(raw: string): DeconstructionTransferSections {
+  const source = String(raw || '');
+  const names = [
+    'AMIN_TRANSFER_FACTS',
+    'AMIN_TRANSFER_DEFENSES',
+    'AMIN_TRANSFER_DOCUMENT_TYPE',
+  ];
+  const values: Record<string, string> = {};
+  let report = source;
+
+  for (const name of names) {
+    const startMarker = '[[' + name + ']]';
+    const endMarker = '[[/' + name + ']]';
+    const start = source.indexOf(startMarker);
+    const end = start >= 0 ? source.indexOf(endMarker, start + startMarker.length) : -1;
+    values[name] = start >= 0 && end >= 0
+      ? source.slice(start + startMarker.length, end).trim()
+      : '';
+    const reportStart = report.indexOf(startMarker);
+    if (reportStart >= 0) {
+      const reportEnd = report.indexOf(endMarker, reportStart + startMarker.length);
+      report = reportEnd >= 0
+        ? report.slice(0, reportStart) + report.slice(reportEnd + endMarker.length)
+        : report.slice(0, reportStart);
+    }
+  }
+
+  return {
+    report: report.replace(/\n{3,}/g, '\n\n').trim(),
+    facts: values.AMIN_TRANSFER_FACTS || '',
+    defenses: values.AMIN_TRANSFER_DEFENSES || '',
+    documentType: values.AMIN_TRANSFER_DOCUMENT_TYPE || '',
+  };
+}

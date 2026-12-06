@@ -742,7 +742,7 @@ async function callDirectGeminiApi(_prompt: string, _systemInstruction = EGYPTIA
   throw new Error('تعذر الاتصال بالخادم المركزي للذكاء الاصطناعي.');
 }
 
-export async function deconstructBrief( params: { taskMode?: 'deconstruct' | 'reply'; opponentBriefText: string; caseNature?: string; judicialWorkType?: string; ourPosition?: string; additionalFacts?: string; caseContext?: LegalCaseContext; userId?: string; }, onChunk?: (text: string) => void, onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void ): Promise<string> {
+export async function deconstructBrief( params: { taskMode?: 'deconstruct' | 'reply'; opponentBriefText: string; courtType?: string; caseNature?: string; judicialWorkType?: string; ourPosition?: string; additionalFacts?: string; caseContext?: LegalCaseContext; userId?: string; }, onChunk?: (text: string) => void, onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void ): Promise<string> {
   await throttleRequests();
   const payload = {
     taskMode: params.taskMode || 'deconstruct',
@@ -766,7 +766,7 @@ export async function deconstructBrief( params: { taskMode?: 'deconstruct' | 're
   }
 }
 
-export async function draftCounterBrief(params: { courtType?: string; circuit?: string; briefType?: string; judicialWorkType?: string; customJudicialWorkType?: string; clientRole?: string; clientName?: string; opponentName?: string; caseNumber?: string; sessionDate?: string; facts: string; defenses?: string; requests?: string; customInstructions?: string; caseAnalysisContext?: string; userId?: string; }, onChunk?: (text: string) => void, onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void ): Promise<string> {
+export async function draftCounterBrief(params: { courtType?: string; circuit?: string; briefType?: string; judicialWorkType?: string; customJudicialWorkType?: string; clientRole?: string; clientName?: string; opponentName?: string; caseNumber?: string; sessionDate?: string; facts: string; defenses?: string; requests?: string; customInstructions?: string; caseAnalysisContext?: string; caseContext?: LegalCaseContext; userId?: string; }, onChunk?: (text: string) => void, onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void ): Promise<string> {
   await throttleRequests();
   const effectiveWorkType =
     params.customJudicialWorkType?.trim()
@@ -775,7 +775,7 @@ export async function draftCounterBrief(params: { courtType?: string; circuit?: 
         ? params.judicialWorkType.trim()
         : params.briefType?.trim()
           ? params.briefType.trim()
-          : String((params as typeof params & { caseContext?: LegalCaseContext }).caseContext?.selectedDocumentType || '').trim();
+          : String(params.caseContext?.selectedDocumentType || '').trim();
 
   const lawyerVaultContext = getLawyerStyleContext({
     courtType: params.courtType,
@@ -790,7 +790,6 @@ export async function draftCounterBrief(params: { courtType?: string; circuit?: 
       caseContext: params.caseContext ? JSON.stringify(params.caseContext) : '',
       effectiveWorkType,
       taskMode: 'drafting',
-      _routeTaskType: 'deconstruct',
       vaultContext: lawyerVaultContext,
       caseAnalysisContext: '',
     };

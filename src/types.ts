@@ -23,6 +23,18 @@ export interface LegalCaseResult {
   updatedAt: string;
 }
 
+export interface DeconstructionDraftingTransfer {
+  /** وقائع مستخلصة من التقرير، مع التمييز بين الثابت وادعاءات الخصم. */
+  facts: string;
+  /** شرح النزاع كاملاً والدفوع المقترحة وملاحظات إعداد المستند. */
+  defenses: string;
+  /** نوع المستند القضائي الذي انتهى إليه التفنيد أو اختاره المحامي. */
+  documentType: string;
+  caseNature?: string;
+  analysisContext?: string;
+  sourceDocumentText?: string;
+}
+
 export interface LegalCaseContext {
   schemaVersion: 1;
   caseId: string;

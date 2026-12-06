@@ -33,15 +33,15 @@ import {
 } from 'lucide-react';
 import { copyTextSafely, shareLegalDoc } from '../utils/clipboardHelper.ts';
 import { exportLegalDocToWord } from '../utils/exportHelper.ts';
-import { combineLegalStrategyOutput, splitLegalStrategyOutput } from '../utils/legalStrategyOutput.ts';
-import type { LegalCaseContext, LegalCaseResult } from '../types.ts';
+import { combineLegalStrategyOutput, splitLegalStrategyOutput, splitDeconstructionTransferOutput } from '../utils/legalStrategyOutput.ts';
+import type { DeconstructionDraftingTransfer, LegalCaseContext, LegalCaseResult } from '../types.ts';
 
 interface DeconstructViewProps {
   userId: string;
   taskMode?: 'deconstruct' | 'reply';
   caseContext?: LegalCaseContext;
   onSwitchTab?: (tab: 'draft' | 'deconstruct' | 'qualify' | 'defenses' | 'vault') => void;
-  onTransferToDrafting?: (facts: string, defenses: string, caseNature?: string, responseWorkType?: string, analysisContext?: string) => void;
+  onTransferToDrafting?: (transfer: DeconstructionDraftingTransfer) => void;
   onSaveCaseResult?: (result: LegalCaseResult) => void;
 }
 
@@ -95,7 +95,8 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
   const statuteVerification = splitStatuteVerificationReport(analysisResult);
   const deconstructOutput = splitLegalStrategyOutput(statuteVerification.document);
   const legalStrategyRecommendation = deconstructOutput.strategy;
-  const analysisReport = deconstructOutput.document;
+  const transferSections = splitDeconstructionTransferOutput(deconstructOutput.document);
+  const analysisReport = transferSections.report;
 
   useEffect(() => {
     const caseId = caseContext?.caseId;
@@ -634,14 +635,26 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
                           const selectedResponseType =
                             responseWorkType && responseWorkType !== '__smart__'
                               ? responseWorkType
-                              : extractProposedWorkType(analysisReport);
-                          onTransferToDrafting(
-                            opponentBriefText,
-                            extractCounterBrief(analysisReport),
+                              : transferSections.documentType || extractProposedWorkType(analysisReport);
+                          const extractedFacts = transferSections.facts || [
+                            additionalFacts.trim() ? '[وقائع ومعلومات إضافية قدمها المحامي]:\n' + additionalFacts.trim() : '',
+                            opponentBriefText.trim()
+                              ? '[النص الأصلي لمستند الخصم — مصدر لادعاءاته وليس دليلاً منفرداً على ثبوتها]:\n' + opponentBriefText.trim()
+                              : '',
+                          ].filter(Boolean).join('\n\n');
+                          const draftingBrief = transferSections.defenses || [
+                            selectedResponseType ? 'نوع المستند القضائي المطلوب: ' + selectedResponseType : '',
+                            '[شرح موضوع النزاع ونتيجة التفنيد والدفوع المقترحة — تُراجع على ضوء المستندات ولا تُنقل كوقائع مستقلة]:',
+                            analysisReport,
+                          ].filter(Boolean).join('\n\n');
+                          onTransferToDrafting({
+                            facts: extractedFacts,
+                            defenses: draftingBrief,
+                            documentType: selectedResponseType,
                             caseNature,
-                            selectedResponseType,
-                            [legalStrategyRecommendation, analysisReport].filter(Boolean).join('\n\n'),
-                          );
+                            analysisContext: [legalStrategyRecommendation, analysisReport].filter(Boolean).join('\n\n'),
+                            sourceDocumentText: opponentBriefText,
+                          });
                         }
                         onSwitchTab('draft');
                       }}
