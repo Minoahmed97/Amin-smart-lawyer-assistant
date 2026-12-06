@@ -335,7 +335,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={newDocument} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold"><FilePlus2 size={15}/> مستند جديد</button>
             <button type="button" onClick={() => fileInputRef.current?.click()} className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-700 px-3 py-2 text-xs font-bold text-white"><FileUp size={15}/> استيراد Word</button>
-            <button type="button" onClick={() => void exportRichLegalDocToWord(editorRef.current?.innerHTML || '', title, activeTemplateBlob || undefined)} className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white"><Download size={15}/> تصدير DOCX</button>
+            <button type="button" onClick={() => void exportRichLegalDocToWord(editorRef.current?.innerHTML || '', title, activeTemplateBlob || undefined)} className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white"><Download size={15}/> تصدير Word A4</button>
             {onOpenDrafting && <button type="button" onClick={onOpenDrafting} className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 px-3 py-2 text-xs font-bold"><ArrowRight size={15}/> الصياغة القانونية</button>}
           </div>
         </div>
@@ -372,7 +372,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
           onMouseUp={captureSelection}
           onKeyUp={captureSelection}
           className={`mt-3 mx-auto min-h-[calc(100vw*1.414)] w-full max-w-[794px] rounded-sm border p-4 sm:min-h-[1123px] sm:p-[2.5cm] text-right leading-[2] shadow-xl outline-none focus:border-amber-500 ${theme === 'warm-light' ? 'border-slate-300 bg-white text-slate-950' : 'border-slate-500 bg-white text-slate-950'}`}
-          style={{ fontFamily, fontSize, direction: 'rtl', unicodeBidi: 'plaintext', textAlign: 'right', whiteSpace: 'pre-wrap' }}
+          style={{ width: '210mm', maxWidth: '100%', minHeight: 'min(297mm, calc(100vw * 1.414))', aspectRatio: '210 / 297', boxSizing: 'border-box', fontFamily, fontSize, direction: 'rtl', unicodeBidi: 'plaintext', textAlign: 'right', whiteSpace: 'pre-wrap' }}
         />
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
           <span>{selectedText ? `تم تحديد ${selectedText.length} حرفاً — أمر Gemini سيطبق على التحديد فقط` : 'لا يوجد تحديد — أمر Gemini سيطبق على المستند كله'}</span>
