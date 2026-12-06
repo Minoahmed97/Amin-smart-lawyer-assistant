@@ -129,6 +129,9 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
   const [wordTemplates, setWordTemplates] = useState<LegalDocTemplate[]>([]);
   const [templateMode, setTemplateMode] = useState<'auto' | 'manual'>('auto');
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
+  const [templateFileBlob, setTemplateFileBlob] = useState<Blob | null>(null);
+  const [templateFileName, setTemplateFileName] = useState('');
+  const templateUploadInputRef = useRef<HTMLInputElement>(null);
   const resultCaseIdRef = useRef<string | null>(null);
   const caseResultIdRef = useRef<string | null>(null);
   const resultOperationRef = useRef(0);
@@ -658,6 +661,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
       courtType: formData.courtType,
       workType: formData.customJudicialWorkType || formData.judicialWorkType || formData.briefType,
       facts: formData.facts,
+      templateBlob: templateFileBlob || undefined,
     });
   };
 
@@ -1138,10 +1142,36 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
                     <option value="manual">أختار قالبًا بنفسي</option>
                   </select>
                   {templateMode === 'manual' && (
-                    <select value={selectedTemplateId} onChange={(e) => setSelectedTemplateId(e.target.value)} className="min-w-[180px] flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-white">
+                    <select value={selectedTemplateId} onChange={(e) => { setSelectedTemplateId(e.target.value); setTemplateFileBlob(null); setTemplateFileName(''); }} className="min-w-[180px] flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-white">
                       <option value="">اختر قالب وورد محفوظًا</option>
                       {wordTemplates.map((template) => <option key={template.id} value={template.id}>{template.title} — {template.courtType} / {template.workType}</option>)}
                     </select>
+                  )}
+                  <input
+                    ref={templateUploadInputRef}
+                    type="file"
+                    accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                    className="hidden"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      if (file) {
+                        setTemplateFileBlob(file);
+                        setTemplateFileName(file.name);
+                        setSelectedTemplateId('');
+                      }
+                      event.currentTarget.value = '';
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => templateUploadInputRef.current?.click()}
+                    className="rounded-lg border border-sky-500/40 bg-sky-900/60 px-3 py-1.5 text-xs font-bold text-sky-100"
+                  >رفع نموذج Word من الجهاز</button>
+                  {templateFileName && (
+                    <span className="flex items-center gap-2 rounded-md bg-sky-950/70 px-2 py-1 text-[11px] text-sky-100">
+                      {templateFileName}
+                      <button type="button" onClick={() => { setTemplateFileBlob(null); setTemplateFileName(''); }} className="font-bold text-rose-300">إزالة</button>
+                    </span>
                   )}
                   <span className="text-[10px] text-slate-400">{wordTemplates.length ? `${wordTemplates.length} قالب وورد أصلي` : 'لا توجد قوالب وورد أصلية بعد؛ سيُستخدم التنسيق العام'}</span>
                 </div>

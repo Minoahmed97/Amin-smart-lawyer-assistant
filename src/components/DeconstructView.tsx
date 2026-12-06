@@ -33,6 +33,7 @@ import {
 } from 'lucide-react';
 import { copyTextSafely, shareLegalDoc } from '../utils/clipboardHelper.ts';
 import { exportLegalDocToWord } from '../utils/exportHelper.ts';
+import { getLegalDocTemplates, type LegalDocTemplate } from '../utils/legalTemplateService.ts';
 import { combineLegalStrategyOutput, splitLegalStrategyOutput, splitDeconstructionTransferOutput } from '../utils/legalStrategyOutput.ts';
 import type { DeconstructionDraftingTransfer, LegalCaseContext, LegalCaseResult } from '../types.ts';
 
@@ -79,6 +80,11 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
     return persistentStorage.getItem('judicial_deconstruct_docname', '');
   });
   const [selectedTemplate, setSelectedTemplate] = useState<StyleTemplate>(DEFAULT_STYLE_TEMPLATES[0]);
+  const [wordTemplates, setWordTemplates] = useState<LegalDocTemplate[]>([]);
+  const [selectedWordTemplateId, setSelectedWordTemplateId] = useState('');
+  const [uploadedTemplateBlob, setUploadedTemplateBlob] = useState<Blob | null>(null);
+  const [uploadedTemplateName, setUploadedTemplateName] = useState('');
+  const wordTemplateInputRef = useRef<HTMLInputElement>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [generationStage, setGenerationStage] = useState<'drafting' | 'reviewing'>('drafting');
   const [isUploadingDoc, setIsUploadingDoc] = useState<boolean>(false);
@@ -97,6 +103,14 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
   const legalStrategyRecommendation = deconstructOutput.strategy;
   const transferSections = splitDeconstructionTransferOutput(deconstructOutput.document);
   const analysisReport = transferSections.report;
+
+  useEffect(() => {
+    let cancelled = false;
+    void getLegalDocTemplates(userId)
+      .then((templates) => { if (!cancelled) setWordTemplates(templates); })
+      .catch((error) => console.warn('Could not load Word templates for deconstruction export:', error));
+    return () => { cancelled = true; };
+  }, [userId]);
 
   useEffect(() => {
     const caseId = caseContext?.caseId;
@@ -327,7 +341,12 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
   const exportToWord = () => {
     const content = displayedContent();
     if (!content) return;
-    exportLegalDocToWord(content, 'تقرير_تفكيك_مذكرة_الخصم');
+    const exportOptions = uploadedTemplateBlob
+      ? { templateBlob: uploadedTemplateBlob }
+      : selectedWordTemplateId
+        ? { userId, templateMode: 'manual' as const, templateId: selectedWordTemplateId }
+        : {};
+    void exportLegalDocToWord(content, 'تقرير_تفكيك_مذكرة_الخصم', exportOptions);
   };
 
   const handlePrint = () => {
@@ -604,6 +623,56 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
 
               {analysisResult && (
                 <div className="flex items-center gap-2 flex-wrap">
+                  <div className="w-full flex flex-wrap items-center gap-2 rounded-lg border border-slate-700 bg-slate-950/60 p-2">
+                    <label className="text-[11px] font-bold text-slate-300" htmlFor="deconstruct-word-template">قالب Word الاسترشادي:</label>
+                    <select
+                      id="deconstruct-word-template"
+                      value={selectedWordTemplateId}
+                      onChange={(event) => {
+                        setSelectedWordTemplateId(event.target.value);
+                        setUploadedTemplateBlob(null);
+                        setUploadedTemplateName('');
+                      }}
+                      className="min-w-[180px] flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-white"
+                    >
+                      <option value="">بدون قالب — تنسيق عام</option>
+                      {wordTemplates.map((template) => (
+                        <option key={template.id} value={template.id}>{template.title} — {template.workType}</option>
+                      ))}
+                    </select>
+                    <input
+                      ref={wordTemplateInputRef}
+                      type="file"
+                      accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                      className="hidden"
+                      onChange={(event) => {
+                        const file = event.target.files?.[0];
+                        if (file) {
+                          setUploadedTemplateBlob(file);
+                          setUploadedTemplateName(file.name);
+                          setSelectedWordTemplateId('');
+                        }
+                        event.currentTarget.value = '';
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => wordTemplateInputRef.current?.click()}
+                      className="rounded-lg border border-sky-500/40 bg-sky-900/60 px-3 py-1.5 text-xs font-bold text-sky-100"
+                    >
+                      إرفاق نموذج Word من الجهاز
+                    </button>
+                    {uploadedTemplateName && (
+                      <span className="flex items-center gap-2 rounded-md bg-sky-950/70 px-2 py-1 text-[11px] text-sky-100">
+                        {uploadedTemplateName}
+                        <button
+                          type="button"
+                          onClick={() => { setUploadedTemplateBlob(null); setUploadedTemplateName(''); }}
+                          className="font-bold text-rose-300"
+                        >إزالة</button>
+                      </span>
+                    )}
+                  </div>
                   <button
                     onClick={copyResult}
                     className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer border border-slate-700 shadow-sm"

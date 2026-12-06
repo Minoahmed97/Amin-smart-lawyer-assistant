@@ -8,6 +8,8 @@ export interface LegalWordExportOptions {
   courtType?: string;
   workType?: string;
   facts?: string;
+  /** Original .docx uploaded for this export; takes precedence over saved templates. */
+  templateBlob?: Blob;
 }
 
 function downloadBlob(blob: Blob, fileName: string) {
@@ -59,8 +61,8 @@ function replaceDocxBodyXml(documentXml: string, content: string): string {
   const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
   const body = xmlDoc.getElementsByTagNameNS(ns, 'body')[0];
   if (!body) throw new Error('لم يتم العثور على متن المستند داخل قالب وورد.');
-  const getText = (el: Element) => Array.from(el.getElementsByTagNameNS(ns, 't')).map((n) => n.textContent || '').join('').replace(/\\s+/g, ' ').trim();
-  const isCaseStart = (text: string) => /مذكرة\\s+بدفاع|صحيفة\\s+دعوى|أمام\\s+محكمة|الوقائع|أسباب\\s+الطعن|الموضوع\\s*[:：]|المدعي\\s*[:：]|المدعى\\s+عليه/.test(text);
+  const getText = (el: Element) => Array.from(el.getElementsByTagNameNS(ns, 't')).map((n) => n.textContent || '').join('').replace(/\s+/g, ' ').trim();
+  const isCaseStart = (text: string) => /مذكرة\s+بدفاع|صحيفة\s+دعوى|أمام\s+محكمة|الوقائع|أسباب\s+الطعن|الموضوع\s*[:：]|المدعي\s*[:：]|المدعى\s+عليه/.test(text);
   // Search recursively: many Word letterheads and side margins are built as
   // layout tables, with the actual pleading text inside a table cell.
   const allParagraphs = Array.from(body.getElementsByTagNameNS(ns, 'p'));
@@ -83,21 +85,26 @@ function replaceDocxBodyXml(documentXml: string, content: string): string {
     contentParent = body;
   }
   if (!contentParagraphs.length) throw new Error('لم يتم العثور على فقرات متن قابلة للاستبدال في موضع بداية المستند.');
-  let lines = content.replace(/\\r\\n?/g, '\\n').split('\\n');
+  let lines = content.replace(/\r\n?/g, '\n').split('\n');
   if (precedingElements.length) {
     const normalizeHeader = (value: string) => value
-      .replace(/[\\u064B-\\u065F\\u0670]/g, '')
+      .replace(/[\u064B-\u065F\u0670]/g, '')
       .replace(/[أإآٱ]/g, 'ا')
       .replace(/ى/g, 'ي')
-      .replace(/[ـ\\s:：،,؛;|.\\-–—]+/g, ' ')
+      .replace(/[ـ\s:：،,؛;|.\-–—]+/g, ' ')
       .trim()
       .toLowerCase();
-    const existingHeaderLines = precedingElements.map((element) => normalizeHeader(getText(element))).filter((value) => value.length >= 3);
+    // Letterheads are often stored as a single layout table. Compare each
+    // paragraph separately so duplicated office details are not repeated in the body.
+    const existingHeaderLines = precedingElements.flatMap((element) => {
+      const paragraphs = Array.from(element.getElementsByTagNameNS(ns, 'p'));
+      return paragraphs.length ? paragraphs.map(getText) : [getText(element)];
+    }).map(normalizeHeader).filter((value) => value.length >= 3);
     const repeatsTemplateHeader = (candidate: string) => existingHeaderLines.some((header) => {
       if (candidate === header) return true;
       const shorter = Math.min(candidate.length, header.length);
       const longer = Math.max(candidate.length, header.length);
-      return shorter >= 12 && shorter / longer >= 0.72 &&
+      return shorter >= 6 && shorter / longer >= 0.72 &&
         (candidate.startsWith(header) || header.startsWith(candidate));
     });
     while (lines.length) {
@@ -230,6 +237,16 @@ export async function exportLegalDocToWord(content: string, baseTitle = 'صيا�
   if (!content?.trim()) return;
   const cleanTitle = baseTitle.replace(/[\\/:*?"<>|]/g, '_').slice(0, 90) || 'صياغة_قضائية';
   const userId = options.userId;
+  if (options.templateBlob) {
+    try {
+      const blob = await makeTemplateDocxBlob(content, options.templateBlob);
+      downloadBlob(blob, cleanTitle + '_مطابق_للقالب_' + Date.now() + '.docx');
+    } catch (error) {
+      console.error('Uploaded Word template export failed:', error);
+      window.alert('تعذر تطبيق ملف Word الاسترشادي المرفق. لم يتم تنزيل مستند عادي بديل حتى لا تفقد الإطار أو الشعار أو الهوامش.');
+    }
+    return;
+  }
   if (userId && options.templateMode !== undefined) {
     try {
       let template: LegalDocTemplate | null = null;
