@@ -87,9 +87,9 @@ export default async function handler(req: any, res: any) {
     console.error('Error in /api/gemini/qualify:', err);
     const statusCode = Number(err?.statusCode || err?.status);
     const status = Number.isInteger(statusCode) && statusCode >= 400 && statusCode < 600 ? statusCode : 500;
-    if (!res.headersSent) return res.status(status).json({ error: err.message || 'فشل التكييف القانوني.' });
+    if (!res.headersSent) return res.status(status).json({ error: err.message || 'فشلت دراسة الموقف القانوني والبدائل.' });
     if (!res.writableEnded) {
-      res.write(`data: ${JSON.stringify({ type: 'error', error: err.message || 'فشل التكييف القانوني.' })}\n\n`);
+      res.write(`data: ${JSON.stringify({ type: 'error', error: err.message || 'فشلت دراسة الموقف القانوني والبدائل.' })}\n\n`);
       return res.end();
     }
   }

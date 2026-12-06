@@ -216,7 +216,7 @@ export const LegalQualifyView: React.FC<LegalQualifyViewProps> = ({
 
   const exportToWord = () => {
     if (!qualificationReport) return;
-    exportLegalDocToWord(qualificationReport, 'تقرير_التكييف_القانوني');
+    exportLegalDocToWord(qualificationReport, 'دراسة_الموقف_القانوني_والبدائل_قبل_التقاضي');
   };
 
   const handlePrint = () => {
@@ -559,7 +559,7 @@ export const LegalQualifyView: React.FC<LegalQualifyViewProps> = ({
                     <AlertTriangle className="w-8 h-8" />
                   </div>
                   <h4 className="text-base font-bold text-rose-300">
-                    تعذر إتمام التكييف
+                    تعذر إتمام دراسة الموقف القانوني
                   </h4>
                   <p className="text-xs text-rose-200/90 leading-relaxed bg-rose-950/40 p-3 rounded-xl border border-rose-900">
                     {qualifyError}
