@@ -199,7 +199,7 @@ export const LegalQualifyView: React.FC<LegalQualifyViewProps> = ({
     } catch (err: any) {
       if (operationId !== resultOperationRef.current) return;
       console.warn('Qualify error:', err);
-      setQualifyError(err?.message || 'تعذر استكمال التكييف القانوني حالياً.');
+      setQualifyError(err?.message || 'تعذر استكمال دراسة الموقف القانوني والبدائل حالياً.');
     } finally {
       if (operationId === resultOperationRef.current) setIsLoading(false);
     }

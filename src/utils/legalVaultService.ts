@@ -195,9 +195,16 @@ function normalizeVaultText(value: string): string {
 function canonicalDocumentType(value: string): string {
   const text = normalizeVaultText(value);
   if (!text) return '';
-  // Check the more specific types first. A vault item may have broad metadata
-  // (e.g. "إعلان / إنذار") but a title that identifies it as إعادة إعلان.
+  // Prefer the most specific judicial-document type before broad categories.
+  if (text.includes('حافظة') && text.includes('مستند')) return 'حافظة مستندات';
+  if (text.includes('صحيفة') && text.includes('مستند')) return 'صحيفة مستندات';
   if (text.includes('اعادة') && text.includes('اعلان')) return 'اعادة اعلان';
+  if (text.includes('طعن') && text.includes('نقض')) return 'طعن بالنقض';
+  if (text.includes('استئناف') && (text.includes('صحيفة') || text.includes('مذكرة'))) return text.includes('مذكرة') ? 'مذكرة استئناف' : 'صحيفة استئناف';
+  if ((text.includes('الغاء') || text.includes('إلغاء')) && (text.includes('صحيفة') || text.includes('دعوى') || text.includes('عريضة'))) return 'صحيفة دعوى الغاء';
+  if (text.includes('مذكرة') && (text.includes('تعقيب') || text.includes('تعقيبا'))) return 'مذكرة تعقيب';
+  if (text.includes('مذكرة') && (text.includes('رد') || text.includes('جوابية'))) return 'مذكرة رد';
+  if (text.includes('مذكرة') && (text.includes('دفاع') || text.includes('بدفاع'))) return 'مذكرة دفاع';
   if (text.includes('انذار')) return 'انذار';
   if ((text.includes('صحيفة') || text.includes('عريضة')) && (text.includes('دعوى') || text.includes('افتتاح'))) return 'صحيفة دعوى';
   if (text.includes('تفنيد') || (!text.includes('مذكرة') && text.includes('رد') && text.includes('مستند'))) return 'تفنيد مستندات';
@@ -337,7 +344,7 @@ function rankVaultModels(models: LawModelItem[], criteria: LawVaultSearchCriteri
     // case subject, court, or judicial-work type.
     score += Math.max(1, Math.min(5, Number(model.weight) || 3));
     return { model, score, index, modelDocFamily, modelLegalFamily, exactTypeMatch: modelMatchesRequestedType(model, requestedType), sameLegalFamily: Boolean(requestedLegalFamily && modelLegalFamily === requestedLegalFamily), sameCourt: Boolean(normalizedCourt && (normalizedMeta.includes(normalizedCourt) || normalizedContent.includes(normalizedCourt))), sameDocumentFamily: Boolean(requestedDocFamily && modelDocFamily === requestedDocFamily) };
-  }).sort((a, b) => Number(b.exactTypeMatch) - Number(a.exactTypeMatch) || Number(b.sameLegalFamily) - Number(a.sameLegalFamily) || Number(b.sameCourt) - Number(a.sameCourt) || Number(b.sameDocumentFamily) - Number(a.sameDocumentFamily) || b.score - a.score || a.index - b.index);
+  }).sort((a, b) => Number(b.exactTypeMatch) - Number(a.exactTypeMatch) || Number(b.sameDocumentFamily) - Number(a.sameDocumentFamily) || Number(b.sameLegalFamily) - Number(a.sameLegalFamily) || Number(b.sameCourt) - Number(a.sameCourt) || b.score - a.score || a.index - b.index);
 }
 
 export function findSimilarModels(criteria: LawVaultSearchCriteria, userId?: string): LawModelItem[] {
