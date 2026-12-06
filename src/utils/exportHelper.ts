@@ -73,6 +73,9 @@ function replaceDocxBodyXml(documentXml: string, content: string): string {
   const styleSources = [marker, ...followingParagraphs];
   const headingSource = styleSources.find((paragraph) => /title|heading/i.test(paragraph.getAttribute('style') || '') || /موضوع|مذكرة|الطلبات|الوقائع/.test(getText(paragraph))) || marker;
   const bodySource = styleSources.find((paragraph) => paragraph !== headingSource && getText(paragraph).length > 0) || marker;
+  // Clone style samples before clearing any old body text from later paragraphs.
+  const headingStyleSource = headingSource.cloneNode(true) as Element;
+  const bodyStyleSource = bodySource.cloneNode(true) as Element;
   const siblings = Array.from(contentParent.childNodes);
   const markerSiblingIndex = siblings.indexOf(marker);
   const nextSibling = siblings[markerSiblingIndex + 1] || null;
@@ -108,7 +111,7 @@ function replaceDocxBodyXml(documentXml: string, content: string): string {
 
   const lines = content.replace(/\r\n?/g, '\n').split('\n');
   const newParagraphs = lines.map((line) => createParagraph(
-    /^(الموضوع|مذكرة|الوقائع|الدفاع|الدفوع|أولاً|ثانياً|ثالثاً|رابعاً|الطلبات|بناءً عليه|لذلك|أسباب الطعن|أمام محكمة)/.test(line.trim()) ? headingSource : bodySource,
+    /^(الموضوع|مذكرة|الوقائع|الدفاع|الدفوع|أولاً|ثانياً|ثالثاً|رابعاً|الطلبات|بناءً عليه|لذلك|أسباب الطعن|أمام محكمة)/.test(line.trim()) ? headingStyleSource : bodyStyleSource,
     line,
   ));
   for (const paragraph of newParagraphs) contentParent.insertBefore(paragraph, nextSibling && nextSibling.parentNode === contentParent ? nextSibling : null);
