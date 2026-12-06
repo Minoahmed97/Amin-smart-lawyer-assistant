@@ -28,7 +28,7 @@ export default async function handler(req: any, res: any) {
     limitBodyString(disputeDetails, 150000, 'تفاصيل النزاع');
     limitBodyString(clientGoals, 10000, 'الهدف');
 
-    const legalIntelligenceReport = await prepareLegalIntelligenceReport('تكييف النزاع وإبداء الرأي القانوني', [
+    const legalIntelligenceReport = await prepareLegalIntelligenceReport('دراسة الموقف القانوني والبدائل قبل التقاضي', [
       { label: 'تفاصيل النزاع', text: disputeDetails },
       ...(typeof clientGoals === 'string' && clientGoals.trim() ? [{ label: 'هدف المحامي', text: clientGoals }] : []),
     ]);
