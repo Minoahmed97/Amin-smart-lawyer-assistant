@@ -186,7 +186,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
   const insertShape = (kind: 'box' | 'line' | 'note') => {
     const snippets: Record<typeof kind, string> = {
       box: '<div data-legal-shape="box" style="border:1.5px solid #475569;padding:14px;margin:12px 0;min-height:48px;text-align:right;">اكتب داخل الإطار</div>',
-      line: '<div data-legal-shape="line" style="border-bottom:2px solid #475569;height:12px;margin:12px 0;"><br></div>',
+      line: '<div data-legal-shape="line" style="border-bottom:2px solid #475569;height:12px;margin:12px 0;">──────────────</div>',
       note: '<div data-legal-shape="note" style="border:1px solid #d97706;background:#fffbeb;padding:12px;margin:12px 0;text-align:right;">ملاحظة أو تنبيه</div>',
     };
     const editor = editorRef.current;
@@ -267,7 +267,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
           onInput={persistHtml}
           onMouseUp={captureSelection}
           onKeyUp={captureSelection}
-          className={`mt-3 mx-auto min-h-[1123px] w-full max-w-[794px] rounded-sm border p-[2.5cm] text-right leading-[2] shadow-xl outline-none focus:border-amber-500 ${theme === 'warm-light' ? 'border-slate-300 bg-white text-slate-950' : 'border-slate-500 bg-white text-slate-950'}`}
+          className={`mt-3 mx-auto min-h-[calc(100vw*1.414)] w-full max-w-[794px] rounded-sm border p-4 sm:min-h-[1123px] sm:p-[2.5cm] text-right leading-[2] shadow-xl outline-none focus:border-amber-500 ${theme === 'warm-light' ? 'border-slate-300 bg-white text-slate-950' : 'border-slate-500 bg-white text-slate-950'}`}
           style={{ fontFamily, fontSize, direction: 'rtl', unicodeBidi: 'plaintext', textAlign: 'right', whiteSpace: 'pre-wrap' }}
         />
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">

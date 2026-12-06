@@ -71,21 +71,21 @@ ${editorCommand.trim()}
         res.setHeader('Connection', 'keep-alive');
         res.setHeader('X-Accel-Buffering', 'no');
         res.flushHeaders?.();
-        res.write(JSON.stringify({ type: 'start' }) + '\\n');
-        const heartbeat = setInterval(() => { if (!res.writableEnded) res.write(JSON.stringify({ type: 'keepalive' }) + '\\n'); }, 5000);
+        res.write(JSON.stringify({ type: 'start' }) + '\n');
+        const heartbeat = setInterval(() => { if (!res.writableEnded) res.write(JSON.stringify({ type: 'keepalive' }) + '\n'); }, 5000);
         let streamedAny = false;
         try {
           await generateDeepLegalResponse(editorPrompt, (chunk) => {
             if (!chunk) return;
             streamedAny = true;
-            res.write(JSON.stringify({ type: 'chunk', text: chunk }) + '\\n');
+            res.write(JSON.stringify({ type: 'chunk', text: chunk }) + '\n');
           });
           if (!streamedAny) throw new Error('لم يُنتج Gemini تعديلاً صالحاً.');
           await consumeOperation(req, 'gemini-operation');
-          res.write(JSON.stringify({ type: 'done' }) + '\\n');
+          res.write(JSON.stringify({ type: 'done' }) + '\n');
           return res.end();
         } catch (error: any) {
-          if (!res.writableEnded) { res.write(JSON.stringify({ type: 'error', error: error?.message || 'تعذر تعديل المستند.' }) + '\\n'); return res.end(); }
+          if (!res.writableEnded) { res.write(JSON.stringify({ type: 'error', error: error?.message || 'تعذر تعديل المستند.' }) + '\n'); return res.end(); }
           return;
         } finally { clearInterval(heartbeat); }
       }
