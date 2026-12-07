@@ -8,6 +8,12 @@ export interface LegalWordExportOptions {
   courtType?: string;
   workType?: string;
   facts?: string;
+  caseTitle?: string;
+  caseNumber?: string;
+  sessionDate?: string;
+  clientName?: string;
+  clientRole?: string;
+  opponentName?: string;
 }
 
 function downloadBlob(blob: Blob, fileName: string) {
@@ -37,7 +43,6 @@ function textOfParagraph(paragraph: Element): string {
   return Array.from(paragraph.getElementsByTagNameNS('http://schemas.openxmlformats.org/wordprocessingml/2006/main', 't'))
     .map((node) => node.textContent || '').join('').trim();
 }
-
 function isHeadingLike(text: string, paragraph: Element): boolean {
   const pPr = paragraph.getElementsByTagNameNS('http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'pPr')[0];
   const style = pPr?.getElementsByTagNameNS('http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'pStyle')[0]?.getAttributeNS('http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'val') || '';
@@ -46,13 +51,142 @@ function isHeadingLike(text: string, paragraph: Element): boolean {
   const bold = !!rPr?.getElementsByTagNameNS('http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'b').length;
   return /title|heading|subtitle/i.test(style) || (align === 'center' && bold) || (text.length > 0 && text.length < 65 && /^(الوقائع|الدفاع|الدفوع|أولاً|ثانياً|ثالثاً|الطلبات|بناءً عليه|لذلك|الموضوع|مذكرة|أسباب الطعن|الطلبات الختامية)/.test(text));
 }
-
 function isGeneratedHeading(line: string): boolean {
   const trimmed = line.trim();
   return !!trimmed && trimmed.length < 80 && /^(الموضوع|مذكرة|الوقائع|الدفاع|الدفوع|أولاً|ثانياً|ثالثاً|رابعاً|الطلبات|بناءً عليه|لذلك|أسباب الطعن|الطلبات الختامية|أمام محكمة)/.test(trimmed);
 }
-
-function replaceDocxBodyXml(documentXml: string, content: string): string {
+function normalizeTemplateText(value: string): string {
+  return value.replace(/[\u064B-\u065F\u0670]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/[ـ\s:：،,؛;|.\-–—]+/g, ' ').trim().toLowerCase();
+}
+function classifyTemplateLine(line: string): string {
+  const value = line.trim().replace(/^#{1,3}\s*/, '').replace(/^(?:\*\*|__|\*)/, '').replace(/(?:\*\*|__|\*)$/, '');
+  if (!value) return 'BODY';
+  const compact = normalizeTemplateText(value);
+  if (/^ضد$/.test(compact)) return 'SEPARATOR';
+  if (/^(انه|إنه|أنه)\s+فى\s+يوم|^(انه|إنه|أنه)\s+في\s+يوم/.test(value)) return 'DATE';
+  if (/^تحية\s+طيبة/.test(value)) return 'GREET';
+  if (/^(السيد\s+المستشار|السيد\s*\/\s*رئيس|السيدة\s*\/\s*رئيس)/.test(value)) return 'RECIPIENT';
+  if (/^(مقدمة\s+لسيادتكم|مقدم(?:ة)?\s+لسيادتكم|بدفاع\s+السيد|بدفاع\s+السيدة)/.test(value)) return 'PARTY';
+  if (/^(في|فى)\s+الدعوى\s+رقم|^الدعوى\s+رقم|^رقم\s+الدعوى|^جلسة\s|المحدد\s+لنظرها/.test(value)) return 'CASE_META';
+  if (/^(وكيل\s|المحام[ىي]\b)/.test(value)) return 'SIGNATURE';
+  if (/^(وتفضلوا|ولأجل العلم|ولا\s+جل\s+العلم|والله\s+الموفق)/.test(value)) return 'CLOSING';
+  if (/^(أولاً|أولًا|اولا|ثانياً|ثانيًا|ثانيا|ثالثاً|ثالثًا|ثالثا|رابعاً|رابعًا|رابعا|خامساً|خامسًا|خامسا|سادساً|سادسًا|سادسا|سابعاً|سابعًا|سابعا)\s*[:：\-]/.test(value) && /(الحكم|يلتمس|أحقية|إلزام|قبول الدعوى|رفض الدعوى|بأن يؤدي|بأن تقوم)/.test(value)) return 'REQUEST';
+  if (/^[-•]\s|^[0-9٠-٩]+\s*[-.)ـ]/.test(value)) return 'LIST';
+  if (/^(الطلبات|الطلبات الختامية|الموضوع|الوقائع|الدفاع|الدفوع|بناءً?\s+عليه|لذلك|محضر\s+إعلان|محضر\s+اعلان|أوجه\s+الدفاع|أسباب\s+الطعن|أولاً|أولًا|اولا|ثانياً|ثانيًا|ثانيا|ثالثاً|ثالثًا|ثالثا|رابعاً|رابعًا|رابعا|خامساً|خامسًا|خامسا|سادساً|سادسًا|سادسا|سابعاً|سابعًا|سابعا)/.test(value)) return 'HEADING';
+  if (/^(مذكرة|صحيفة\s+(دعوى|استئناف|طعن)|أمام\s+محكمة)/.test(value)) return 'TITLE';
+  if (/^(وأتشرف|واتشرف|أتشرف|اتشرف|نعرض\s+على|نتشرف\s+بعرض)/.test(value)) return 'INTRO';
+  return 'BODY';
+}
+function addRunFormatting(rPr: Element, format: 'bold' | 'underline' | 'italic' | 'strike', xmlDoc: XMLDocument, ns: string) {
+  const elementName = format === 'bold' ? 'b' : format === 'italic' ? 'i' : format === 'underline' ? 'u' : 'strike';
+  if (rPr.getElementsByTagNameNS(ns, elementName).length) return;
+  const element = xmlDoc.createElementNS(ns, 'w:' + elementName);
+  if (format === 'underline') element.setAttributeNS(ns, 'w:val', 'single');
+  rPr.appendChild(element);
+  if (format === 'bold' || format === 'italic') rPr.appendChild(xmlDoc.createElementNS(ns, 'w:' + elementName + 'Cs'));
+}
+function createTemplateParagraph(source: Element, rawLine: string, xmlDoc: XMLDocument, ns: string): Element {
+  const paragraph = xmlDoc.createElementNS(ns, 'w:p');
+  const pPrSource = Array.from(source.children).find((element) => element.localName === 'pPr');
+  if (pPrSource) {
+    const pPr = pPrSource.cloneNode(true) as Element;
+    if (/^[0-9٠-٩]+\s*[-.)ـ]/.test(rawLine.trim())) Array.from(pPr.children).filter((element) => element.localName === 'numPr').forEach((element) => element.remove());
+    paragraph.appendChild(pPr);
+  }
+  if (!rawLine) return paragraph;
+  const sourceRun = Array.from(source.getElementsByTagNameNS(ns, 'r')).find((run) => run.getElementsByTagNameNS(ns, 't').length > 0);
+  const sourceRunProperties = sourceRun ? Array.from(sourceRun.children).find((element) => element.localName === 'rPr') as Element | undefined : undefined;
+  const parts = rawLine.split(/(\*\*[^*]+\*\*|__[^_]+__|\*[^*]+\*|~~[^~]+~~)/g).filter((part) => part !== '');
+  parts.forEach((part) => {
+    let value = part;
+    let format: 'bold' | 'underline' | 'italic' | 'strike' | null = null;
+    if (part.startsWith('**') && part.endsWith('**')) { value = part.slice(2, -2); format = 'bold'; }
+    else if (part.startsWith('__') && part.endsWith('__')) { value = part.slice(2, -2); format = 'underline'; }
+    else if (part.startsWith('~~') && part.endsWith('~~')) { value = part.slice(2, -2); format = 'strike'; }
+    else if (part.startsWith('*') && part.endsWith('*')) { value = part.slice(1, -1); format = 'italic'; }
+    if (!value) return;
+    const run = xmlDoc.createElementNS(ns, 'w:r');
+    const rPr = sourceRunProperties ? sourceRunProperties.cloneNode(true) as Element : xmlDoc.createElementNS(ns, 'w:rPr');
+    if (format) addRunFormatting(rPr, format, xmlDoc, ns);
+    if (rPr.childNodes.length) run.appendChild(rPr);
+    const textNode = xmlDoc.createElementNS(ns, 'w:t');
+    textNode.setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve');
+    textNode.textContent = value;
+    run.appendChild(textNode);
+    paragraph.appendChild(run);
+  });
+  return paragraph;
+}
+function replaceTokenInParagraph(paragraph: Element, token: string, replacement: string, ns: string): void {
+  const isOwnedByParagraph = (node: Element) => {
+    let current: Element | null = node.parentElement;
+    while (current && current.localName !== 'p') current = current.parentElement;
+    return current === paragraph;
+  };
+  const textNodes = Array.from(paragraph.getElementsByTagNameNS(ns, 't')).filter(isOwnedByParagraph);
+  const fullText = textNodes.map((node) => node.textContent || '').join('');
+  const matches: number[] = [];
+  let searchFrom = 0;
+  while (true) {
+    const index = fullText.indexOf(token, searchFrom);
+    if (index < 0) break;
+    matches.push(index);
+    searchFrom = index + token.length;
+  }
+  for (const matchStart of matches.reverse()) {
+    const matchEnd = matchStart + token.length;
+    let offset = 0;
+    let startNode = -1, endNode = -1, startOffset = 0, endOffset = 0;
+    for (let i = 0; i < textNodes.length; i += 1) {
+      const value = textNodes[i].textContent || '';
+      const nextOffset = offset + value.length;
+      if (startNode < 0 && matchStart >= offset && matchStart < nextOffset) { startNode = i; startOffset = matchStart - offset; }
+      if (matchEnd > offset && matchEnd <= nextOffset) { endNode = i; endOffset = matchEnd - offset; break; }
+      offset = nextOffset;
+    }
+    if (startNode < 0 || endNode < 0) continue;
+    const startValue = textNodes[startNode].textContent || '';
+    const endValue = textNodes[endNode].textContent || '';
+    if (startNode === endNode) textNodes[startNode].textContent = startValue.slice(0, startOffset) + replacement + startValue.slice(endOffset);
+    else {
+      textNodes[startNode].textContent = startValue.slice(0, startOffset) + replacement;
+      for (let i = startNode + 1; i < endNode; i += 1) textNodes[i].textContent = '';
+      textNodes[endNode].textContent = endValue.slice(endOffset);
+    }
+  }
+}
+function replaceLegacyDocxBodyXml(documentXml: string, content: string, xmlDoc: XMLDocument, body: Element, direct: Element[], sectPr: Element | null, ns: string): string {
+  const getText = (el: Element) => Array.from(el.getElementsByTagNameNS(ns, 't')).map((n) => n.textContent || '').join('').replace(/\s+/g, ' ').trim();
+  const directParagraphs = direct.filter((el) => el.localName === 'p');
+  const firstCaseIndex = directParagraphs.findIndex((p) => /مذكرة\s+بدفاع|صحيفة\s+دعوى|أمام\s+محكمة|الوقائع|أسباب\s+الطعن|الموضوع\s*[:：]|المدعي\s*[:：]|المدعى\s+عليه/.test(getText(p)));
+  const firstCaseBodyIndex = firstCaseIndex >= 0 ? direct.indexOf(directParagraphs[firstCaseIndex]) : -1;
+  let contentParagraphs = firstCaseIndex >= 0 ? directParagraphs.slice(firstCaseIndex) : directParagraphs.filter((p) => getText(p).length > 0);
+  if (!contentParagraphs.length) contentParagraphs = directParagraphs.slice(-1);
+  if (!contentParagraphs.length) throw new Error('القالب لا يحتوي على فقرات متن قابلة للاستبدال.');
+  let lines = content.replace(/\r\n?/g, '\n').split('\n');
+  if (firstCaseBodyIndex > 0) {
+    const existingHeaderLines = direct.slice(0, firstCaseBodyIndex).map((element) => normalizeTemplateText(getText(element))).filter((value) => value.length >= 3);
+    const repeatsTemplateHeader = (candidate: string) => existingHeaderLines.some((header) => candidate === header || (Math.min(candidate.length, header.length) >= 12 && Math.min(candidate.length, header.length) / Math.max(candidate.length, header.length) >= 0.72 && (candidate.startsWith(header) || header.startsWith(candidate))));
+    while (lines.length) {
+      const candidate = normalizeTemplateText(lines[0]);
+      if (!candidate || repeatsTemplateHeader(candidate)) lines.shift();
+      else break;
+    }
+  }
+  const headingSource = contentParagraphs.find((p) => isHeadingLike(getText(p), p)) || contentParagraphs[0];
+  const bodySource = contentParagraphs.find((p) => p !== headingSource) || contentParagraphs[0];
+  const parentNode = contentParagraphs[0].parentNode;
+  if (!parentNode) throw new Error('تعذر تحديد موضع متن المستند في القالب.');
+  const created = lines.map((line) => createTemplateParagraph(isGeneratedHeading(line) ? headingSource : bodySource, line, xmlDoc, ns));
+  const last = contentParagraphs[contentParagraphs.length - 1];
+  const next = last.nextSibling;
+  contentParagraphs.forEach((paragraph) => paragraph.remove());
+  created.forEach((paragraph) => parentNode.insertBefore(paragraph, next && next.parentNode === parentNode ? next : sectPr));
+  const serialized = new XMLSerializer().serializeToString(xmlDoc);
+  if (!serialized || !serialized.includes('document')) throw new Error('تعذر إعادة إنشاء محتوى مستند وورد.');
+  return serialized;
+}
+function replaceDocxBodyXml(documentXml: string, content: string, templateId: string, options: LegalWordExportOptions): string {
   const parser = new DOMParser();
   const xmlDoc = parser.parseFromString(documentXml, 'application/xml');
   if (xmlDoc.getElementsByTagName('parsererror').length) throw new Error('ملف وورد القالب يحتوي على XML غير صالح.');
@@ -60,86 +194,70 @@ function replaceDocxBodyXml(documentXml: string, content: string): string {
   const body = xmlDoc.getElementsByTagNameNS(ns, 'body')[0];
   if (!body) throw new Error('لم يتم العثور على متن المستند داخل قالب وورد.');
   const direct = Array.from(body.children) as Element[];
-  const sectPr = direct.find((el) => el.localName === 'sectPr') || null;
-  const isCaseStart = (text: string) => /مذكرة\s+بدفاع|صحيفة\s+دعوى|أمام\s+محكمة|الوقائع|أسباب\s+الطعن|الموضوع\s*[:：]|المدعي\s*[:：]|المدعى\s+عليه/.test(text);
-  const getText = (el: Element) => Array.from(el.getElementsByTagNameNS(ns, 't')).map((n) => n.textContent || '').join('').replace(/\s+/g, ' ').trim();
-  const directParagraphs = direct.filter((el) => el.localName === 'p');
-  const firstCaseIndex = directParagraphs.findIndex((p) => isCaseStart(getText(p)));
-  const firstCaseBodyIndex = firstCaseIndex >= 0 ? direct.indexOf(directParagraphs[firstCaseIndex]) : -1;
-  // Keep the original letterhead and every layout element (tables, borders, section settings,
-  // headers/footers). Only replace the case-text paragraphs in the body, retaining paragraph/run styles.
-  let contentParagraphs = firstCaseIndex >= 0 ? directParagraphs.slice(firstCaseIndex) : directParagraphs.filter((p) => getText(p).length > 0);
-  if (!contentParagraphs.length) contentParagraphs = directParagraphs.slice(-1);
-  if (!contentParagraphs.length) throw new Error('القالب لا يحتوي على فقرات متن قابلة للاستبدال.');
+  const sectPr = direct.find((element) => element.localName === 'sectPr') || null;
+  const getText = (element: Element) => Array.from(element.getElementsByTagNameNS(ns, 't')).map((node) => node.textContent || '').join('').trim();
+  const paragraphs = direct.filter((element) => element.localName === 'p');
+  const anchor = paragraphs.find((paragraph) => getText(paragraph) === '[[AMIN_BODY_START]]');
+  if (!anchor) return replaceLegacyDocxBodyXml(documentXml, content, xmlDoc, body, direct, sectPr, ns);
+  const styleSources: Record<string, Element> = {};
+  paragraphs.forEach((paragraph) => {
+    const marker = getText(paragraph).match(/^\[\[AMIN_STYLE_([A-Z_]+)\]\]$/);
+    if (marker && !styleSources[marker[1]]) styleSources[marker[1]] = paragraph;
+  });
+  const anchorIndex = direct.indexOf(anchor);
+  const headerText = direct.slice(0, anchorIndex).flatMap((element) => Array.from(element.getElementsByTagNameNS(ns, 't')).map((node) => normalizeTemplateText(node.textContent || ''))).filter((value) => value.length >= 8);
   let lines = content.replace(/\r\n?/g, '\n').split('\n');
-  // The template's letterhead remains in place. Remove duplicate opening lines
-  // from generated content, accounting for common Arabic spelling/formatting variants.
-  if (firstCaseBodyIndex > 0) {
-    const normalizeHeader = (value: string) => value
-      .replace(/[\u064B-\u065F\u0670]/g, '')
-      .replace(/[أإآٱ]/g, 'ا')
-      .replace(/ى/g, 'ي')
-      .replace(/[ـ\s:：،,؛;|.\-–—]+/g, ' ')
-      .trim()
-      .toLowerCase();
-    // Include text inside tables as well as paragraphs; many lawyer letterheads
-    // are stored in a Word table rather than in ordinary body paragraphs.
-    const existingHeaderLines = direct
-      .slice(0, firstCaseBodyIndex)
-      .map((element) => normalizeHeader(getText(element)))
-      .filter((value) => value.length >= 3);
-    const repeatsTemplateHeader = (candidate: string) => existingHeaderLines.some((header) => {
-      if (candidate === header) return true;
-      const shorter = Math.min(candidate.length, header.length);
-      const longer = Math.max(candidate.length, header.length);
-      return shorter >= 12 && shorter / longer >= 0.72 &&
-        (candidate.startsWith(header) || header.startsWith(candidate));
-    });
-    while (lines.length) {
-      const candidate = normalizeHeader(lines[0]);
-      if (!candidate || repeatsTemplateHeader(candidate)) { lines.shift(); continue; }
-      break;
-    }
+  while (lines.length) {
+    const candidate = normalizeTemplateText(lines[0]);
+    if (!candidate || headerText.some((header) => candidate === header || (candidate.length >= 10 && (header.includes(candidate) || candidate.includes(header))))) lines.shift();
+    else break;
   }
-  const createParagraph = (source: Element, rawLine: string) => {
-    const p = xmlDoc.createElementNS(ns, 'w:p');
-    const pPr = Array.from(source.children).find((el) => el.localName === 'pPr');
-    if (pPr) p.appendChild(pPr.cloneNode(true));
-    const sourceRun = Array.from(source.getElementsByTagNameNS(ns, 'r')).find((r) => r.getElementsByTagNameNS(ns, 't').length > 0);
-    const run = xmlDoc.createElementNS(ns, 'w:r');
-    const rPr = sourceRun ? Array.from(sourceRun.children).find((el) => el.localName === 'rPr') : null;
-    if (rPr) run.appendChild(rPr.cloneNode(true));
-    const t = xmlDoc.createElementNS(ns, 'w:t');
-    t.setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve');
-    t.textContent = rawLine;
-    run.appendChild(t); p.appendChild(run); return p;
+  const getStyleSource = (line: string): Element => {
+    const kind = classifyTemplateLine(line);
+    if (kind === 'TITLE') return styleSources.TITLE || (templateId === 'amin_builtin_memo_v1' ? anchor : styleSources.HEADING || anchor);
+    if (kind === 'RECIPIENT') return templateId === 'amin_builtin_petition_v1' ? anchor : styleSources.RECIPIENT || styleSources.PARTY || styleSources.BODY || anchor;
+    if (kind === 'PARTY') return styleSources.PARTY || styleSources.BODY || anchor;
+    if (kind === 'SEPARATOR') return styleSources.SEPARATOR || styleSources.HEADING || anchor;
+    if (kind === 'CASE_META') return styleSources.CASE_META || styleSources.BODY || anchor;
+    if (kind === 'GREET') return styleSources.GREET || styleSources.BODY || anchor;
+    if (kind === 'DATE') return styleSources.DATE || styleSources.BODY || anchor;
+    if (kind === 'HEADING') return styleSources.HEADING || anchor;
+    if (kind === 'LIST') return styleSources.LIST || styleSources.BODY || anchor;
+    if (kind === 'REQUEST') return styleSources.REQUEST || styleSources.LIST || styleSources.BODY || anchor;
+    if (kind === 'CLOSING') return styleSources.CLOSING || styleSources.BODY || anchor;
+    if (kind === 'SIGNATURE') return styleSources.SIGNATURE || styleSources.BODY || anchor;
+    if (kind === 'INTRO') return styleSources.INTRO || styleSources.BODY || anchor;
+    return styleSources.BODY || anchor;
   };
-  const headingSource = contentParagraphs.find((p) => /title|heading/i.test(p.getAttribute('style') || '') || /موضوع|مذكرة|الطلبات|الوقائع/.test(getText(p))) || contentParagraphs[0];
-  const bodySource = contentParagraphs.find((p) => p !== headingSource) || contentParagraphs[0];
-  const anchor = contentParagraphs[0];
-  const parent = anchor.parentNode;
-  if (!parent) throw new Error('تعذر تحديد موضع متن المستند في القالب.');
-  const newParagraphs = lines.map((line) => createParagraph((/^(الموضوع|مذكرة|الوقائع|الدفاع|الدفوع|أولاً|ثانياً|ثالثاً|رابعاً|الطلبات|بناءً عليه|لذلك|أسباب الطعن|أمام محكمة)/.test(line.trim()) ? headingSource : bodySource), line));
-  // Replace only the detected main-body paragraph range; don't clear w:body or rebuild the document.
-  const last = contentParagraphs[contentParagraphs.length - 1];
-  const next = last.nextSibling;
-  for (const p of contentParagraphs) p.remove();
-  for (const p of newParagraphs) parent.insertBefore(p, next && next.parentNode === parent ? next : sectPr);
+  const parentNode = anchor.parentNode;
+  if (!parentNode) throw new Error('تعذر تحديد موضع متن المستند في القالب.');
+  const newParagraphs = lines.map((line) => createTemplateParagraph(getStyleSource(line), line, xmlDoc, ns));
+  newParagraphs.forEach((paragraph) => parentNode.insertBefore(paragraph, anchor));
+  const sidebarValues: Record<string, string> = {
+    '[[AMIN_SIDEBAR_SUBJECT]]': [options.workType || options.caseTitle || 'إجراء قضائي', options.caseNumber ? 'رقم ' + options.caseNumber : ''].filter(Boolean).join(' — ').slice(0, 90),
+    '[[AMIN_SIDEBAR_SESSION]]': options.sessionDate ? 'جلسة ' + options.sessionDate : '',
+    '[[AMIN_SIDEBAR_ROLE]]': options.clientRole ? 'وكيل ' + options.clientRole : 'وكيل الطالب/ة',
+  };
+  const allParagraphs = Array.from(xmlDoc.getElementsByTagNameNS(ns, 'p'));
+  Object.entries(sidebarValues).forEach(([token, value]) => allParagraphs.forEach((paragraph) => replaceTokenInParagraph(paragraph, token, value, ns)));
+  paragraphs.forEach((paragraph) => {
+    const text = getText(paragraph);
+    if (text === '[[AMIN_BODY_START]]' || /^\[\[AMIN_STYLE_[A-Z_]+\]\]$/.test(text)) paragraph.remove();
+  });
   const serialized = new XMLSerializer().serializeToString(xmlDoc);
   if (!serialized || !serialized.includes('document')) throw new Error('تعذر إعادة إنشاء محتوى مستند وورد.');
+  if (/\[\[AMIN_(BODY_START|STYLE_|SIDEBAR_)/.test(serialized)) throw new Error('تعذر استبدال جميع علامات بناء قالب وورد.');
   return serialized;
 }
-
-async function makeTemplateDocxBlob(content: string, templateBlob: Blob): Promise<Blob> {
+async function makeTemplateDocxBlob(content: string, templateBlob: Blob, templateId: string, options: LegalWordExportOptions): Promise<Blob> {
   const zip = await JSZip.loadAsync(templateBlob);
   const documentEntry = zip.file('word/document.xml');
   if (!documentEntry) throw new Error('قالب وورد لا يحتوي على ملف document.xml صالح.');
   const originalXml = await documentEntry.async('string');
-  const updatedXml = replaceDocxBodyXml(originalXml, content);
+  const updatedXml = replaceDocxBodyXml(originalXml, content, templateId, options);
   zip.file('word/document.xml', updatedXml);
   return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
 }
-
 function xmlEscape(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 }
@@ -234,7 +352,15 @@ export async function exportLegalDocToWord(content: string, baseTitle = 'صيا�
         if (!template && templates.length) template = templates[0];
       }
       if (template) {
-        const blob = await makeTemplateDocxBlob(content, template.blob);
+        const templateProfileSource = `${template.workType || ''} ${template.title || ''} ${template.fileName || ''}`;
+        const templateProfile = /إعادة\s*إعلان|اعادة\s*اعلان|محضر\s*اعلان/.test(templateProfileSource)
+          ? 'amin_builtin_announcement_v1'
+          : /صحيف/.test(templateProfileSource)
+            ? 'amin_builtin_petition_v1'
+            : /مذكر/.test(templateProfileSource)
+              ? 'amin_builtin_memo_v1'
+              : template.id;
+        const blob = await makeTemplateDocxBlob(content, template.blob, templateProfile, options);
         downloadBlob(blob, `${cleanTitle}_${Date.now()}.docx`);
         return;
       }

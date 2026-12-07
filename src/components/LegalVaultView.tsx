@@ -290,9 +290,12 @@ export const LegalVaultView: React.FC<LegalVaultViewProps> = ({
         {wordTemplates.length > 0 && (
           <div className="mt-4 rounded-xl border border-slate-700 bg-slate-950/70 p-3">
             <div className="flex items-center justify-between gap-2 flex-wrap">
-              <h3 className="text-sm font-bold text-amber-300">قوالب وورد الأصلية المحفوظة ({wordTemplates.length})</h3>
+              <h3 className="text-sm font-bold text-amber-300">قوالب وورد المحفوظة ({wordTemplates.length})</h3>
               <span className="text-[11px] text-slate-400">محفوظة على هذا الجهاز والمتصفح</span>
             </div>
+            <p className="mt-2 text-[11px] leading-6 text-slate-300">
+              ارفع نماذج المكتب الثلاثة مرة واحدة هنا. عند تصدير المستند سيُستبدل متن النموذج وبيانات القضية القديمة بالمحتوى الجديد، مع الحفاظ على الترويسة والإطار والتسطير والتنسيق، وكذلك الهامش الجانبي في قالب الإعلان.
+            </p>
             <div className="mt-2 space-y-2">
               {wordTemplates.map((template) => (
                 <div key={template.id} className="flex items-center justify-between gap-3 rounded-lg border border-slate-800 p-2">

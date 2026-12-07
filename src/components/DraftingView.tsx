@@ -658,6 +658,12 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
       courtType: formData.courtType,
       workType: formData.customJudicialWorkType || formData.judicialWorkType || formData.briefType,
       facts: formData.facts,
+      caseTitle: formData.caseTitle,
+      caseNumber: formData.caseNumber,
+      sessionDate: formData.sessionDate,
+      clientName: formData.clientName,
+      clientRole: formData.clientRole,
+      opponentName: formData.opponentName,
     });
   };
 

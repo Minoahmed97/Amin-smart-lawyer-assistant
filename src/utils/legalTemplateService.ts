@@ -50,7 +50,8 @@ export function classifyLegalDocument(fileName: string, text: string): Pick<Lega
   if (has('طعن بالنقض', 'أسباب الطعن بالنقض', 'محكمة النقض')) workType = 'طعن بالنقض';
   else if (has('استئناف', 'محكمة الاستئناف')) workType = 'استئناف';
   else if (has('انضباط', 'مجلس تأديب', 'جزاء تأديبي')) workType = 'انضباط / تأديب';
-  else if (has('إعلان على يد محضر', 'إعلان رسمي', 'إنذار رسمي')) workType = 'إعلان / إنذار';
+  else if (has('إعادة إعلان', 'اعادة اعلان', 'محضر إعلان', 'محضر اعلان')) workType = 'إعادة إعلان';
+  else if (has('إعلان على يد محضر', 'اعلان على يد محضر', 'إعلان رسمي', 'اعلان رسمي', 'إنذار رسمي')) workType = 'إعلان / إنذار';
   else if (has('صحيفة دعوى', 'المدعي', 'المدعى عليه')) workType = 'صحيفة دعوى';
   else if (has('مذكرة بدفاع', 'مذكرة دفاع', 'مذكرة مدني', 'مذكرة مدنية', 'مذكرة جنح', 'مذكرة جنائي', 'الطلبات الختامية')) workType = 'مذكرة بدفاع';
 
@@ -158,6 +159,10 @@ export function chooseBestLegalDocTemplate(
     const title = normalize(template.title);
     if (court && courtValue !== 'غير مصنف' && (courtValue.includes(court) || court.includes(courtValue))) score += 50;
     if (useWorkSignal && (workValue.includes(work) || work.includes(workValue) || category.includes(work) || title.includes(work))) score += 35;
+    const templateSignals = `${workValue} ${category} ${title} ${normalize(template.fileName)}`;
+    if (/إعادة إعلان|اعادة اعلان/.test(work) && /إعادة إعلان|اعادة اعلان/.test(templateSignals)) score += 55;
+    if (/صحيفة دعوى|صحيف/.test(work) && /صحيفة دعوى|صحيف/.test(templateSignals)) score += 40;
+    if (/مذكرة بدفاع|مذكرة دفاع|مذكرة/.test(work) && /مذكرة بدفاع|مذكرة دفاع|مذكرة/.test(templateSignals)) score += 35;
     const memoRequest = /مذكر|دفاع/.test(work);
     if (memoRequest && /مذكر|دفاع/.test(`${workValue} ${category} ${title} ${normalize(template.fileName)}`)) score += 30;
     if (/مدن/.test(work) && /مدن/.test(`${workValue} ${category} ${title} ${normalize(template.fileName)}`)) score += 15;
