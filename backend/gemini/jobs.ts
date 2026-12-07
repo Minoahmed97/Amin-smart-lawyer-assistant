@@ -877,7 +877,9 @@ async function processJob(jobId: string, userId: string, token: string, taskType
       await requeueDraftingStage(jobId, userId, fullText);
       return;
     }
-    if (!fullText.trim() && taskType === 'ocr' && typeof handlerJson?.text === 'string') {
+    if (taskType === 'ocr' && typeof handlerJson?.text === 'string' && handlerJson.text.trim()) {
+      // Streamed OCR chunks are per-page retry checkpoints; the final handler
+      // response is the clean, page-ordered document text for the user.
       fullText = handlerJson.text.trim();
     }
     // Legal chat returns a structured JSON response rather than streamed text.
