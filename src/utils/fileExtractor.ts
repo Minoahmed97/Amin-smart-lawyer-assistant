@@ -379,8 +379,17 @@ async function extractTextFromPdfPageByPage(
   recoveryScope: string,
   options: ExtractTextOptions = {},
 ): Promise<{ text: string; lastJobId?: string }> {
-  const pdfjs: any = await import('pdfjs-dist/legacy/build/pdf.mjs');
-  const workerUrlModule: any = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
+  let pdfjs: any;
+  let workerUrlModule: any;
+  try {
+    [pdfjs, workerUrlModule] = await Promise.all([
+      import('pdfjs-dist/legacy/build/pdf.mjs'),
+      import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
+    ]);
+  } catch (error) {
+    console.error('PDF.js module loading failed:', error);
+    throw new Error('تعذر تحميل مكوّن قراءة ملفات PDF. حدّث الصفحة ثم أعد رفع الملف. إذا استمرت المشكلة، امسح بيانات الموقع المخزنة مؤقتًا ثم أعد المحاولة.');
+  }
   pdfjs.GlobalWorkerOptions.workerSrc = workerUrlModule.default || workerUrlModule;
   const pdfDocument = await pdfjs.getDocument({
     data: new Uint8Array(await file.arrayBuffer()),
