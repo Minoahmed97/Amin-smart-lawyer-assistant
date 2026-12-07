@@ -645,7 +645,7 @@ async function handleWorkerRequest(req: any, res: any) {
   }
 }
 
-async function retryTransientOcrJob(jobId: string, userId: string, payload: Record<string, string>, error: unknown): Promise<boolean> {
+async function retryTransientOcrJob(jobId: string, userId: string, payload: Record<string, string>, partialText: string, error: unknown): Promise<boolean> {
   const message = String((error as any)?.message || error || '');
   const status = Number((error as any)?.statusCode || (error as any)?.status || (message.match(/"code"\s*:\s*(\d{3})/) || [])[1] || 0);
   const retryable = [408, 429, 500, 502, 503, 504].includes(status) ||
@@ -653,7 +653,11 @@ async function retryTransientOcrJob(jobId: string, userId: string, payload: Reco
   const attempts = Math.max(0, Number(payload._ocrRetryCount || 0));
   if (!retryable || attempts >= 2) return false;
 
-  const nextPayload = { ...payload, _ocrRetryCount: String(attempts + 1) };
+  const nextPayload = {
+    ...payload,
+    _ocrRetryCount: String(attempts + 1),
+    ...(partialText.trim() ? { _resumePartialText: partialText } : {}),
+  };
   const response = await supabase(
     `${JOB_TABLE}?id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.ocr&status=eq.running`,
     {
@@ -827,7 +831,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
             fullText += event.text;
             // Persist every legal-drafting chunk immediately. Preserve the existing
             // OCR/other-task batching behavior to keep this change scoped to drafting.
-            if (taskType !== 'ocr' || fullText.length - persistedLength >= 800) {
+            if (taskType === 'ocr' || fullText.length - persistedLength >= 800) {
               persistedLength = fullText.length;
               const snapshot = fullText;
               pendingWrite = pendingWrite.then(() => patchJob(jobId, userId, { partial_result: snapshot })).catch(() => {});
@@ -922,7 +926,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
       if (taskType === 'counter-brief' && !reviewFailed && await retryDeadlineDraftingJob(jobId, userId, payload, fullText, error)) return;
       console.error('AI job handler returned failure:', JSON.stringify({ jobId, taskType, phase, statusCode: fakeRes.statusCode, error: safeDiagnosticMessage(error), hasPartialResult: Boolean(fullText.trim()) }));
       if (taskType === 'ocr') {
-        if (await retryTransientOcrJob(jobId, userId, payload, error)) return;
+        if (await retryTransientOcrJob(jobId, userId, payload, fullText, error)) return;
         const finalized = await finalizeOcrJob(jobId, userId, {
           status: 'failed', error, partial_result: fullText, payload: {}, completed_at: new Date().toISOString(),
         });
@@ -959,7 +963,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
       phase = 'persist-caught-failure';
       if (taskType === 'counter-brief' && await retryDeadlineDraftingJob(jobId, userId, payload, fullText, message)) return;
       if (taskType === 'ocr') {
-        if (await retryTransientOcrJob(jobId, userId, payload, message)) return;
+        if (await retryTransientOcrJob(jobId, userId, payload, fullText, message)) return;
         const finalized = await finalizeOcrJob(jobId, userId, {
           status: 'failed', error: message, partial_result: fullText, payload: {}, completed_at: new Date().toISOString(),
         });
