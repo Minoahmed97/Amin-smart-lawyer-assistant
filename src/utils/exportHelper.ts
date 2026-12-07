@@ -68,16 +68,17 @@ function classifyTemplateLine(line: string): string {
   if (headingMarker) return 'HEADING';
   const compact = normalizeTemplateText(value);
   if (/^ضد$/.test(compact)) return 'SEPARATOR';
+  if (/^(مذكر|صحيف|امام محكم)/.test(compact)) return 'TITLE';
   if (/^(انه|إنه|أنه)\s+فى\s+يوم|^(انه|إنه|أنه)\s+في\s+يوم/.test(value)) return 'DATE';
   if (/^تحية\s+طيبة/.test(value)) return 'GREET';
   if (/^(السيد\s+المستشار|السيد\s*\/\s*رئيس|السيدة\s*\/\s*رئيس)/.test(value)) return 'RECIPIENT';
-  if (/^(مقدمة\s+لسيادتكم|مقدم(?:ة)?\s+لسيادتكم|بدفاع\s+السيد|بدفاع\s+السيدة)/.test(value)) return 'PARTY';
+  if (/^(مقدمة\s+لسيادتكم|مقدم(?:ة)?\s+لسيادتكم|بدفاع\s+السيد|بدفاع\s+السيدة)/.test(value) || /^(مقدمه|بدفاع)\s+(السيد|السيده|السيدة)/.test(compact)) return 'PARTY';
   if (/^(في|فى)\s+الدعوى\s+رقم|^الدعوى\s+رقم|^رقم\s+الدعوى|^جلسة\s|المحدد\s+لنظرها/.test(value)) return 'CASE_META';
   if (/^(وكيل\s|المحام[ىي]\b)/.test(value)) return 'SIGNATURE';
   if (/^(وتفضلوا|ولأجل العلم|ولا\s+جل\s+العلم|والله\s+الموفق)/.test(value)) return 'CLOSING';
   if (/^(أولاً|أولًا|اولا|ثانياً|ثانيًا|ثانيا|ثالثاً|ثالثًا|ثالثا|رابعاً|رابعًا|رابعا|خامساً|خامسًا|خامسا|سادساً|سادسًا|سادسا|سابعاً|سابعًا|سابعا)\s*[:：\-]/.test(value) && /(الحكم|يلتمس|أحقية|إلزام|قبول الدعوى|رفض الدعوى|بأن يؤدي|بأن تقوم)/.test(value)) return 'REQUEST';
   if (/^[-•]\s|^[0-9٠-٩]+\s*[-.)ـ]/.test(value)) return 'LIST';
-  if (/^(الطلبات|الطلبات الختامية|الموضوع|الوقائع|الدفاع|الدفوع|بناءً?\s+عليه|لذلك|محضر\s+إعلان|محضر\s+اعلان|أوجه\s+الدفاع|أسباب\s+الطعن|أولاً|أولًا|اولا|ثانياً|ثانيًا|ثانيا|ثالثاً|ثالثًا|ثالثا|رابعاً|رابعًا|رابعا|خامساً|خامسًا|خامسا|سادساً|سادسًا|سادسا|سابعاً|سابعًا|سابعا)/.test(value)) return 'HEADING';
+  if (/^(الطلبات|الطلبات الختامية|الموضوع|الوقائع|الدفاع|الدفوع|بناءً?\s+عليه|لذلك|محضر\s+إعلان|محضر\s+اعلان|أوجه\s+الدفاع|أسباب\s+الطعن|أولاً|أولًا|اولا|ثانياً|ثانيًا|ثانيا|ثالثاً|ثالثًا|ثالثا|رابعاً|رابعًا|رابعا|خامساً|خامسًا|خامسا|سادساً|سادسًا|سادسا|سابعاً|سابعًا|سابعا)/.test(value) || /^(الطلبات|الوقائع|الدفاع|الدفوع|الموضوع|اوجه الدفاع|اسباب الطعن|اولاً|ثانياً|ثالثاً|رابعاً|خامساً|سادساً|سابعاً)/.test(compact)) return 'HEADING';
   if (/^(مذكرة|صحيفة\s+(دعوى|استئناف|طعن)|أمام\s+محكمة)/.test(value)) return 'TITLE';
   if (/^(وأتشرف|واتشرف|أتشرف|اتشرف|نعرض\s+على|نتشرف\s+بعرض)/.test(value)) return 'INTRO';
   return 'BODY';
@@ -284,15 +285,135 @@ function replaceDocxBodyXml(documentXml: string, content: string, templateId: st
   };
   const allParagraphs = Array.from(xmlDoc.getElementsByTagNameNS(ns, 'p'));
   Object.entries(sidebarValues).forEach(([token, value]) => allParagraphs.forEach((paragraph) => replaceTokenInParagraph(paragraph, token, value, ns)));
-  paragraphs.forEach((paragraph) => {
-    const text = getText(paragraph);
-    if (text === '[[AMIN_BODY_START]]' || /^\[\[AMIN_STYLE_[A-Z_]+\]\]$/.test(text)) paragraph.remove();
-  });
+  const endAnchor = paragraphs.find((paragraph) => getText(paragraph) === '[[AMIN_BODY_END]]');
+  if (endAnchor) {
+    const startIndex = direct.indexOf(anchor);
+    const endIndex = direct.indexOf(endAnchor);
+    if (startIndex < 0 || endIndex <= startIndex) throw new Error('موضع نهاية المتن غير صالح في القالب.');
+    direct.slice(startIndex, endIndex + 1).forEach((element) => {
+      const elementText = getText(element);
+      const containsFloatingDesign =
+        element.getElementsByTagNameNS(ns, 'drawing').length > 0 ||
+        element.getElementsByTagNameNS(ns, 'pict').length > 0 ||
+        element.getElementsByTagNameNS(ns, 'txbxContent').length > 0;
+      const containsSidebarToken = /\[\[AMIN_SIDEBAR_/.test(elementText);
+      if (!containsFloatingDesign && !containsSidebarToken && element.parentNode === body) element.remove();
+    });
+  } else {
+    paragraphs.forEach((paragraph) => {
+      const text = getText(paragraph);
+      if (text === '[[AMIN_BODY_START]]' || /^\[\[AMIN_STYLE_[A-Z_]+\]\]$/.test(text)) paragraph.remove();
+    });
+  }
   const serialized = new XMLSerializer().serializeToString(xmlDoc);
   if (!serialized || !serialized.includes('document')) throw new Error('تعذر إعادة إنشاء محتوى مستند وورد.');
-  if (/\[\[AMIN_(BODY_START|STYLE_|SIDEBAR_)/.test(serialized)) throw new Error('تعذر استبدال جميع علامات بناء قالب وورد.');
+  if (/\[\[AMIN_(BODY_START|BODY_END|STYLE_|SIDEBAR_)/.test(serialized)) throw new Error('تعذر استبدال جميع علامات بناء قالب وورد.');
   return serialized;
 }
+
+function setTemplateMarkerText(paragraph: Element, marker: string, xmlDoc: XMLDocument, ns: string): void {
+  const textNodes = Array.from(paragraph.getElementsByTagNameNS(ns, 't'));
+  if (!textNodes.length) {
+    const run = xmlDoc.createElementNS(ns, 'w:r');
+    const rPr = xmlDoc.createElementNS(ns, 'w:rPr');
+    rPr.appendChild(xmlDoc.createElementNS(ns, 'w:vanish'));
+    run.appendChild(rPr);
+    const text = xmlDoc.createElementNS(ns, 'w:t');
+    text.textContent = marker;
+    run.appendChild(text);
+    paragraph.appendChild(run);
+    return;
+  }
+  textNodes.forEach((node, index) => { node.textContent = index === 0 ? marker : ''; });
+  let run = textNodes[0].parentElement;
+  while (run && run.localName !== 'r') run = run.parentElement;
+  if (run) {
+    let rPr = Array.from(run.children).find((element) => element.localName === 'rPr') as Element | undefined;
+    if (!rPr) {
+      rPr = xmlDoc.createElementNS(ns, 'w:rPr');
+      run.insertBefore(rPr, run.firstChild);
+    }
+    if (!rPr.getElementsByTagNameNS(ns, 'vanish').length) rPr.appendChild(xmlDoc.createElementNS(ns, 'w:vanish'));
+  }
+}
+function cloneTemplateMarker(source: Element, marker: string, xmlDoc: XMLDocument, ns: string): Element {
+  const paragraph = source.cloneNode(true) as Element;
+  setTemplateMarkerText(paragraph, marker, xmlDoc, ns);
+  return paragraph;
+}
+async function prepareDocxTemplateBlob(templateBlob: Blob): Promise<Blob> {
+  const zip = await JSZip.loadAsync(templateBlob);
+  const entry = zip.file('word/document.xml');
+  if (!entry) throw new Error('ملف Word المختار لا يحتوي على مستند DOCX صالح.');
+  const xmlDoc = new DOMParser().parseFromString(await entry.async('text'), 'application/xml');
+  if (xmlDoc.getElementsByTagName('parsererror').length) throw new Error('تعذر قراءة بنية قالب Word الأصلي.');
+  const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  const body = xmlDoc.getElementsByTagNameNS(ns, 'body')[0];
+  if (!body) throw new Error('لم يتم العثور على متن داخل قالب Word.');
+  const direct = Array.from(body.children) as Element[];
+  const paragraphs = direct.filter((element) => element.localName === 'p');
+  const getText = (paragraph: Element) => Array.from(paragraph.getElementsByTagNameNS(ns, 't')).map((node) => node.textContent || '').join('').trim();
+  const existingAnchor = paragraphs.find((paragraph) => getText(paragraph) === '[[AMIN_BODY_START]]');
+  const existingEnd = paragraphs.find((paragraph) => getText(paragraph) === '[[AMIN_BODY_END]]');
+  if (existingAnchor && existingEnd) return templateBlob;
+
+  let anchor = existingAnchor || null;
+  if (!anchor) {
+    const headerPattern = /بسم\s+الله|إن\s+الحكم\s+إلا\s+لله|مكتب|المحام[ىي]|ميدان\s+السيد\s+البدوي|طنطا|012\d{8,}/;
+    const startPattern = /^(مذكر|صحيف|امام\s+محكم|في\s+الدعوى\s+رقم|الدعوى\s+رقم|انه\s+في\s+يوم|محضر\s+اعلان|اعلان|انذار|تظلم|مقدمه|بدفاع|السيد\s+المستشار|الوقائع|الموضوع|طلبات|اسباب\s+الطعن|طلب)/;
+    anchor = paragraphs.find((paragraph) => {
+      const value = getText(paragraph);
+      if (!value || headerPattern.test(value)) return false;
+      if (paragraph.getElementsByTagNameNS(ns, 'drawing').length ||
+          paragraph.getElementsByTagNameNS(ns, 'pict').length ||
+          paragraph.getElementsByTagNameNS(ns, 'txbxContent').length) return false;
+      return startPattern.test(normalizeTemplateText(value));
+    }) || null;
+    if (!anchor) {
+      throw new Error('لم أستطع تحديد بداية المتن في هذا القالب بأمان. لم أغيّر تصميمه ولم أُصدر نسخة تقريبية. اختر قالبًا يحتوي على علامة [[AMIN_BODY_START]] في أول فقرة قابلة للاستبدال.');
+    }
+  }
+
+  const anchorIndex = direct.indexOf(anchor);
+  if (anchorIndex < 0) throw new Error('بداية المتن ليست في موضع فقرة Word مباشر؛ لا يمكن تجهيز هذا القالب بأمان.');
+  const candidates = paragraphs.slice(paragraphs.indexOf(anchor) + 1)
+    .filter((paragraph) => getText(paragraph) && !/^\[\[AMIN_(BODY|STYLE)_/.test(getText(paragraph)));
+  const styleSources: Record<string, Element> = {};
+  for (const paragraph of candidates) {
+    const value = getText(paragraph);
+    let kind = classifyTemplateLine(value);
+    if (kind === 'BODY' && isHeadingLike(value, paragraph)) kind = 'HEADING';
+    if (kind === 'BODY' && value.length > 55 && !styleSources.BODY) styleSources.BODY = paragraph;
+    if (kind !== 'BODY' && !styleSources[kind]) styleSources[kind] = paragraph;
+  }
+  if (!styleSources.BODY) {
+    const firstBody = candidates.find((paragraph) => getText(paragraph).length > 20 && !isHeadingLike(getText(paragraph), paragraph));
+    styleSources.BODY = firstBody || anchor;
+  }
+  if (!styleSources.HEADING) {
+    const heading = candidates.find((paragraph) => isHeadingLike(getText(paragraph), paragraph));
+    if (heading) styleSources.HEADING = heading;
+  }
+
+  const startMarker = cloneTemplateMarker(anchor, '[[AMIN_BODY_START]]', xmlDoc, ns);
+  body.insertBefore(startMarker, anchor);
+  const styleOrder = ['TITLE','RECIPIENT','PARTY','SEPARATOR','CASE_META','GREET','DATE','HEADING','BODY','LIST','REQUEST','CLOSING','SIGNATURE','INTRO'];
+  let insertAfter: Node = startMarker;
+  styleOrder.forEach((kind) => {
+    const source = styleSources[kind];
+    if (!source) return;
+    const marker = cloneTemplateMarker(source, '[[AMIN_STYLE_' + kind + ']]', xmlDoc, ns);
+    body.insertBefore(marker, insertAfter.nextSibling);
+    insertAfter = marker;
+  });
+
+  const endMarker = cloneTemplateMarker(anchor, '[[AMIN_BODY_END]]', xmlDoc, ns);
+  const sectionProperties = direct.find((element) => element.localName === 'sectPr') || null;
+  body.insertBefore(endMarker, sectionProperties);
+  zip.file('word/document.xml', new XMLSerializer().serializeToString(xmlDoc));
+  return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+}
+
 async function makeTemplateDocxBlob(content: string, templateBlob: Blob, templateId: string, options: LegalWordExportOptions): Promise<Blob> {
   const zip = await JSZip.loadAsync(templateBlob);
   const documentEntry = zip.file('word/document.xml');
@@ -391,6 +512,8 @@ function htmlToWordParagraphs(html: string): string {
 export interface EditorWordSnapshot {
   html: string;
   baseTitle: string;
+  userId?: string;
+  templateId?: string;
   fontFamily?: string;
   fontSize?: string;
   templateKind?: 'memo' | 'petition' | 'announcement' | 'other';
@@ -460,11 +583,36 @@ export async function exportEditorSnapshotToWord(snapshot: EditorWordSnapshot): 
     window.alert('اكتب محتوى المستند أولاً قبل التحميل.');
     return;
   }
-  if (snapshot.templateApplied && !snapshot.templateKind) {
-    window.alert('معاينة القالب لم تكتمل بعد. انتظر ظهور الترويسة ثم أعد التحميل.');
+  if (snapshot.templateApplied && (!snapshot.templateKind || !snapshot.templateId || !snapshot.userId)) {
+    window.alert('لم يتم تحميل ملف القالب الأصلي. اختر القالب مرة أخرى قبل التحميل.');
     return;
   }
   try {
+    if (snapshot.templateApplied && snapshot.templateId && snapshot.userId) {
+      const template = await getLegalDocTemplate(snapshot.templateId, snapshot.userId);
+      if (!template) throw new Error('القالب الأصلي غير موجود في خزينة هذا المتصفح. أعد حفظه ثم اختره مرة أخرى.');
+      const preparedTemplate = await prepareDocxTemplateBlob(template.blob);
+      const templateText = htmlToTemplateText(html);
+      if (!templateText.trim()) throw new Error('اكتب محتوى المستند قبل التحميل.');
+      const profileText = String(template.title || '') + ' ' + String(template.workType || '') + ' ' + String(template.fileName || '');
+      const profile = /إعلان|اعلان|إنذار|انذار/.test(profileText)
+        ? 'amin_builtin_announcement_v1'
+        : /صحيف/.test(profileText)
+          ? 'amin_builtin_petition_v1'
+          : /مذكر|دفاع/.test(profileText)
+            ? 'amin_builtin_memo_v1'
+            : template.id;
+      const blob = await makeTemplateDocxBlob(templateText, preparedTemplate, profile, {
+        userId: snapshot.userId,
+        templateId: snapshot.templateId,
+        sidebarSubject: snapshot.sidebarSubject,
+        sidebarSession: snapshot.sidebarSession,
+        sidebarRole: snapshot.sidebarRole,
+      });
+      const cleanTitle = (snapshot.baseTitle || 'مستند_قانوني').replace(/[\\/:*?"<>|]/g, '_').slice(0, 90) || 'مستند_قانوني';
+      downloadBlob(blob, cleanTitle + '_' + Date.now() + '.docx');
+      return;
+    }
     const zip = new JSZip();
     const logoMatch = (snapshot.logoDataUrl || '').match(/^data:image\/(png|jpe?g);base64,([A-Za-z0-9+/=]+)$/i);
     const logoExtension = logoMatch ? (logoMatch[1].toLowerCase() === 'png' ? 'png' : 'jpg') : '';

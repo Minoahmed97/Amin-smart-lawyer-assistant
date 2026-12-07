@@ -495,6 +495,8 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
               void exportEditorSnapshotToWord({
                 html: editorRef.current?.innerHTML || '',
                 baseTitle: title,
+                userId,
+                templateId: selectedTemplateId || undefined,
                 fontFamily,
                 fontSize,
                 templateKind: templatePreview?.kind,
