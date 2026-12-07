@@ -3,7 +3,7 @@ import * as mammoth from 'mammoth';
 import JSZip from 'jszip';
 import { Bold, Italic, AlignRight, AlignCenter, AlignJustify, List, ListOrdered, FileUp, FilePlus2, Download, Sparkles, Paperclip, X, Loader2, Heading2, Undo2, Redo2, ArrowRight } from 'lucide-react';
 import { editLegalDocumentWithGemini } from '../services/aiService.ts';
-import { exportRichLegalDocToWord } from '../utils/exportHelper.ts';
+import { exportEditorSnapshotToWord } from '../utils/exportHelper.ts';
 import { getLegalDocTemplate, getLegalDocTemplates, type LegalDocTemplate } from '../utils/legalTemplateService.ts';
 
 interface SmartDocumentEditorProps {
@@ -409,7 +409,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={newDocument} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold"><FilePlus2 size={15}/> مستند جديد</button>
             <button type="button" onClick={() => fileInputRef.current?.click()} className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-700 px-3 py-2 text-xs font-bold text-white"><FileUp size={15}/> استيراد Word</button>
-            <button type="button" onClick={() => void exportRichLegalDocToWord(editorRef.current?.innerHTML || '', title, { userId, templateId: selectedTemplateId || undefined, sidebarSubject, sidebarSession, sidebarRole })} className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white"><Download size={15}/> تصدير DOCX</button>
+
             {onOpenDrafting && <button type="button" onClick={onOpenDrafting} className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 px-3 py-2 text-xs font-bold"><ArrowRight size={15}/> الصياغة القانونية</button>}
           </div>
         </div>
@@ -486,6 +486,31 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
             className={`min-h-[780px] text-right leading-[2] outline-none focus:outline-none ${templatePreview?.kind === 'announcement' ? 'ml-[205px] mr-3 mt-8 px-3 py-3' : templatePreview ? 'mx-5 mt-6 px-4 py-4' : 'min-h-[calc(100vw*1.414)] p-4 sm:min-h-[1123px] sm:p-[2.5cm]'}`}
             style={{ fontFamily, fontSize, direction: 'rtl', unicodeBidi: 'plaintext', textAlign: 'right', whiteSpace: 'pre-wrap' }}
           />
+        </div>
+        <div className="mt-3 flex justify-center">
+          <button
+            type="button"
+            disabled={isLoadingTemplate || (Boolean(selectedTemplateId) && !templatePreview)}
+            onClick={() => {
+              void exportEditorSnapshotToWord({
+                html: editorRef.current?.innerHTML || '',
+                baseTitle: title,
+                fontFamily,
+                fontSize,
+                templateKind: templatePreview?.kind,
+                officeText: templatePreview?.officeText,
+                basmala: templatePreview?.basmala,
+                logoDataUrl: templatePreview?.logoDataUrl,
+                sidebarSubject,
+                sidebarSession,
+                sidebarRole,
+                templateApplied: Boolean(selectedTemplateId && templatePreview),
+              });
+            }}
+            className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-6 py-3 text-sm font-black text-white shadow-lg disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Download size={18}/> تحميل المستند بصيغة Word
+          </button>
         </div>
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
           <span>{selectedText ? `تم تحديد ${selectedText.length} حرفاً — أمر Gemini سيطبق على التحديد فقط` : 'لا يوجد تحديد — أمر Gemini سيطبق على المستند كله'}</span>

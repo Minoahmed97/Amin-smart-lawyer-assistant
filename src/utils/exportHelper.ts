@@ -309,8 +309,23 @@ function xmlEscape(value: string): string {
 function htmlToWordParagraphs(html: string): string {
   const parser = new DOMParser();
   const doc = parser.parseFromString(html || '<p></p>', 'text/html');
-  const blocks = Array.from(doc.body.querySelectorAll('p,h1,h2,h3,div,li,blockquote,table,hr')).filter((block) => !block.closest('table') || block.tagName.toLowerCase() === 'table');
-  const sourceBlocks = blocks.length ? blocks : [doc.body];
+  const sourceBlocks: Element[] = [];
+  const collectBlocks = (parent: Element) => {
+    Array.from(parent.children).forEach((element) => {
+      const tag = element.tagName.toLowerCase();
+      if (tag === 'table' || ['p','h1','h2','h3','h4','li','blockquote','hr'].includes(tag)) {
+        sourceBlocks.push(element);
+      } else if (tag === 'ul' || tag === 'ol') {
+        Array.from(element.children).filter((child) => child.tagName.toLowerCase() === 'li').forEach((item) => sourceBlocks.push(item));
+      } else if (tag === 'div' && !Array.from(element.children).some((child) => ['p','h1','h2','h3','h4','div','table','li','blockquote','hr','ul','ol'].includes(child.tagName.toLowerCase()))) {
+        sourceBlocks.push(element);
+      } else {
+        collectBlocks(element);
+      }
+    });
+  };
+  collectBlocks(doc.body);
+  if (!sourceBlocks.length) sourceBlocks.push(doc.body);
   return sourceBlocks.map((block) => {
     const blockTag = block.tagName.toLowerCase();
     if (blockTag === 'hr') return '<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="12" w:space="4" w:color="64748B"/></w:pBdr></w:pPr></w:p>';
@@ -326,22 +341,37 @@ function htmlToWordParagraphs(html: string): string {
       return '<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblBorders><w:top w:val="single" w:sz="6" w:color="475569"/><w:left w:val="single" w:sz="6" w:color="475569"/><w:bottom w:val="single" w:sz="6" w:color="475569"/><w:right w:val="single" w:sz="6" w:color="475569"/><w:insideH w:val="single" w:sz="4" w:color="94A3B8"/><w:insideV w:val="single" w:sz="4" w:color="94A3B8"/></w:tblBorders></w:tblPr>' + rows + '</w:tbl>';
     }
     const runs: string[] = [];
-    const walk = (node: Node, bold = false, italic = false) => {
+    const walk = (node: Node, bold = false, italic = false, underline = false, strike = false) => {
       if (node.nodeType === Node.TEXT_NODE) {
         const value = node.textContent || '';
         if (!value) return;
-        runs.push(`<w:r><w:rPr>${bold ? '<w:b/><w:bCs/>' : ''}${italic ? '<w:i/><w:iCs/>' : ''}<w:rFonts w:ascii="Traditional Arabic" w:hAnsi="Traditional Arabic" w:cs="Traditional Arabic"/></w:rPr><w:t xml:space="preserve">${xmlEscape(value.replace(/\\s+/g, ' '))}</w:t></w:r>`);
+        const runStyle = (bold ? '<w:b/><w:bCs/>' : '') + (italic ? '<w:i/><w:iCs/>' : '') +
+          (underline ? '<w:u w:val="single"/>' : '') + (strike ? '<w:strike/>' : '');
+        runs.push(`<w:r><w:rPr>${runStyle}<w:rFonts w:ascii="Traditional Arabic" w:hAnsi="Traditional Arabic" w:cs="Traditional Arabic"/></w:rPr><w:t xml:space="preserve">${xmlEscape(value.replace(/\\s+/g, ' '))}</w:t></w:r>`);
         return;
       }
       if (node.nodeType !== Node.ELEMENT_NODE) return;
       const element = node as Element;
       const tag = element.tagName.toLowerCase();
-      Array.from(element.childNodes).forEach((child) => walk(child, bold || tag === 'b' || tag === 'strong', italic || tag === 'i' || tag === 'em'));
+      const decoration = (element.getAttribute('style') || '').toLowerCase();
+      if (tag === 'br') {
+        runs.push('<w:r><w:br/></w:r>');
+        return;
+      }
+      Array.from(element.childNodes).forEach((child) => walk(
+        child,
+        bold || tag === 'b' || tag === 'strong' || /font-weight:\s*(bold|[6-9]00)/.test(decoration),
+        italic || tag === 'i' || tag === 'em' || /font-style:\s*italic/.test(decoration),
+        underline || tag === 'u' || /text-decoration[^;]*underline/.test(decoration),
+        strike || tag === 's' || tag === 'del' || /text-decoration[^;]*line-through/.test(decoration)
+      ));
     };
     Array.from(block.childNodes).forEach((child) => walk(child));
     if (!(block.textContent || '').trim()) return '';
     const tag = block.tagName.toLowerCase();
     const heading = /^h[1-3]$/.test(tag);
+    const textAlign = (block as HTMLElement).style?.textAlign || '';
+    const paragraphAlign = textAlign === 'center' ? 'center' : textAlign === 'left' ? 'left' : textAlign === 'right' ? 'right' : heading ? 'center' : 'both';
     const listIndent = tag === 'li' ? '<w:ind w:right="360"/>' : '';
     const listParent = block.parentElement;
     const listMarker = tag !== 'li' ? '' : listParent?.tagName.toLowerCase() === 'ol'
@@ -352,10 +382,147 @@ function htmlToWordParagraphs(html: string): string {
     const shapeBorder = shape === 'box' || shape === 'note'
       ? '<w:pBdr><w:top w:val="single" w:sz="8" w:space="6" w:color="64748B"/><w:left w:val="single" w:sz="8" w:space="6" w:color="64748B"/><w:bottom w:val="single" w:sz="8" w:space="6" w:color="64748B"/><w:right w:val="single" w:sz="8" w:space="6" w:color="64748B"/></w:pBdr>'
       : shape === 'line' ? '<w:pBdr><w:bottom w:val="single" w:sz="12" w:space="4" w:color="64748B"/></w:pBdr>' : '';
-    return `<w:p><w:pPr><w:bidi/><w:jc w:val="${heading ? 'center' : 'both'}"/><w:spacing w:after="180" w:line="360" w:lineRule="auto"/>${listIndent}${shapeBorder}${heading ? '<w:keepNext/>' : ''}</w:pPr>${markerRun}${runs.join('')}</w:p>`;
+    return `<w:p><w:pPr><w:bidi/><w:jc w:val="${paragraphAlign}"/><w:spacing w:after="180" w:line="360" w:lineRule="auto"/>${listIndent}${shapeBorder}${heading ? '<w:keepNext/>' : ''}</w:pPr>${markerRun}${runs.join('')}</w:p>`;
   }).filter(Boolean).join('') || '<w:p><w:pPr><w:bidi/><w:jc w:val="both"/></w:pPr></w:p>';
 }
 
+
+
+export interface EditorWordSnapshot {
+  html: string;
+  baseTitle: string;
+  fontFamily?: string;
+  fontSize?: string;
+  templateKind?: 'memo' | 'petition' | 'announcement' | 'other';
+  officeText?: string;
+  basmala?: string;
+  logoDataUrl?: string;
+  sidebarSubject?: string;
+  sidebarSession?: string;
+  sidebarRole?: string;
+  templateApplied?: boolean;
+}
+
+function wordParagraph(text: string, align: 'right' | 'center' = 'right', bold = false): string {
+  return '<w:p><w:pPr><w:bidi/><w:jc w:val="' + align + '"/><w:spacing w:after="100"/></w:pPr><w:r><w:rPr>' +
+    (bold ? '<w:b/><w:bCs/>' : '') +
+    '<w:rFonts w:ascii="Traditional Arabic" w:hAnsi="Traditional Arabic" w:cs="Traditional Arabic"/><w:rtl/></w:rPr><w:t xml:space="preserve">' +
+    xmlEscape(text) + '</w:t></w:r></w:p>';
+}
+
+function createWordLogoDrawing(): string {
+  return '<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">' +
+    '<wp:extent cx="762000" cy="762000"/><wp:docPr id="1" name="شعار المكتب"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>' +
+    '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="office-logo"/><pic:cNvPicPr/></pic:nvPicPr>' +
+    '<pic:blipFill><a:blip r:embed="rIdLogo"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>' +
+    '<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="762000" cy="762000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>' +
+    '</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>';
+}
+
+function createOfficeHeader(snapshot: EditorWordSnapshot, hasLogo: boolean): string {
+  const office = (snapshot.officeText || '').trim();
+  const basmala = (snapshot.basmala || 'بسم الله الرحمن الرحيم').trim();
+  const basmalaParagraph = wordParagraph(basmala, 'center', true);
+  if (snapshot.templateKind === 'announcement') return basmalaParagraph;
+  const officeParagraph = office ? wordParagraph(office, 'center', true) : '';
+  const logoParagraph = hasLogo ? createWordLogoDrawing() : '';
+  const officeCell = '<w:tc><w:tcPr><w:tcW w:w="8500" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>' +
+    (officeParagraph || wordParagraph('مكتب المحامي', 'center', true)) + '</w:tc>';
+  const logoCell = '<w:tc><w:tcPr><w:tcW w:w="1500" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>' +
+    (logoParagraph || '<w:p/>') + '</w:tc>';
+  const headerTable = '<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:bidiVisual/>' +
+    '<w:tblBorders><w:top w:val="dotted" w:sz="12" w:color="000000"/><w:left w:val="dotted" w:sz="12" w:color="000000"/><w:bottom w:val="dotted" w:sz="12" w:color="000000"/><w:right w:val="dotted" w:sz="12" w:color="000000"/></w:tblBorders>' +
+    '</w:tblPr><w:tblGrid><w:gridCol w:w="8500"/><w:gridCol w:w="1500"/></w:tblGrid><w:tr>' + officeCell + logoCell + '</w:tr></w:tbl>';
+  return basmalaParagraph + headerTable + '<w:p/>';
+}
+
+function createAnnouncementSidebar(snapshot: EditorWordSnapshot): string {
+  const rows = [
+    ['الموضوع', snapshot.sidebarSubject || ''],
+    ['الجلسة', snapshot.sidebarSession || ''],
+    ['الصفة', snapshot.sidebarRole || ''],
+  ];
+  const rowXml = rows.map(([label, value]) =>
+    '<w:tr><w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/></w:tcPr>' +
+    wordParagraph(label, 'center', true) + wordParagraph(value || 'ــــــــــــــــ', 'center') + '</w:tc></w:tr>'
+  ).join('');
+  const officeHeading = wordParagraph(snapshot.officeText || 'مكتب المحامي', 'center', true);
+  const lawyerHeading = wordParagraph('المحامي', 'center', true);
+  return officeHeading + '<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblBorders>' +
+    '<w:top w:val="single" w:sz="12" w:color="000000"/><w:left w:val="single" w:sz="12" w:color="000000"/><w:bottom w:val="single" w:sz="12" w:color="000000"/><w:right w:val="single" w:sz="12" w:color="000000"/>' +
+    '<w:insideH w:val="single" w:sz="6" w:color="000000"/></w:tblBorders></w:tblPr>' +
+    '<w:tblGrid><w:gridCol w:w="2400"/></w:tblGrid>' + rowXml + '</w:tbl>' + lawyerHeading;
+}
+
+export async function exportEditorSnapshotToWord(snapshot: EditorWordSnapshot): Promise<void> {
+  const html = (snapshot.html || '').trim();
+  if (!html || !new DOMParser().parseFromString(html, 'text/html').body.textContent?.trim()) {
+    window.alert('اكتب محتوى المستند أولاً قبل التحميل.');
+    return;
+  }
+  if (snapshot.templateApplied && !snapshot.templateKind) {
+    window.alert('معاينة القالب لم تكتمل بعد. انتظر ظهور الترويسة ثم أعد التحميل.');
+    return;
+  }
+  try {
+    const zip = new JSZip();
+    const logoMatch = (snapshot.logoDataUrl || '').match(/^data:image\/(png|jpe?g);base64,([A-Za-z0-9+/=]+)$/i);
+    const logoExtension = logoMatch ? (logoMatch[1].toLowerCase() === 'png' ? 'png' : 'jpg') : '';
+    const logoMime = logoExtension === 'png' ? 'image/png' : 'image/jpeg';
+    const hasLogo = Boolean(logoMatch);
+    const contentTypes = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+      '<Default Extension="xml" ContentType="application/xml"/>' +
+      (hasLogo ? '<Default Extension="' + logoExtension + '" ContentType="' + logoMime + '"/>' : '') +
+      '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>' +
+      '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>' +
+      '</Types>';
+    zip.file('[Content_Types].xml', contentTypes);
+    zip.folder('_rels')!.file('.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>' +
+      '</Relationships>');
+    if (hasLogo && logoMatch) zip.folder('word')!.folder('media')!.file('office-logo.' + logoExtension, Uint8Array.from(atob(logoMatch[2]), (char) => char.charCodeAt(0)));
+    const relationships = hasLogo
+      ? '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdLogo" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/office-logo.' + logoExtension + '"/></Relationships>'
+      : '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>';
+    zip.folder('word')!.folder('_rels')!.file('document.xml.rels', relationships);
+
+    const contentXml = htmlToWordParagraphs(html);
+    const headerXml = snapshot.templateApplied ? createOfficeHeader(snapshot, hasLogo) : '';
+    let bodyContent = contentXml;
+    if (snapshot.templateKind === 'announcement') {
+      const sidebarXml = createAnnouncementSidebar(snapshot);
+      const mainCell = '<w:tc><w:tcPr><w:tcW w:w="7000" w:type="dxa"/><w:vAlign w:val="top"/></w:tcPr>' + contentXml + '<w:p/></w:tc>';
+      const sideCell = '<w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/><w:vAlign w:val="top"/></w:tcPr>' + sidebarXml + '<w:p/></w:tc>';
+      bodyContent = '<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:bidiVisual/>' +
+        '<w:tblBorders><w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/><w:insideH w:val="nil"/><w:insideV w:val="nil"/></w:tblBorders>' +
+        '</w:tblPr><w:tblGrid><w:gridCol w:w="7000"/><w:gridCol w:w="3000"/></w:tblGrid><w:tr>' + mainCell + sideCell + '</w:tr></w:tbl>';
+    }
+    const pageBorders = snapshot.templateApplied
+      ? '<w:pgBorders w:offsetFrom="page"><w:top w:val="double" w:sz="12" w:space="18" w:color="000000"/><w:left w:val="double" w:sz="12" w:space="18" w:color="000000"/><w:bottom w:val="double" w:sz="12" w:space="18" w:color="000000"/><w:right w:val="double" w:sz="12" w:space="18" w:color="000000"/></w:pgBorders>'
+      : '';
+    const documentXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
+      '<w:body>' + headerXml + bodyContent +
+      '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="360" w:footer="360" w:gutter="0"/>' +
+      pageBorders + '</w:sectPr></w:body></w:document>';
+    zip.folder('word')!.file('document.xml', documentXml);
+    const size = Math.max(20, Math.min(40, Math.round(Number.parseFloat(snapshot.fontSize || '18') * 1.5)));
+    const family = xmlEscape(snapshot.fontFamily || 'Traditional Arabic');
+    zip.folder('word')!.file('styles.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults>' +
+      '<w:rPrDefault><w:rPr><w:rFonts w:ascii="' + family + '" w:hAnsi="' + family + '" w:cs="' + family + '"/><w:sz w:val="' + size + '"/><w:szCs w:val="' + size + '"/><w:rtl/></w:rPr></w:rPrDefault>' +
+      '<w:pPrDefault><w:pPr><w:bidi/><w:jc w:val="both"/></w:pPr></w:pPrDefault></w:docDefaults></w:styles>');
+    const cleanTitle = (snapshot.baseTitle || 'مستند_قانوني').replace(/[\\/:*?"<>|]/g, '_').slice(0, 90) || 'مستند_قانوني';
+    const blob = await zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+    downloadBlob(blob, cleanTitle + '_' + Date.now() + '.docx');
+  } catch (error) {
+    console.error('Editor snapshot Word export failed:', error);
+    window.alert(error instanceof Error ? error.message : 'تعذر إنشاء ملف Word من المستند الحالي.');
+  }
+}
 
 function htmlToTemplateText(html: string): string {
   const parser = new DOMParser();
