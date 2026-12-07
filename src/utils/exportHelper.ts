@@ -55,7 +55,7 @@ function isHeadingLike(text: string, paragraph: Element): boolean {
   return /title|heading|subtitle/i.test(style) || (align === 'center' && bold) || (text.length > 0 && text.length < 65 && /^(الوقائع|الدفاع|الدفوع|أولاً|ثانياً|ثالثاً|الطلبات|بناءً عليه|لذلك|الموضوع|مذكرة|أسباب الطعن|الطلبات الختامية)/.test(text));
 }
 function isGeneratedHeading(line: string): boolean {
-  const trimmed = line.trim();
+  const trimmed = line.replace(/<\/?(?:strong|b|em|i|u|s)>/gi, '').trim();
   return !!trimmed && trimmed.length < 80 && /^(الموضوع|مذكرة|الوقائع|الدفاع|الدفوع|أولاً|ثانياً|ثالثاً|رابعاً|الطلبات|بناءً عليه|لذلك|أسباب الطعن|الطلبات الختامية|أمام محكمة)/.test(trimmed);
 }
 function normalizeTemplateText(value: string): string {
