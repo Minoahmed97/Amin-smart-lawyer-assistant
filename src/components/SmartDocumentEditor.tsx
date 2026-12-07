@@ -127,6 +127,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
   const [referenceName, setReferenceName] = useState('');
   const [selectedText, setSelectedText] = useState('');
   const [isApplying, setIsApplying] = useState(false);
+  const [finalReviewStatus, setFinalReviewStatus] = useState<'idle' | 'running' | 'success' | 'error'>('idle');
   const [geminiResult, setGeminiResult] = useState('');
   const [pendingWasSelection, setPendingWasSelection] = useState(false);
   const [notice, setNotice] = useState('');
@@ -307,7 +308,6 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
       const templates = await getLegalDocTemplates(userId);
       setWordTemplates(templates);
       setSelectedTemplateId(saved.id);
-      setTitle((file.name || 'مستند استرشادي').replace(/\.docx$/i, ''));
       try { localStorage.setItem(storageKey + '_template', saved.id); } catch {}
       setNotice('تم حفظ المستند الاسترشادي الأصلي. سيُستخدم ملف Word نفسه كأساس للتصدير، مع استبدال المتن الجديد والإبقاء على عناصر التصميم التي يدعمها ملف القالب.');
     } catch (error: any) {
@@ -351,8 +351,10 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
     const targetText = selectedText.trim() || savedRangeRef.current?.toString().trim() || '';
     setPendingWasSelection(Boolean(targetText));
     setGeminiResult('');
+    const isFinalReview = Boolean(commandOverride);
+    if (isFinalReview) setFinalReviewStatus('running');
     setIsApplying(true);
-    setNotice('جارٍ تنفيذ الأمر بواسطة Gemini...');
+    setNotice(isFinalReview ? 'تم إرسال طلب المراجعة النهائية إلى Gemini، وجارٍ التنفيذ...' : 'جارٍ تنفيذ الأمر بواسطة Gemini...');
     try {
       const result = await editLegalDocumentWithGemini({
         documentText: currentText,
@@ -363,8 +365,10 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
       }, (chunk) => setGeminiResult((previous) => previous + chunk));
       if (!result.trim()) throw new Error('لم يصل تعديل صالح من Gemini.');
       setGeminiResult(result.trim());
-      setNotice('اكتملت نتيجة Gemini. راجعها أدناه ثم اختر اعتماد التعديل أو رفضه؛ المستند الأصلي لم يتغير بعد.');
+      if (isFinalReview) setFinalReviewStatus('success');
+      setNotice(isFinalReview ? 'انتهت مراجعة Gemini بنجاح. النتيجة ظاهرة أدناه ولم تُعتمد على المستند بعد.' : 'اكتملت نتيجة Gemini. راجعها أدناه ثم اختر اعتماد التعديل أو رفضه؛ المستند الأصلي لم يتغير بعد.');
     } catch (error: any) {
+      if (isFinalReview) setFinalReviewStatus('error');
       setNotice(error?.message || 'تعذر تنفيذ أمر Gemini.');
     } finally {
       setIsApplying(false);
@@ -381,6 +385,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
     setReferenceName('');
     setReferenceText('');
     setGeminiResult('');
+    setFinalReviewStatus('idle');
     setSelectedText('');
     savedRangeRef.current = null;
     setNotice('تم فتح مستند فارغ.');
@@ -521,8 +526,12 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
             onClick={() => void applyGemini('أجرِ مراجعة نهائية شاملة للمستند قبل تقديمه للمحكمة. أعد المستند كاملاً بصيغة HTML منظمة، مع الحفاظ حرفياً على جميع الوقائع والأسماء والتواريخ وأرقام الدعاوى والطلبات والدفوع والاستشهادات القانونية كما وردت، ولا تخترع مادة قانونية أو حكماً أو واقعة ولا تغيّر الموقف القانوني. عالج فقط الأخطاء اللغوية الواضحة والتكرار الحرفي غير المقصود واضطراب ترتيب العناوين والترقيم. لا تكرر عنوان المستند، ولا تفصل حروف الكلمات العربية، واجعل كلمة «ضد» في فقرة مستقلة بمحاذاة الوسط إذا كانت كذلك في بنية المستند. إذا وجدت ملاحظة قانونية جوهرية لا يمكن إصلاحها دون تغيير المعنى، اترك النص كما هو ولا تخمّن. لا تضف مقدمة أو شرحاً خارج نص المستند؛ أخرج النص المنقح كاملاً فقط.')}
             className="inline-flex items-center gap-2 rounded-xl border border-amber-500 px-5 py-3 text-sm font-black text-amber-800 shadow-sm disabled:opacity-50"
           >
-            <Sparkles size={18}/> مراجعة نهائية بـ Gemini
+            {finalReviewStatus === 'running' ? <Loader2 size={18} className="animate-spin"/> : <Sparkles size={18}/>}
+            {finalReviewStatus === 'running' ? 'جارٍ إجراء المراجعة...' : finalReviewStatus === 'success' ? 'اكتملت المراجعة — إعادة المراجعة' : finalReviewStatus === 'error' ? 'تعذرت المراجعة — حاول مجدداً' : 'مراجعة نهائية بـ Gemini'}
           </button>
+          <div role="status" aria-live="polite" className={`mt-2 w-full rounded-lg border px-3 py-2 text-xs leading-6 ${finalReviewStatus === 'running' ? 'border-amber-400 bg-amber-50 text-amber-900' : finalReviewStatus === 'success' ? 'border-emerald-400 bg-emerald-50 text-emerald-900' : finalReviewStatus === 'error' ? 'border-rose-400 bg-rose-50 text-rose-900' : 'border-slate-300 bg-slate-50 text-slate-600'}`}>
+            {finalReviewStatus === 'running' ? 'تم الضغط وإرسال الطلب. Gemini يعمل الآن؛ سيظهر اكتمال المراجعة هنا وتظهر النتيجة أسفل المحرر.' : finalReviewStatus === 'success' ? 'تمت المراجعة بالفعل. راجع النتيجة أدناه ثم اضغط «اعتماد وإدراج النتيجة» لتطبيقها، أو «رفض النتيجة» للإبقاء على النص الأصلي.' : finalReviewStatus === 'error' ? 'لم تكتمل المراجعة. راجع رسالة الخطأ بالأسفل ثم أعد المحاولة.' : 'لم تبدأ المراجعة بعد. اضغط الزر لبدء مراجعة المستند بواسطة Gemini.'}
+          </div>
           <button
             type="button"
             disabled={isLoadingTemplate || (Boolean(selectedTemplateId) && !templatePreview)}
@@ -559,7 +568,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="flex items-center gap-2 font-black"><Sparkles size={18} className="text-amber-500"/> أوامر Gemini داخل المستند</h3>
           <button type="button" onClick={() => referenceInputRef.current?.click()} className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 px-3 py-2 text-xs font-bold"><Paperclip size={15}/> إرفاق مستند مرجعي</button>
-          <button type="button" onClick={() => learnedTemplateInputRef.current?.click()} className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 px-3 py-2 text-xs font-bold"><FileUp size={15}/> تعلّم تصميم Word</button>
+          <button type="button" onClick={() => learnedTemplateInputRef.current?.click()} className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 px-3 py-2 text-xs font-bold"><FileUp size={15}/> رفع مستند استرشادي</button>
           <input ref={learnedTemplateInputRef} type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void learnFromWordTemplate(file); event.currentTarget.value = ''; }}/>
           <input ref={referenceInputRef} type="file" accept=".docx,.txt,.md" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void importReference(file); event.currentTarget.value = ''; }}/>
         </div>
