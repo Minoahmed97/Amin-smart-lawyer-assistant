@@ -622,15 +622,9 @@ export async function exportEditorSnapshotToWord(snapshot: EditorWordSnapshot): 
       const preparedTemplate = await prepareDocxTemplateBlob(template.blob);
       const templateText = htmlToTemplateText(html);
       if (!templateText.trim()) throw new Error('اكتب محتوى المستند قبل التحميل.');
-      const profileText = String(template.title || '') + ' ' + String(template.workType || '') + ' ' + String(template.fileName || '');
-      const profile = /إعلان|اعلان|إنذار|انذار/.test(profileText)
-        ? 'amin_builtin_announcement_v1'
-        : /صحيف/.test(profileText)
-          ? 'amin_builtin_petition_v1'
-          : /مذكر|دفاع/.test(profileText)
-            ? 'amin_builtin_memo_v1'
-            : template.id;
-      const blob = await makeTemplateDocxBlob(templateText, preparedTemplate, profile, {
+      // Always use the uploaded reference document's own style samples.
+      // Do not substitute a built-in memo/petition/announcement profile based on its filename.
+      const blob = await makeTemplateDocxBlob(templateText, preparedTemplate, template.id, {
         userId: snapshot.userId,
         templateId: snapshot.templateId,
         sidebarSubject: snapshot.sidebarSubject,
