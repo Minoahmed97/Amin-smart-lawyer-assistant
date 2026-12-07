@@ -140,7 +140,7 @@ export default async function handler(req: any, res: any) {
       const pageResults = new Map<number, string>();
       const completedImagePages = new Set<number>();
       for (const page of batchPageTexts) pageResults.set(page.pageNumber, page.text);
-      const savedPagePattern = /\\[\\[OCR_PAGE:(\\d+)\\]\\]\\n([\\s\\S]*?)(?=\\n\\[\\[OCR_PAGE:\\d+\\]\\]\\n|$)/g;
+      const savedPagePattern = /\[\[OCR_PAGE:(\d+)\]\]\n([\s\S]*?)(?=\n\[\[OCR_PAGE:\d+\]\]\n|$)/g;
       const savedPartial = String(body?._resumePartialText || '');
       let savedMatch: RegExpExecArray | null;
       while ((savedMatch = savedPagePattern.exec(savedPartial)) !== null) {
@@ -156,10 +156,14 @@ export default async function handler(req: any, res: any) {
         if (completedImagePages.has(image.pageNumber)) continue;
         const pageText = batchPageTexts.find((page) => page.pageNumber === image.pageNumber)?.text || '';
         const pageTextContext = pageText
-          ? `\\n\\nنص قابل للتحديد استخرجه PDF.js من الصفحة نفسها. حافظ عليه حرفياً، واستخدمه لمراجعة قراءة الصورة، وادمجه مع النص المستخرج دون تكرار:
-${pageText}`
+          ? \`
+
+نص قابل للتحديد استخرجه PDF.js من الصفحة نفسها. حافظ عليه حرفياً، واستخدمه لمراجعة قراءة الصورة، وادمجه مع النص المستخرج دون تكرار:
+${pageText}\`
           : '';
-        const pagePrompt = `${ocrPrompt}\\n\\nهذه صورة الصفحة رقم ${image.pageNumber} من ملف PDF. استخرج نص هذه الصفحة وحدها كاملاً، ولا تنتقل إلى صفحة أخرى. لا تلخص ولا تسقط أي جزء مقروء.${pageTextContext}`;
+        const pagePrompt = \`${ocrPrompt}
+
+هذه صورة الصفحة رقم ${image.pageNumber} من ملف PDF. استخرج نص هذه الصفحة وحدها كاملاً، ولا تنتقل إلى صفحة أخرى. لا تلخص ولا تسقط أي جزء مقروء.${pageTextContext}\`;
 
         // A separate key/model rotation and deadline for every individual page.
         const pageTextResult = await executeWithDedicatedOCRKeyRotation(async (ai, _key, model) => {
@@ -173,25 +177,28 @@ ${pageText}`
             config: { temperature: 0.2, maxOutputTokens: 32768 },
           } as any);
           const text = response.text?.trim() || '';
-          if (!text) throw Object.assign(new Error(`لم يُرجع النموذج ${model} نصاً صالحاً للصفحة ${image.pageNumber} من PDF.`), { status: 503, statusCode: 503 });
+          if (!text) throw Object.assign(new Error(\`لم يُرجع النموذج ${model} نصاً صالحاً للصفحة ${image.pageNumber} من PDF.\`), { status: 503, statusCode: 503 });
           return text;
         }, GEMINI_MODELS, 240000);
 
         const mergedPageText = pageText && !pageTextResult.includes(pageText)
-          ? `${pageTextResult}\\n\\n[النص القابل للتحديد من الصفحة]\\n${pageText}`
+          ? \`${mergedPageText}
+
+[النص القابل للتحديد من الصفحة]
+${pageText}\`
           : pageTextResult;
         pageResults.set(image.pageNumber, mergedPageText);
 
         // Persist a page checkpoint immediately; a later timeout will resume
         // from the next unfinished page instead of OCR'ing successful pages again.
         if (body?.stream === true && typeof res.write === 'function') {
-          res.write(`data: ${JSON.stringify({ type: 'chunk', text: `[[OCR_PAGE:${image.pageNumber}]]\\n${mergedPageText}` })}\\n\\n`);
+          res.write(\`data: \${JSON.stringify({ type: 'chunk', text: \`[[OCR_PAGE:${image.pageNumber}]]\\n${mergedPageText}\` })}\\n\\n\`);
         }
       }
 
       extractedText = [...pageResults.entries()]
         .sort((a, b) => a[0] - b[0])
-        .map(([pageNumber, text]) => `[الصفحة رقم ${pageNumber}]\\n${text}`)
+        .map(([pageNumber, text]) => \`[الصفحة رقم ${image.pageNumber}]\\n${mergedPageText}\`)
         .join('\\n\\n');
     } else {
       extractedText = await executeWithDedicatedOCRKeyRotation(async (ai, _key, model) => {
