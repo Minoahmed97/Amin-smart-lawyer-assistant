@@ -176,33 +176,58 @@ function replaceTokenInParagraph(paragraph: Element, token: string, replacement:
 }
 function replaceLegacyDocxBodyXml(documentXml: string, content: string, xmlDoc: XMLDocument, body: Element, direct: Element[], sectPr: Element | null, ns: string): string {
   const getText = (el: Element) => Array.from(el.getElementsByTagNameNS(ns, 't')).map((n) => n.textContent || '').join('').replace(/\s+/g, ' ').trim();
-  const directParagraphs = direct.filter((el) => el.localName === 'p');
-  const firstCaseIndex = directParagraphs.findIndex((p) => /مذكرة\s+بدفاع|صحيفة\s+دعوى|أمام\s+محكمة|الوقائع|أسباب\s+الطعن|الموضوع\s*[:：]|المدعي\s*[:：]|المدعى\s+عليه/.test(getText(p)));
-  const firstCaseBodyIndex = firstCaseIndex >= 0 ? direct.indexOf(directParagraphs[firstCaseIndex]) : -1;
-  let contentParagraphs = firstCaseIndex >= 0 ? directParagraphs.slice(firstCaseIndex) : directParagraphs.filter((p) => getText(p).length > 0);
-  if (!contentParagraphs.length) contentParagraphs = directParagraphs.slice(-1);
-  if (!contentParagraphs.length) throw new Error('القالب لا يحتوي على فقرات متن قابلة للاستبدال.');
-  let lines = content.replace(/\r\n?/g, '\n').split('\n');
-  if (firstCaseBodyIndex > 0) {
-    const existingHeaderLines = direct.slice(0, firstCaseBodyIndex).map((element) => normalizeTemplateText(getText(element))).filter((value) => value.length >= 3);
-    const repeatsTemplateHeader = (candidate: string) => existingHeaderLines.some((header) => candidate === header || (Math.min(candidate.length, header.length) >= 12 && Math.min(candidate.length, header.length) / Math.max(candidate.length, header.length) >= 0.72 && (candidate.startsWith(header) || header.startsWith(candidate))));
-    while (lines.length) {
-      const candidate = normalizeTemplateText(lines[0]);
-      if (!candidate || repeatsTemplateHeader(candidate)) lines.shift();
-      else break;
-    }
+  const allParagraphs = Array.from(body.getElementsByTagNameNS(ns, 'p')).filter((paragraph) => paragraph.closest('body') === body);
+  const isFixedLetterhead = (value: string) => /بسم\s+الله|إن\s+الحكم\s+إلا\s+لله|مكتب\s+.{0,50}محام|المحامي\s*[:：]|ميدان\s+السيد\s+البدوي|طنطا/.test(value);
+  const isDocumentBodyStart = (value: string) => /مذكرة\s*(?:بدفاع|دفاع)?|صحيفة\s+(?:دعوى|استئناف|طعن)|أمام\s+محكمة|الوقائع|أسباب\s+الطعن|المدعي\s*[:：]|المدعى\s+عليه|المعلن\s+إليه|الموضوع\s*[:：]|إنه\s+في\s+يوم|انه\s+في\s+يوم|محضر\s+إعلان|محضر\s+اعلان|إنذار\s+رسمي|طلبات\s+المدعي|بناءً?\s+عليه|لذلك|تظلم\s+من/.test(value);
+  let target = allParagraphs.find((paragraph) => isDocumentBodyStart(getText(paragraph)));
+  if (!target) {
+    target = allParagraphs.find((paragraph) => {
+      const value = getText(paragraph);
+      return value.length > 0 && !isFixedLetterhead(value) && !/^(المحكمة|محكمة|مجلس\s+الدولة|باسم\s+الشعب)/.test(value);
+    });
   }
-  const headingSource = contentParagraphs.find((p) => isHeadingLike(getText(p), p)) || contentParagraphs[0];
-  const bodySource = contentParagraphs.find((p) => p !== headingSource) || contentParagraphs[0];
-  const parentNode = contentParagraphs[0].parentNode;
-  if (!parentNode) throw new Error('تعذر تحديد موضع متن المستند في القالب.');
+  if (!target) throw new Error('لم أستطع تحديد بداية متن القالب بأمان؛ لم يتم تنزيل الملف الأصلي دون استبدال.');
+
+  const headingSource = allParagraphs.find((paragraph) => paragraph !== target && isHeadingLike(getText(paragraph), paragraph)) || target;
+  const bodySource = allParagraphs.find((paragraph) => paragraph !== target && getText(paragraph).length > 0 && !isHeadingLike(getText(paragraph), paragraph)) || target;
+  const lines = content.replace(/\r\n?/g, '\n').split('\n');
+  if (!lines.some((line) => line.trim())) throw new Error('المحتوى الجديد فارغ.');
+
+  const parent = target.parentNode;
+  if (!parent) throw new Error('تعذر تحديد موضع متن المستند داخل القالب.');
   const created = lines.map((line) => createTemplateParagraph(isGeneratedHeading(line) ? headingSource : bodySource, line, xmlDoc, ns));
-  const last = contentParagraphs[contentParagraphs.length - 1];
-  const next = last.nextSibling;
-  contentParagraphs.forEach((paragraph) => paragraph.remove());
-  created.forEach((paragraph) => parentNode.insertBefore(paragraph, next && next.parentNode === parentNode ? next : sectPr));
+  created.forEach((paragraph) => parent.insertBefore(paragraph, target!));
+
+  // Remove the old body from the first detected content paragraph onward.
+  // Keep the containing table/cell structure and parallel sidebar cells intact.
+  const targetParent = target.parentNode;
+  if (!targetParent) throw new Error('تعذر تحديد موضع متن المستند داخل القالب.');
+  let oldSibling = target.nextSibling;
+  while (oldSibling) {
+    const nextSibling = oldSibling.nextSibling;
+    targetParent.removeChild(oldSibling);
+    oldSibling = nextSibling;
+  }
+  targetParent.removeChild(target);
+  let branch: Node = targetParent;
+  while (branch !== body) {
+    const owner = branch.parentNode;
+    if (!owner) break;
+    // A table row may contain a separate sidebar cell; do not delete sibling cells.
+    if ((owner as Element).localName !== 'tr') {
+      let sibling = branch.nextSibling;
+      while (sibling) {
+        const nextSibling = sibling.nextSibling;
+        if (!(owner === body && sibling === sectPr)) owner.removeChild(sibling);
+        sibling = nextSibling;
+      }
+    }
+    branch = owner;
+  }
+
   const serialized = new XMLSerializer().serializeToString(xmlDoc);
   if (!serialized || !serialized.includes('document')) throw new Error('تعذر إعادة إنشاء محتوى مستند وورد.');
+  if (!created.some((paragraph) => paragraph.parentNode)) throw new Error('لم يتم إدراج المحتوى الجديد في القالب؛ أوقف التصدير.');
   return serialized;
 }
 function replaceDocxBodyXml(documentXml: string, content: string, templateId: string, options: LegalWordExportOptions): string {
