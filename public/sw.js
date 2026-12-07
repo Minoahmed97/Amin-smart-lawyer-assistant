@@ -1,4 +1,4 @@
-const CACHE_NAME = "ameen-pwa-v2";
+const CACHE_NAME = "ameen-pwa-v3";
 const APP_SHELL = [
   "/",
   "/index.html",
@@ -66,17 +66,31 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(
     fetch(request)
       .then((response) => {
-        if (response && response.ok) {
+        const contentType = response.headers.get("content-type") || "";
+        const isModuleRequest = request.destination === "script" || request.destination === "worker" || request.destination === "sharedworker";
+        // Never cache an HTML fallback under a JavaScript/worker asset URL.
+        if (response && response.ok && !(isModuleRequest && contentType.includes("text/html"))) {
           const copy = response.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
         }
         return response;
       })
-      .catch(() =>
-        caches
-          .match(request)
-          .then((cached) => cached || caches.match("/index.html"))
-      )
+      .catch(async () => {
+        const cached = await caches.match(request);
+        if (cached) {
+          const contentType = cached.headers.get("content-type") || "";
+          const isModuleRequest = request.destination === "script" || request.destination === "worker" || request.destination === "sharedworker";
+          if (!isModuleRequest || !contentType.includes("text/html")) return cached;
+        }
+
+        // The application shell is only a valid fallback for page navigation.
+        // Returning index.html for a missing JS chunk breaks dynamic imports.
+        if (request.mode === "navigate") {
+          const appShell = await caches.match("/index.html");
+          if (appShell) return appShell;
+        }
+        return Response.error();
+      })
   );
 });
 
