@@ -690,7 +690,7 @@ export async function exportEditorSnapshotToWord(snapshot: EditorWordSnapshot): 
 function removeUnpairedMarkdownMarkers(value: string): string {
   // Unsupported runs of three or more Markdown symbols were leaking visibly into Word.
   // Remove decoration-only runs while preserving all surrounding legal text.
-  let result = value.replace(/\\*{3,}|_{3,}|~{3,}/g, '');
+  let result = value.replace(/\*{3,}|_{3,}|~{3,}/g, '');
   // Keep balanced supported markers so the DOCX writer can convert them to real formatting.
   for (const marker of ['**', '__', '~~']) {
     const positions: number[] = [];
