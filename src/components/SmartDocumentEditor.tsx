@@ -4,7 +4,7 @@ import JSZip from 'jszip';
 import { Bold, Italic, AlignRight, AlignCenter, AlignJustify, List, ListOrdered, FileUp, FilePlus2, Download, Sparkles, Paperclip, X, Loader2, Heading2, Undo2, Redo2, ArrowRight } from 'lucide-react';
 import { editLegalDocumentWithGemini } from '../services/aiService.ts';
 import { exportEditorSnapshotToWord } from '../utils/exportHelper.ts';
-import { getLegalDocTemplate, getLegalDocTemplates, type LegalDocTemplate } from '../utils/legalTemplateService.ts';
+import { getLegalDocTemplate, getLegalDocTemplates, saveLegalDocTemplate, type LegalDocTemplate } from '../utils/legalTemplateService.ts';
 
 interface SmartDocumentEditorProps {
   userId: string;
@@ -118,6 +118,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
   const editorRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const referenceInputRef = useRef<HTMLInputElement>(null);
+  const learnedTemplateInputRef = useRef<HTMLInputElement>(null);
   const savedRangeRef = useRef<Range | null>(null);
   const storageKey = `amin_smart_document_editor_${String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`;
   const [title, setTitle] = useState('مستند قانوني جديد');
@@ -288,6 +289,31 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
       setNotice('تم إرفاق النموذج المرجعي بنصه وبنيته وتنسيقه المتاحين للتحليل.');
     } catch (error: any) {
       setNotice(error?.message || 'تعذر قراءة المستند المرجعي.');
+    }
+  };
+
+  const learnFromWordTemplate = async (file: File) => {
+    if (!/\.docx$/i.test(file.name)) {
+      setNotice('للتعلّم من التصميم الكامل، ارفع ملف Word بصيغة DOCX وليس PDF أو صورة.');
+      return;
+    }
+    setIsLoadingTemplate(true);
+    setNotice('جارٍ تحليل بنية ملف Word وحفظه كمستند استرشادي أصلي...');
+    try {
+      const arrayBuffer = await file.arrayBuffer();
+      const extracted = await mammoth.extractRawText({ arrayBuffer });
+      const saved = await saveLegalDocTemplate(file, userId, extracted.value || '');
+      if (!saved) throw new Error('تعذر حفظ المستند الاسترشادي.');
+      const templates = await getLegalDocTemplates(userId);
+      setWordTemplates(templates);
+      setSelectedTemplateId(saved.id);
+      setTitle((file.name || 'مستند استرشادي').replace(/\.docx$/i, ''));
+      try { localStorage.setItem(storageKey + '_template', saved.id); } catch {}
+      setNotice('تم حفظ المستند الاسترشادي الأصلي. سيُستخدم ملف Word نفسه كأساس للتصدير، مع استبدال المتن الجديد والإبقاء على عناصر التصميم التي يدعمها ملف القالب.');
+    } catch (error: any) {
+      setNotice(error?.message || 'تعذر تحليل المستند الاسترشادي أو حفظه.');
+    } finally {
+      setIsLoadingTemplate(false);
     }
   };
 
@@ -524,6 +550,8 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="flex items-center gap-2 font-black"><Sparkles size={18} className="text-amber-500"/> أوامر Gemini داخل المستند</h3>
           <button type="button" onClick={() => referenceInputRef.current?.click()} className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 px-3 py-2 text-xs font-bold"><Paperclip size={15}/> إرفاق مستند مرجعي</button>
+          <button type="button" onClick={() => learnedTemplateInputRef.current?.click()} className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 px-3 py-2 text-xs font-bold"><FileUp size={15}/> تعلّم تصميم Word</button>
+          <input ref={learnedTemplateInputRef} type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void learnFromWordTemplate(file); event.currentTarget.value = ''; }}/>
           <input ref={referenceInputRef} type="file" accept=".docx,.txt,.md" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void importReference(file); event.currentTarget.value = ''; }}/>
         </div>
         {referenceName && <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-sky-500/30 bg-sky-50 p-2 text-xs text-slate-800"><span className="truncate">المرجع المرفق: {referenceName}</span><button type="button" onClick={() => {setReferenceName('');setReferenceText('');}} aria-label="إزالة المرجع"><X size={15}/></button></div>}
