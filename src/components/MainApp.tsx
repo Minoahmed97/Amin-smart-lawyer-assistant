@@ -455,6 +455,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
     setDraftingData({
       facts: extractedFacts,
       defenses: draftingDefenses,
+      requests: caseContext.requests,
       briefType: selectedResponseType || existingCase?.selectedDocumentType || '',
       judicialWorkType: selectedResponseType || existingCase?.selectedDocumentType || '',
       customInstructions: transferInstruction,

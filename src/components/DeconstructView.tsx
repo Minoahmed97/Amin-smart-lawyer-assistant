@@ -635,7 +635,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
                           const selectedResponseType =
                             responseWorkType && responseWorkType !== '__smart__'
                               ? responseWorkType
-                              : transferSections.documentType || extractProposedWorkType(analysisReport);
+                              : transferSections.documentType || '';
                           const extractedFacts = transferSections.facts || [
                             additionalFacts.trim() ? '[وقائع ومعلومات إضافية قدمها المحامي]:\n' + additionalFacts.trim() : '',
                             opponentBriefText.trim()
@@ -643,7 +643,6 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
                               : '',
                           ].filter(Boolean).join('\n\n');
                           const draftingBrief = transferSections.defenses || [
-                            selectedResponseType ? 'نوع المستند القضائي المطلوب: ' + selectedResponseType : '',
                             '[شرح موضوع النزاع ونتيجة التفنيد والدفوع المقترحة — تُراجع على ضوء المستندات ولا تُنقل كوقائع مستقلة]:',
                             analysisReport,
                           ].filter(Boolean).join('\n\n');
