@@ -205,7 +205,7 @@ function replaceLegacyDocxBodyXml(documentXml: string, content: string, xmlDoc: 
   let oldSibling = target.nextSibling;
   while (oldSibling) {
     const nextSibling = oldSibling.nextSibling;
-    targetParent.removeChild(oldSibling);
+    if (!(targetParent === body && oldSibling === sectPr)) targetParent.removeChild(oldSibling);
     oldSibling = nextSibling;
   }
   targetParent.removeChild(target);
