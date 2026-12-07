@@ -134,56 +134,74 @@ export default async function handler(req: any, res: any) {
 
     const ocrPrompt = `استخرج النص من المستند القضائي (${fileName || 'المستند'}) بأعلى أمانة ممكنة للمصدر. هذه مهمة استخراج حرفي وليست مهمة تلخيص أو تحليل قانوني. قواعد الاستخراج الإلزامية: - حافظ على ترتيب الصفحات والفقرات والأسطر والجداول والعناوين قدر الإمكان. - حافظ على الأسماء والأرقام والتواريخ وعلامات الترقيم كما تظهر في الأصل، ولا تطبع الأرقام أو تغيّر صيغتها. - تعليمات خاصة بالخط اليدوي: افحص شكل الحروف واتصالها والنقاط والمسافات والكلمات المحيطة، خصوصاً في محاضر الشرطة المصرية وتحقيقات النيابة. استخدم سياق الجملة القانونية وموضوع المحضر لترجيح قراءة بين احتمالات تدعمها العلامات المرئية في الصورة فقط؛ لا تستكمل عبارة متوقعة لمجرد شيوعها، ولا تجعل السياق بديلاً عن الحروف غير الظاهرة. - لا تصحح الإملاء أو النحو، ولا تعِد الصياغة، ولا تستبدل التعبير الأصلي بصياغة قانونية مألوفة. - إذا بقيت كلمة غير مؤكدة بعد فحص الصورة والسياق، فاكتب حرفياً [كلمة غير واضحة] مكانها، ولا تخمّنها ولا تخترع أي كلمة. حافظ على الكلمات المقروءة قبلها وبعدها ولا تستبدل الجملة كلها بعلامة واحدة إذا كانت بعض كلماتها واضحة. - لا تضف وقائع أو أسماء أو أرقاماً أو تواريخ أو مواد قانونية أو أحكاماً غير ظاهرة في المستند. - إذا وجدت توقيعاً أو ختماً لا يمكن قراءة محتواه، فاذكر وجوده بإيجاز من دون نسبة اسم أو مضمون إليه. - أخرج النص المستخرج فقط دون مقدمة أو تعليق أو تحليل، ولا تدّعِ دقة مطلقة.`;
     let extractedText = '';
-    extractedText = await executeWithDedicatedOCRKeyRotation(async (ai, _key, model) => {
-        if (batchImages.length) {
-          // OCR each scanned PDF page independently, then merge it with the locally extracted text pages in document order.
-          const pageResults = new Map<number, string>();
-          for (const page of batchPageTexts) pageResults.set(page.pageNumber, page.text);
-          for (const image of batchImages.sort((a, b) => a.pageNumber - b.pageNumber)) {
-            const pageText = batchPageTexts.find((page) => page.pageNumber === image.pageNumber)?.text || '';
-            const pageTextContext = pageText
-              ? `\n\nنص قابل للتحديد استخرجه PDF.js من الصفحة نفسها. حافظ عليه حرفياً، واستخدمه لمراجعة قراءة الصورة، وادمجه مع النص المستخرج دون تكرار:
-${pageText}`
-              : '';
-            const pagePrompt = `${ocrPrompt}\n\nهذه صورة الصفحة رقم ${image.pageNumber} من ملف PDF. استخرج نص هذه الصفحة وحدها كاملاً، ولا تنتقل إلى صفحة أخرى. لا تلخص ولا تسقط أي جزء مقروء.${pageTextContext}`;
-            const response = await ai.models.generateContent({
-              skipAdaptiveAnswerLength: true,
-              model,
-              contents: [{ role: 'user', parts: [
-                { text: pagePrompt },
-                { inlineData: { mimeType: image.mimeType, data: image.base64Data } },
-              ] }],
-              config: { temperature: 0.2, maxOutputTokens: 32768 },
-            } as any);
-            const text = response.text?.trim() || '';
-            if (!text) throw Object.assign(new Error(`لم يُرجع النموذج ${model} نصاً صالحاً للصفحة ${image.pageNumber} من PDF.`), { status: 503, statusCode: 503 });
-            const mergedPageText = pageText && !text.includes(pageText)
-              ? `${text}\n\n[النص القابل للتحديد من الصفحة]\n${pageText}`
-              : text;
-            pageResults.set(image.pageNumber, mergedPageText);
-          }
-          return [...pageResults.entries()]
-            .sort((a, b) => a[0] - b[0])
-            .map(([pageNumber, text]) => `[الصفحة رقم ${pageNumber}]\n${text}`)
-            .join('\n\n');
+    if (batchImages.length) {
+      // Keep a durable checkpoint per page. A retry skips pages already completed
+      // and rotates Gemini keys/models only for the page that actually failed.
+      const pageResults = new Map<number, string>();
+      for (const page of batchPageTexts) pageResults.set(page.pageNumber, page.text);
+      const savedPagePattern = /\\[\\[OCR_PAGE:(\\d+)\\]\\]\\n([\\s\\S]*?)(?=\\n\\[\\[OCR_PAGE:\\d+\\]\\]\\n|$)/g;
+      const savedPartial = String(body?._resumePartialText || '');
+      let savedMatch: RegExpExecArray | null;
+      while ((savedMatch = savedPagePattern.exec(savedPartial)) !== null) {
+        const savedPageNumber = Number(savedMatch[1]);
+        const savedPageText = savedMatch[2].trim();
+        if (Number.isInteger(savedPageNumber) && savedPageNumber > 0 && savedPageText) {
+          pageResults.set(savedPageNumber, savedPageText);
         }
+      }
+
+      for (const image of batchImages.sort((a, b) => a.pageNumber - b.pageNumber)) {
+        if (pageResults.has(image.pageNumber) && !batchPageTexts.some((page) => page.pageNumber === image.pageNumber)) {
+          continue;
+        }
+        const pageText = batchPageTexts.find((page) => page.pageNumber === image.pageNumber)?.text || '';
+        const pageTextContext = pageText
+          ? `\\n\\nنص قابل للتحديد استخرجه PDF.js من الصفحة نفسها. حافظ عليه حرفياً، واستخدمه لمراجعة قراءة الصورة، وادمجه مع النص المستخرج دون تكرار:
+${pageText}`
+          : '';
+        const pagePrompt = `${ocrPrompt}\\n\\nهذه صورة الصفحة رقم ${image.pageNumber} من ملف PDF. استخرج نص هذه الصفحة وحدها كاملاً، ولا تنتقل إلى صفحة أخرى. لا تلخص ولا تسقط أي جزء مقروء.${pageTextContext}`;
+
+        // A separate key/model rotation and deadline for every individual page.
+        const pageTextResult = await executeWithDedicatedOCRKeyRotation(async (ai, _key, model) => {
+          const response = await ai.models.generateContent({
+            skipAdaptiveAnswerLength: true,
+            model,
+            contents: [{ role: 'user', parts: [
+              { text: pagePrompt },
+              { inlineData: { mimeType: image.mimeType, data: image.base64Data } },
+            ] }],
+            config: { temperature: 0.2, maxOutputTokens: 32768 },
+          } as any);
+          const text = response.text?.trim() || '';
+          if (!text) throw Object.assign(new Error(`لم يُرجع النموذج ${model} نصاً صالحاً للصفحة ${image.pageNumber} من PDF.`), { status: 503, statusCode: 503 });
+          return text;
+        }, GEMINI_MODELS, 240000);
+
+        const mergedPageText = pageText && !pageTextResult.includes(pageText)
+          ? `${pageTextResult}\\n\\n[النص القابل للتحديد من الصفحة]\\n${pageText}`
+          : pageTextResult;
+        pageResults.set(image.pageNumber, mergedPageText);
+
+        // Persist a page checkpoint immediately; a later timeout will resume
+        // from the next unfinished page instead of OCR'ing successful pages again.
+        if (body?.stream === true && typeof res.write === 'function') {
+          res.write(`data: ${JSON.stringify({ type: 'chunk', text: `[[OCR_PAGE:${image.pageNumber}]]\\n${mergedPageText}` })}\\n\\n`);
+        }
+      }
+
+      extractedText = [...pageResults.entries()]
+        .sort((a, b) => a[0] - b[0])
+        .map(([pageNumber, text]) => `[الصفحة رقم ${pageNumber}]\\n${text}`)
+        .join('\\n\\n');
+    } else {
+      extractedText = await executeWithDedicatedOCRKeyRotation(async (ai, _key, model) => {
         const response = await ai.models.generateContent({
           skipAdaptiveAnswerLength: true,
           model,
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                { text: ocrPrompt },
-                ...(batchImages.length
-                  ? batchImages.flatMap((image) => [
-                      { text: `الصورة التالية تخص الصفحة رقم ${image.pageNumber} من المستند.` },
-                      { inlineData: { mimeType: image.mimeType, data: image.base64Data } },
-                    ])
-                  : [{ inlineData: { mimeType: safeGeminiMime, data: compactBase64 } }]),
-              ],
-            },
-          ],
+          contents: [{ role: 'user', parts: [
+            { text: ocrPrompt },
+            { inlineData: { mimeType: safeGeminiMime, data: compactBase64 } },
+          ] }],
           config: { temperature: 0.2, maxOutputTokens: 32768 },
         } as any);
         const text = response.text?.trim() || '';
@@ -195,6 +213,7 @@ ${pageText}`
         }
         return text;
       }, GEMINI_MODELS, 240000);
+    }
 
     if (extractedText) {
       const usage = await consumeOperation(req, 'ocr');
