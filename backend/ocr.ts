@@ -138,6 +138,7 @@ export default async function handler(req: any, res: any) {
       // Keep a durable checkpoint per page. A retry skips pages already completed
       // and rotates Gemini keys/models only for the page that actually failed.
       const pageResults = new Map<number, string>();
+      const completedImagePages = new Set<number>();
       for (const page of batchPageTexts) pageResults.set(page.pageNumber, page.text);
       const savedPagePattern = /\\[\\[OCR_PAGE:(\\d+)\\]\\]\\n([\\s\\S]*?)(?=\\n\\[\\[OCR_PAGE:\\d+\\]\\]\\n|$)/g;
       const savedPartial = String(body?._resumePartialText || '');
@@ -147,13 +148,12 @@ export default async function handler(req: any, res: any) {
         const savedPageText = savedMatch[2].trim();
         if (Number.isInteger(savedPageNumber) && savedPageNumber > 0 && savedPageText) {
           pageResults.set(savedPageNumber, savedPageText);
+          completedImagePages.add(savedPageNumber);
         }
       }
 
       for (const image of batchImages.sort((a, b) => a.pageNumber - b.pageNumber)) {
-        if (pageResults.has(image.pageNumber) && !batchPageTexts.some((page) => page.pageNumber === image.pageNumber)) {
-          continue;
-        }
+        if (completedImagePages.has(image.pageNumber)) continue;
         const pageText = batchPageTexts.find((page) => page.pageNumber === image.pageNumber)?.text || '';
         const pageTextContext = pageText
           ? `\\n\\nنص قابل للتحديد استخرجه PDF.js من الصفحة نفسها. حافظ عليه حرفياً، واستخدمه لمراجعة قراءة الصورة، وادمجه مع النص المستخرج دون تكرار:
