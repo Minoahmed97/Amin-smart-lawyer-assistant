@@ -479,22 +479,11 @@ function htmlToWordParagraphs(html: string): string {
     const runs: string[] = [];
     const walk = (node: Node, bold = false, italic = false, underline = false, strike = false) => {
       if (node.nodeType === Node.TEXT_NODE) {
-        const rawValue = node.textContent || '';
-        if (!rawValue) return;
-        const value = removeUnpairedMarkdownMarkers(rawValue);
-        const parts = value.split(/(\*\*[^*]+\*\*|__[^_]+__|\*[^*]+\*|~~[^~]+~~)/g).filter(Boolean);
-        parts.forEach((part) => {
-          let text = part;
-          const isBold = part.startsWith('**') && part.endsWith('**');
-          const isUnderline = part.startsWith('__') && part.endsWith('__');
-          const isStrike = part.startsWith('~~') && part.endsWith('~~');
-          const isItalic = !isBold && part.startsWith('*') && part.endsWith('*');
-          if (isBold || isUnderline || isStrike || isItalic) text = part.slice(isBold || isUnderline || isStrike ? 2 : 1, -(isBold || isUnderline || isStrike ? 2 : 1));
-          if (!text) return;
-          const runStyle = (bold || isBold ? '<w:b/><w:bCs/>' : '') + (italic || isItalic ? '<w:i/><w:iCs/>' : '') +
-            (underline || isUnderline ? '<w:u w:val="single"/>' : '') + (strike || isStrike ? '<w:strike/>' : '');
-          runs.push('<w:r><w:rPr>' + runStyle + '<w:rFonts w:ascii="Traditional Arabic" w:hAnsi="Traditional Arabic" w:cs="Traditional Arabic"/><w:rtl/></w:rPr><w:t xml:space="preserve">' + xmlEscape(text.replace(/\s+/g, ' ')) + '</w:t></w:r>');
-        });
+        const value = node.textContent || '';
+        if (!value) return;
+        const runStyle = (bold ? '<w:b/><w:bCs/>' : '') + (italic ? '<w:i/><w:iCs/>' : '') +
+          (underline ? '<w:u w:val="single"/>' : '') + (strike ? '<w:strike/>' : '');
+        runs.push(`<w:r><w:rPr>${runStyle}<w:rFonts w:ascii="Traditional Arabic" w:hAnsi="Traditional Arabic" w:cs="Traditional Arabic"/><w:rtl/></w:rPr><w:t xml:space="preserve">${xmlEscape(value.replace(/\\s+/g, ' '))}</w:t></w:r>`);
         return;
       }
       if (node.nodeType !== Node.ELEMENT_NODE) return;
@@ -699,10 +688,9 @@ export async function exportEditorSnapshotToWord(snapshot: EditorWordSnapshot): 
 }
 
 function removeUnpairedMarkdownMarkers(value: string): string {
-  // Unsupported runs of three or more Markdown symbols were leaking visibly into Word.
-  // Remove decoration-only runs while preserving all surrounding legal text.
-  let result = value.replace(/\*{3,}|_{3,}|~{3,}/g, '');
-  // Keep balanced supported markers so the DOCX writer can convert them to real formatting.
+  let result = value;
+  // Keep balanced markers so the DOCX writer can turn them into real Word formatting.
+  // Remove only orphan markers that otherwise leak visibly into the exported document.
   for (const marker of ['**', '__', '~~']) {
     const positions: number[] = [];
     let from = 0;
