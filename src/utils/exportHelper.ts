@@ -672,6 +672,36 @@ export async function exportEditorSnapshotToWord(snapshot: EditorWordSnapshot): 
   }
 }
 
+function removeUnpairedMarkdownMarkers(value: string): string {
+  let result = value;
+  // Keep balanced markers so the DOCX writer can turn them into real Word formatting.
+  // Remove only orphan markers that otherwise leak visibly into the exported document.
+  for (const marker of ['**', '__', '~~']) {
+    const positions: number[] = [];
+    let from = 0;
+    while (true) {
+      const index = result.indexOf(marker, from);
+      if (index < 0) break;
+      positions.push(index);
+      from = index + marker.length;
+    }
+    if (positions.length % 2 === 1) {
+      const last = positions[positions.length - 1];
+      result = result.slice(0, last) + result.slice(last + marker.length);
+    }
+  }
+  // A single asterisk is an italic marker only when it is not part of a double marker.
+  const singles: number[] = [];
+  for (let i = 0; i < result.length; i += 1) {
+    if (result[i] === '*' && result[i - 1] !== '*' && result[i + 1] !== '*') singles.push(i);
+  }
+  if (singles.length % 2 === 1) {
+    const last = singles[singles.length - 1];
+    result = result.slice(0, last) + result.slice(last + 1);
+  }
+  return result;
+}
+
 function htmlToTemplateText(html: string): string {
   const parser = new DOMParser();
   const doc = parser.parseFromString(html || '<p></p>', 'text/html');
@@ -718,7 +748,7 @@ function htmlToTemplateText(html: string): string {
     }
   };
   Array.from(doc.body.children).forEach(visit);
-  return blocks.join('\n');
+  return removeUnpairedMarkdownMarkers(blocks.join('\n'));
 }
 
 /** Export editor HTML as a real Office Open XML .docx file. */
