@@ -336,14 +336,15 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
     return true;
   };
 
-  const applyGemini = async () => {
+  const applyGemini = async (commandOverride?: string) => {
+    const activeCommand = commandOverride ?? command;
     const editor = editorRef.current;
     const currentText = htmlToText(editor?.innerHTML || '');
     if (!currentText && !referenceText) {
       setNotice('اكتب مستنداً أو أرفق مستنداً مرجعياً أولاً.');
       return;
     }
-    if (!command.trim()) {
+    if (!activeCommand.trim()) {
       setNotice('اكتب أمر Gemini المطلوب تنفيذه.');
       return;
     }
@@ -355,7 +356,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
     try {
       const result = await editLegalDocumentWithGemini({
         documentText: currentText,
-        command,
+        command: activeCommand,
         selectedText: targetText,
         referenceText,
         userId,
@@ -514,6 +515,14 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
           />
         </div>
         <div className="mt-3 flex justify-center">
+          <button
+            type="button"
+            disabled={isApplying || !htmlToText(editorRef.current?.innerHTML || '').trim()}
+            onClick={() => void applyGemini('أجرِ مراجعة نهائية شاملة للمستند قبل تقديمه للمحكمة. أعد المستند كاملاً بصيغة HTML منظمة، مع الحفاظ حرفياً على جميع الوقائع والأسماء والتواريخ وأرقام الدعاوى والطلبات والدفوع والاستشهادات القانونية كما وردت، ولا تخترع مادة قانونية أو حكماً أو واقعة ولا تغيّر الموقف القانوني. عالج فقط الأخطاء اللغوية الواضحة والتكرار الحرفي غير المقصود واضطراب ترتيب العناوين والترقيم. لا تكرر عنوان المستند، ولا تفصل حروف الكلمات العربية، واجعل كلمة «ضد» في فقرة مستقلة بمحاذاة الوسط إذا كانت كذلك في بنية المستند. إذا وجدت ملاحظة قانونية جوهرية لا يمكن إصلاحها دون تغيير المعنى، اترك النص كما هو ولا تخمّن. لا تضف مقدمة أو شرحاً خارج نص المستند؛ أخرج النص المنقح كاملاً فقط.')}
+            className="inline-flex items-center gap-2 rounded-xl border border-amber-500 px-5 py-3 text-sm font-black text-amber-800 shadow-sm disabled:opacity-50"
+          >
+            <Sparkles size={18}/> مراجعة نهائية بـ Gemini
+          </button>
           <button
             type="button"
             disabled={isLoadingTemplate || (Boolean(selectedTemplateId) && !templatePreview)}
