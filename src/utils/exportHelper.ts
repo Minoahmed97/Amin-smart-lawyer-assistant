@@ -748,7 +748,9 @@ function htmlToTemplateText(html: string): string {
     }
   };
   Array.from(doc.body.children).forEach(visit);
-  return removeUnpairedMarkdownMarkers(blocks.join('\n'));
+  // Sanitize each paragraph independently: markdown markers cannot open in one
+  // paragraph and close in another. Keep valid inline pairs for real Word styling.
+  return blocks.map((block) => removeUnpairedMarkdownMarkers(block)).join('\n');
 }
 
 /** Export editor HTML as a real Office Open XML .docx file. */
