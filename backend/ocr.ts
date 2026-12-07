@@ -184,7 +184,7 @@ export default async function handler(req: any, res: any) {
         // Persist a page checkpoint immediately; a later timeout will resume
         // from the next unfinished page instead of OCR'ing successful pages again.
         if (body?.stream === true && typeof res.write === 'function') {
-          res.write('data: ' + JSON.stringify({ type: 'chunk', text: '[[OCR_PAGE:' + image.pageNumber + ']]\n' + mergedPageText }) + '\n\n');
+          res.write('data: ' + JSON.stringify({ type: 'chunk', text: '\n[[OCR_PAGE:' + image.pageNumber + ']]\n' + mergedPageText }) + '\n\n');
         }
       }
 
