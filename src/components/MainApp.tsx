@@ -661,6 +661,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
                 theme={theme}
                 initialDocument={editorInitialDocument}
                 onOpenDrafting={() => handleTabChange('draft')}
+                onOpenVault={() => handleTabChange('vault')}
               />
             </div>
 

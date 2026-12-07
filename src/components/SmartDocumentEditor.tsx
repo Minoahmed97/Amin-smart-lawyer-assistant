@@ -4,12 +4,14 @@ import JSZip from 'jszip';
 import { Bold, Italic, AlignRight, AlignCenter, AlignJustify, List, ListOrdered, FileUp, FilePlus2, Download, Sparkles, Paperclip, X, Loader2, Heading2, Undo2, Redo2, ArrowRight } from 'lucide-react';
 import { editLegalDocumentWithGemini } from '../services/aiService.ts';
 import { exportRichLegalDocToWord } from '../utils/exportHelper.ts';
+import { getLegalDocTemplate, getLegalDocTemplates, type LegalDocTemplate } from '../utils/legalTemplateService.ts';
 
 interface SmartDocumentEditorProps {
   userId: string;
   theme: 'warm-light' | 'dark';
   initialDocument: { content: string; title: string; revision: number };
   onOpenDrafting?: () => void;
+  onOpenVault?: () => void;
 }
 
 const escapeHtml = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -101,7 +103,18 @@ const enrichDocxLayout = async (file: File, html: string): Promise<string> => {
   } catch { return html; }
 };
 
-export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId, theme, initialDocument, onOpenDrafting }) => {
+type EditorTemplateKind = 'memo' | 'petition' | 'announcement' | 'other';
+interface EditorTemplatePreview {
+  kind: EditorTemplateKind;
+  officeText: string;
+  basmala: string;
+  logoDataUrl?: string;
+}
+const readEditorStorage = (key: string): string => {
+  try { return localStorage.getItem(key) || ''; } catch { return ''; }
+};
+
+export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId, theme, initialDocument, onOpenDrafting, onOpenVault }) => {
   const editorRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const referenceInputRef = useRef<HTMLInputElement>(null);
@@ -118,10 +131,23 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
   const [notice, setNotice] = useState('');
   const [fontFamily, setFontFamily] = useState('Traditional Arabic');
   const [fontSize, setFontSize] = useState('18px');
+  const [wordTemplates, setWordTemplates] = useState<LegalDocTemplate[]>([]);
+  const [selectedTemplateId, setSelectedTemplateId] = useState(() => readEditorStorage(storageKey + '_template'));
+  const [templatePreview, setTemplatePreview] = useState<EditorTemplatePreview | null>(null);
+  const [isLoadingTemplate, setIsLoadingTemplate] = useState(false);
+  const [sidebarSubject, setSidebarSubject] = useState(() => readEditorStorage(storageKey + '_sidebar_subject'));
+  const [sidebarSession, setSidebarSession] = useState(() => readEditorStorage(storageKey + '_sidebar_session'));
+  const [sidebarRole, setSidebarRole] = useState(() => readEditorStorage(storageKey + '_sidebar_role'));
 
   const persistHtml = () => {
     const html = editorRef.current?.innerHTML || '';
-    try { localStorage.setItem(storageKey, html); } catch {}
+    try {
+      localStorage.setItem(storageKey, html);
+      localStorage.setItem(storageKey + '_template', selectedTemplateId);
+      localStorage.setItem(storageKey + '_sidebar_subject', sidebarSubject);
+      localStorage.setItem(storageKey + '_sidebar_session', sidebarSession);
+      localStorage.setItem(storageKey + '_sidebar_role', sidebarRole);
+    } catch {}
     return html;
   };
 
@@ -136,6 +162,71 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
       catch { editorRef.current.innerHTML = '<p><br></p>'; }
     }
   }, [initialDocument.revision, storageKey]);
+
+  useEffect(() => {
+    let active = true;
+    void getLegalDocTemplates(userId).then((templates) => {
+      if (active) setWordTemplates(templates);
+    }).catch((error) => console.warn('Could not load saved Word templates in the document editor:', error));
+    return () => { active = false; };
+  }, [userId]);
+
+  useEffect(() => {
+    if (!selectedTemplateId) {
+      setTemplatePreview(null);
+      return;
+    }
+    let active = true;
+    const loadPreview = async () => {
+      setIsLoadingTemplate(true);
+      setTemplatePreview(null);
+      try {
+        const template = await getLegalDocTemplate(selectedTemplateId, userId);
+        if (!template) throw new Error('القالب المختار غير موجود في خزينة هذا المتصفح. افتح الخزينة وأعد حفظه.');
+        const zip = await JSZip.loadAsync(template.blob);
+        const xmlText = await zip.file('word/document.xml')?.async('text');
+        if (!xmlText) throw new Error('ملف القالب لا يحتوي على بنية Word قابلة للمعاينة.');
+        const xml = new DOMParser().parseFromString(xmlText, 'application/xml');
+        if (xml.getElementsByTagName('parsererror').length) throw new Error('تعذر قراءة بنية ملف القالب.');
+        const wNs = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+        const vNs = 'urn:schemas-microsoft-com:vml';
+        const textOf = (element: Element) => Array.from(element.getElementsByTagNameNS(wNs, 't')).map((node) => node.textContent || '').join(' ').replace(/\s+/g, ' ').trim();
+        const shapeTexts = Array.from(xml.getElementsByTagNameNS(vNs, 'shape'))
+          .map((shape) => textOf(shape).replace(/\[\[AMIN_[^\]]+\]\]/g, '').replace(/\s+/g, ' ').trim());
+        const officeText = shapeTexts.find((value) => /مكتب/.test(value) && !/الموضوع/.test(value)) || shapeTexts.find((value) => /مكتب/.test(value)) || '';
+        const templateLabel = [template.workType, template.title, template.fileName].join(' ');
+        const kind: EditorTemplateKind = /إعلان|اعلان|إنذار|انذار/.test(templateLabel)
+          ? 'announcement'
+          : /صحيف/.test(templateLabel)
+            ? 'petition'
+            : /مذكر|دفاع/.test(templateLabel)
+              ? 'memo'
+              : 'other';
+        const allText = Array.from(xml.getElementsByTagNameNS(wNs, 't')).map((node) => node.textContent || '').join(' ');
+        const basmala = allText.includes('بسم الله الرحمن الرحيم') ? 'بسم الله الرحمن الرحيم' : 'بسم الله الرحمن الرحيم';
+        let logoDataUrl: string | undefined;
+        const logoPath = Object.keys(zip.files).find((path) => /^word\/media\/image\d+\.(png|jpe?g)$/i.test(path));
+        if (logoPath) {
+          const extension = logoPath.split('.').pop()?.toLowerCase();
+          const encoded = await zip.file(logoPath)?.async('base64');
+          if (encoded) logoDataUrl = 'data:' + (extension === 'png' ? 'image/png' : 'image/jpeg') + ';base64,' + encoded;
+        }
+        if (!active) return;
+        setTemplatePreview({ kind, officeText: officeText || 'مكتب المحامي', basmala, logoDataUrl });
+        try { localStorage.setItem(storageKey + '_template', selectedTemplateId); } catch {}
+        setNotice('تم تحميل شكل القالب. الترويسة ثابتة، ومتن المستند والهامش الجانبي قابلان للتحرير قبل التصدير.');
+      } catch (error: any) {
+        if (active) {
+          setTemplatePreview(null);
+          setNotice(error?.message || 'تعذر معاينة قالب Word المختار.');
+        }
+      } finally {
+        if (active) setIsLoadingTemplate(false);
+      }
+    };
+    void loadPreview();
+    return () => { active = false; };
+  }, [selectedTemplateId, userId, storageKey]);
 
   const runFormat = (commandName: string, value?: string) => {
     const editor = editorRef.current;
@@ -169,8 +260,10 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
       const result = await mammoth.convertToHtml({ arrayBuffer });
       if (!editorRef.current) return;
       editorRef.current.innerHTML = result.value || '<p><br></p>';
+      setSelectedTemplateId('');
       setTitle(file.name.replace(/\.docx$/i, ''));
       persistHtml();
+      try { localStorage.setItem(storageKey + '_template', ''); } catch {}
       setNotice('تم استيراد ملف Word. راجع التنسيق قبل الاعتماد.');
     } catch (error: any) {
       setNotice(error?.message || 'تعذر قراءة ملف Word.');
@@ -254,6 +347,10 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
   const newDocument = () => {
     if (editorRef.current) editorRef.current.innerHTML = '<p><br></p>';
     setTitle('مستند قانوني جديد');
+    setSelectedTemplateId('');
+    setSidebarSubject('');
+    setSidebarSession('');
+    setSidebarRole('');
     setReferenceName('');
     setReferenceText('');
     setGeminiResult('');
@@ -261,6 +358,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
     savedRangeRef.current = null;
     setNotice('تم فتح مستند فارغ.');
     persistHtml();
+    try { localStorage.setItem(storageKey + '_template', ''); localStorage.setItem(storageKey + '_sidebar_subject', ''); localStorage.setItem(storageKey + '_sidebar_session', ''); localStorage.setItem(storageKey + '_sidebar_role', ''); } catch {}
   };
 
   const insertShape = (kind: 'box' | 'line' | 'note') => {
@@ -311,11 +409,21 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={newDocument} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold"><FilePlus2 size={15}/> مستند جديد</button>
             <button type="button" onClick={() => fileInputRef.current?.click()} className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-700 px-3 py-2 text-xs font-bold text-white"><FileUp size={15}/> استيراد Word</button>
-            <button type="button" onClick={() => void exportRichLegalDocToWord(editorRef.current?.innerHTML || '', title)} className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white"><Download size={15}/> تصدير DOCX</button>
+            <button type="button" onClick={() => void exportRichLegalDocToWord(editorRef.current?.innerHTML || '', title, { userId, templateId: selectedTemplateId || undefined, sidebarSubject, sidebarSession, sidebarRole })} className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white"><Download size={15}/> تصدير DOCX</button>
             {onOpenDrafting && <button type="button" onClick={onOpenDrafting} className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 px-3 py-2 text-xs font-bold"><ArrowRight size={15}/> الصياغة القانونية</button>}
           </div>
         </div>
         <input ref={fileInputRef} type="file" accept=".docx" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void importWord(file); event.currentTarget.value = ''; }}/>
+        <div className={`mt-4 flex flex-wrap items-center gap-2 rounded-xl border p-3 ${theme === 'warm-light' ? 'border-slate-300 bg-slate-100' : 'border-slate-600 bg-slate-800'}`}>
+          <label className="text-xs font-black" htmlFor="smart-editor-word-template">قالب المستند:</label>
+          <select id="smart-editor-word-template" value={selectedTemplateId} onChange={(event) => { setSelectedTemplateId(event.target.value); try { localStorage.setItem(storageKey + '_template', event.target.value); } catch {} }} className={`min-w-0 flex-1 rounded-lg border px-3 py-2 text-xs ${field}`}>
+            <option value="">مستند عادي بدون قالب</option>
+            {wordTemplates.map((template) => <option key={template.id} value={template.id}>{template.title} — {template.workType}</option>)}
+          </select>
+          {isLoadingTemplate && <span className="text-xs text-amber-500">جارٍ تجهيز المعاينة...</span>}
+          {selectedTemplateId && templatePreview && <span className="w-full text-[11px] leading-5 text-emerald-600">ستظهر الترويسة الثابتة داخل الصفحة، ويمكنك تحرير المتن والهامش قبل التصدير.</span>}
+          {!wordTemplates.length && <div className="flex w-full flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500"><span>لا توجد قوالب Word محفوظة في خزينة هذا المتصفح بعد.</span>{onOpenVault && <button type="button" onClick={onOpenVault} className="rounded-lg border border-amber-500/50 px-3 py-1.5 font-bold text-amber-600">فتح خزينة القوالب</button>}</div>}
+        </div>
         <div className={`mt-4 flex flex-wrap items-center gap-2 rounded-xl border p-2 ${theme === 'warm-light' ? 'border-slate-300 bg-slate-100' : 'border-slate-600 bg-slate-800'}`}>
           <button type="button" title="عريض" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('bold')} className={`rounded-md border p-2 ${theme === 'warm-light' ? 'border-slate-300 bg-white text-slate-900 hover:bg-slate-200' : 'border-slate-500 bg-slate-900 text-slate-100 hover:bg-slate-700'}`}><Bold size={16}/></button>
           <button type="button" title="مائل" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('italic')} className="rounded-md border bg-white p-2 text-slate-800"><Italic size={16}/></button>
@@ -339,17 +447,46 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
           <input value={title} onChange={(e) => setTitle(e.target.value)} className={`w-full rounded-lg border px-3 py-2 text-sm font-bold ${field}`} placeholder="عنوان المستند"/>
         </div>
         <div
-          ref={editorRef}
-          contentEditable={!isApplying}
-          suppressContentEditableWarning
+          className={`relative mt-3 mx-auto min-h-[calc(100vw*1.414)] w-full max-w-[794px] overflow-hidden text-right text-slate-950 shadow-xl sm:min-h-[1123px] ${templatePreview ? 'border-[4px] border-double border-slate-900 bg-white' : 'rounded-sm border border-slate-300 bg-white'}`}
           dir="rtl"
           lang="ar"
-          onInput={persistHtml}
-          onMouseUp={captureSelection}
-          onKeyUp={captureSelection}
-          className={`mt-3 mx-auto min-h-[calc(100vw*1.414)] w-full max-w-[794px] rounded-sm border p-4 sm:min-h-[1123px] sm:p-[2.5cm] text-right leading-[2] shadow-xl outline-none focus:border-amber-500 ${theme === 'warm-light' ? 'border-slate-300 bg-white text-slate-950' : 'border-slate-500 bg-white text-slate-950'}`}
-          style={{ fontFamily, fontSize, direction: 'rtl', unicodeBidi: 'plaintext', textAlign: 'right', whiteSpace: 'pre-wrap' }}
-        />
+          style={{ fontFamily, fontSize }}
+        >
+          {templatePreview && templatePreview.kind !== 'announcement' && (
+            <div contentEditable={false} className="relative mx-2 mt-3 flex min-h-[176px] items-center justify-between gap-2 rounded-[34px] border-[5px] border-dotted border-black px-4 py-3">
+              <div className="min-w-0 flex-1 whitespace-pre-wrap text-center text-[13px] font-bold leading-7">{templatePreview.officeText}</div>
+              <div className="absolute left-1/2 top-2 -translate-x-1/2 text-center text-lg font-semibold">{templatePreview.basmala}</div>
+              {templatePreview.logoDataUrl && <img src={templatePreview.logoDataUrl} alt="شعار المكتب" className="h-20 w-20 shrink-0 object-contain" />}
+            </div>
+          )}
+          {templatePreview?.kind === 'announcement' && (
+            <>
+              <div contentEditable={false} className="pt-7 text-center text-2xl font-semibold">{templatePreview.basmala}</div>
+              <aside className="absolute bottom-4 left-3 top-[70px] flex h-[856px] w-[188px] flex-col gap-3 overflow-hidden border-2 border-black bg-white p-2 text-center text-[13px] leading-6">
+                <div contentEditable={false} className="whitespace-pre-wrap border-b border-black pb-2 font-bold">{templatePreview.officeText.split('الموضوع')[0]}</div>
+                <div className="font-bold">الموضوع</div>
+                <input aria-label="موضوع الهامش" value={sidebarSubject} onChange={(event) => { setSidebarSubject(event.target.value); try { localStorage.setItem(storageKey + '_sidebar_subject', event.target.value); } catch {} }} placeholder="موضوع الإعلان" className="w-full border-b border-slate-400 bg-transparent px-1 py-1 text-center text-xs outline-none"/>
+                <div className="font-bold">الجلسة</div>
+                <input aria-label="جلسة الهامش" value={sidebarSession} onChange={(event) => { setSidebarSession(event.target.value); try { localStorage.setItem(storageKey + '_sidebar_session', event.target.value); } catch {} }} placeholder="تاريخ الجلسة" className="w-full border-b border-slate-400 bg-transparent px-1 py-1 text-center text-xs outline-none"/>
+                <div className="font-bold">الصفة</div>
+                <input aria-label="صفة الموكل في الهامش" value={sidebarRole} onChange={(event) => { setSidebarRole(event.target.value); try { localStorage.setItem(storageKey + '_sidebar_role', event.target.value); } catch {} }} placeholder="الطالب / المعلن إليه" className="w-full border-b border-slate-400 bg-transparent px-1 py-1 text-center text-xs outline-none"/>
+                <div contentEditable={false} className="mt-auto pt-3 font-bold">المحامي</div>
+              </aside>
+            </>
+          )}
+          <div
+            ref={editorRef}
+            contentEditable={!isApplying}
+            suppressContentEditableWarning
+            dir="rtl"
+            lang="ar"
+            onInput={persistHtml}
+            onMouseUp={captureSelection}
+            onKeyUp={captureSelection}
+            className={`min-h-[780px] text-right leading-[2] outline-none focus:outline-none ${templatePreview?.kind === 'announcement' ? 'ml-[205px] mr-3 mt-8 px-3 py-3' : templatePreview ? 'mx-5 mt-6 px-4 py-4' : 'min-h-[calc(100vw*1.414)] p-4 sm:min-h-[1123px] sm:p-[2.5cm]'}`}
+            style={{ fontFamily, fontSize, direction: 'rtl', unicodeBidi: 'plaintext', textAlign: 'right', whiteSpace: 'pre-wrap' }}
+          />
+        </div>
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
           <span>{selectedText ? `تم تحديد ${selectedText.length} حرفاً — أمر Gemini سيطبق على التحديد فقط` : 'لا يوجد تحديد — أمر Gemini سيطبق على المستند كله'}</span>
           <span>يحفظ المحرر نسخة محلية تلقائياً على هذا الجهاز.</span>

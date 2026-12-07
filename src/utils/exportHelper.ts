@@ -14,6 +14,9 @@ export interface LegalWordExportOptions {
   clientName?: string;
   clientRole?: string;
   opponentName?: string;
+  sidebarSubject?: string;
+  sidebarSession?: string;
+  sidebarRole?: string;
 }
 
 function downloadBlob(blob: Blob, fileName: string) {
@@ -59,8 +62,10 @@ function normalizeTemplateText(value: string): string {
   return value.replace(/[\u064B-\u065F\u0670]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/[ـ\s:：،,؛;|.\-–—]+/g, ' ').trim().toLowerCase();
 }
 function classifyTemplateLine(line: string): string {
+  const headingMarker = /^#{1,3}\s*/.test(line.trim());
   const value = line.trim().replace(/^#{1,3}\s*/, '').replace(/^(?:\*\*|__|\*)/, '').replace(/(?:\*\*|__|\*)$/, '');
   if (!value) return 'BODY';
+  if (headingMarker) return 'HEADING';
   const compact = normalizeTemplateText(value);
   if (/^ضد$/.test(compact)) return 'SEPARATOR';
   if (/^(انه|إنه|أنه)\s+فى\s+يوم|^(انه|إنه|أنه)\s+في\s+يوم/.test(value)) return 'DATE';
@@ -102,7 +107,8 @@ function createTemplateParagraph(source: Element, rawLine: string, xmlDoc: XMLDo
   if (!rawLine) return paragraph;
   const sourceRun = Array.from(source.getElementsByTagNameNS(ns, 'r')).find((run) => run.getElementsByTagNameNS(ns, 't').length > 0);
   const sourceRunProperties = sourceRun ? Array.from(sourceRun.children).find((element) => element.localName === 'rPr') as Element | undefined : undefined;
-  const parts = rawLine.split(/(\*\*[^*]+\*\*|__[^_]+__|\*[^*]+\*|~~[^~]+~~)/g).filter((part) => part !== '');
+  const cleanLine = rawLine.replace(/^#{1,3}\s*/, '');
+  const parts = cleanLine.split(/(\*\*[^*]+\*\*|__[^_]+__|\*[^*]+\*|~~[^~]+~~)/g).filter((part) => part !== '');
   parts.forEach((part) => {
     let value = part;
     let format: 'bold' | 'underline' | 'italic' | 'strike' | null = null;
@@ -247,9 +253,9 @@ function replaceDocxBodyXml(documentXml: string, content: string, templateId: st
   const newParagraphs = lines.map((line) => createTemplateParagraph(getStyleSource(line), line, xmlDoc, ns));
   newParagraphs.forEach((paragraph) => parentNode.insertBefore(paragraph, anchor));
   const sidebarValues: Record<string, string> = {
-    '[[AMIN_SIDEBAR_SUBJECT]]': [options.workType || options.caseTitle || 'إجراء قضائي', options.caseNumber ? 'رقم ' + options.caseNumber : ''].filter(Boolean).join(' — ').slice(0, 90),
-    '[[AMIN_SIDEBAR_SESSION]]': options.sessionDate ? 'جلسة ' + options.sessionDate : '',
-    '[[AMIN_SIDEBAR_ROLE]]': options.clientRole ? 'وكيل ' + options.clientRole : 'وكيل الطالب/ة',
+    '[[AMIN_SIDEBAR_SUBJECT]]': [options.sidebarSubject || options.caseTitle || options.workType || 'إجراء قضائي', options.caseNumber ? 'رقم ' + options.caseNumber : ''].filter(Boolean).join(' — ').slice(0, 90),
+    '[[AMIN_SIDEBAR_SESSION]]': options.sidebarSession ? (/جلسة/.test(options.sidebarSession) ? options.sidebarSession : 'جلسة ' + options.sidebarSession) : options.sessionDate ? 'جلسة ' + options.sessionDate : '',
+    '[[AMIN_SIDEBAR_ROLE]]': options.sidebarRole ? (/وكيل/.test(options.sidebarRole) ? options.sidebarRole : 'وكيل ' + options.sidebarRole) : options.clientRole ? 'وكيل ' + options.clientRole : 'وكيل الطالب/ة',
   };
   const allParagraphs = Array.from(xmlDoc.getElementsByTagNameNS(ns, 'p'));
   Object.entries(sidebarValues).forEach(([token, value]) => allParagraphs.forEach((paragraph) => replaceTokenInParagraph(paragraph, token, value, ns)));
@@ -325,9 +331,89 @@ function htmlToWordParagraphs(html: string): string {
   }).filter(Boolean).join('') || '<w:p><w:pPr><w:bidi/><w:jc w:val="both"/></w:pPr></w:p>';
 }
 
+
+function htmlToTemplateText(html: string): string {
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(html || '<p></p>', 'text/html');
+  const inline = (node: Node): string => {
+    if (node.nodeType === Node.TEXT_NODE) return node.textContent || '';
+    if (node.nodeType !== Node.ELEMENT_NODE) return '';
+    const element = node as Element;
+    const tag = element.tagName.toLowerCase();
+    if (tag === 'br') return '\n';
+    const content = Array.from(element.childNodes).map(inline).join('');
+    if (tag === 'strong' || tag === 'b') return '**' + content + '**';
+    if (tag === 'u') return '__' + content + '__';
+    if (tag === 'em' || tag === 'i') return '*' + content + '*';
+    if (tag === 's' || tag === 'del') return '~~' + content + '~~';
+    return content;
+  };
+  const blocks: string[] = [];
+  const visit = (element: Element) => {
+    const tag = element.tagName.toLowerCase();
+    if (tag === 'table') {
+      Array.from(element.querySelectorAll('tr')).forEach((row) => {
+        const cells = Array.from(row.children).filter((cell) => ['TD', 'TH'].includes(cell.tagName));
+        const values = cells.map((cell) => Array.from(cell.childNodes).map(inline).join('').trim()).filter(Boolean);
+        if (values.length) blocks.push(values.join('  |  '));
+      });
+      return;
+    }
+    if (tag === 'ul' || tag === 'ol') {
+      Array.from(element.children).forEach((item, index) => {
+        const value = Array.from(item.childNodes).map(inline).join('').trim();
+        if (value) blocks.push(tag === 'ol' ? String(index + 1) + '- ' + value : '• ' + value);
+      });
+      return;
+    }
+    if (['p', 'div', 'h1', 'h2', 'h3', 'h4', 'blockquote', 'li'].includes(tag)) {
+      const value = Array.from(element.childNodes).map(inline).join('').trim();
+      if (value) blocks.push(/^h[1-4]$/.test(tag) ? '## ' + value : tag === 'li' ? '• ' + value : value);
+      return;
+    }
+    Array.from(element.children).forEach(visit);
+    if (!element.children.length) {
+      const value = inline(element).trim();
+      if (value) blocks.push(value);
+    }
+  };
+  Array.from(doc.body.children).forEach(visit);
+  return blocks.join('\n');
+}
+
 /** Export editor HTML as a real Office Open XML .docx file. */
-export async function exportRichLegalDocToWord(html: string, baseTitle = 'مستند_قانوني'): Promise<void> {
+export async function exportRichLegalDocToWord(html: string, baseTitle = 'مستند_قانوني', options: Pick<LegalWordExportOptions, 'userId' | 'templateId' | 'sidebarSubject' | 'sidebarSession' | 'sidebarRole'> = {}): Promise<void> {
   if (!html?.trim()) return;
+  if (options.userId && options.templateId) {
+    try {
+      const template = await getLegalDocTemplate(options.templateId, options.userId);
+      if (!template) throw new Error('قالب Word المختار غير موجود في خزينة هذا المتصفح.');
+      const templateText = htmlToTemplateText(html);
+      if (!templateText.trim()) throw new Error('اكتب محتوى المستند قبل التصدير.');
+      const templateProfileSource = String(template.workType || '') + ' ' + String(template.title || '') + ' ' + String(template.fileName || '');
+      const templateProfile = /إعادة\s*إعلان|اعادة\s*اعلان|محضر\s*اعلان/.test(templateProfileSource)
+        ? 'amin_builtin_announcement_v1'
+        : /صحيف/.test(templateProfileSource)
+          ? 'amin_builtin_petition_v1'
+          : /مذكر/.test(templateProfileSource)
+            ? 'amin_builtin_memo_v1'
+            : template.id;
+      const blob = await makeTemplateDocxBlob(templateText, template.blob, templateProfile, {
+        userId: options.userId,
+        templateId: options.templateId,
+        sidebarSubject: options.sidebarSubject,
+        sidebarSession: options.sidebarSession,
+        sidebarRole: options.sidebarRole,
+      });
+      const cleanTitle = baseTitle.replace(/[\\/:*?"<>|]/g, '_').slice(0, 90) || 'مستند_قانوني';
+      downloadBlob(blob, cleanTitle + '_' + Date.now() + '.docx');
+      return;
+    } catch (error) {
+      console.error('Template-based rich Word export failed:', error);
+      window.alert(error instanceof Error ? error.message : 'تعذر تصدير المستند على قالب Word المختار.');
+      return;
+    }
+  }
   const zip = new JSZip();
   zip.file('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>`);
   zip.folder('_rels')!.file('.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`);
