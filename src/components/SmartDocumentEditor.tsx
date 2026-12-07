@@ -147,9 +147,15 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
   const [sidebarSubject, setSidebarSubject] = useState(() => readEditorStorage(storageKey + '_sidebar_subject'));
   const [sidebarSession, setSidebarSession] = useState(() => readEditorStorage(storageKey + '_sidebar_session'));
   const [sidebarRole, setSidebarRole] = useState(() => readEditorStorage(storageKey + '_sidebar_role'));
+  const [pageCount, setPageCount] = useState(1);
+  const [activeView, setActiveView] = useState<'paper' | 'text'>('paper');
 
   const persistHtml = () => {
     const html = editorRef.current?.innerHTML || '';
+    if (editorRef.current) {
+      const pageHeight = 1123;
+      setPageCount(Math.max(1, Math.ceil(editorRef.current.scrollHeight / pageHeight)));
+    }
     try {
       localStorage.setItem(storageKey, html);
       localStorage.setItem(storageKey + '_template', selectedTemplateId);
@@ -171,6 +177,16 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
       catch { editorRef.current.innerHTML = '<p><br></p>'; }
     }
   }, [initialDocument.revision, storageKey]);
+
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (!editor || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      setPageCount(Math.max(1, Math.ceil(editor.scrollHeight / 1123)));
+    });
+    observer.observe(editor);
+    return () => observer.disconnect();
+  }, [initialDocument.revision, selectedTemplateId]);
 
   useEffect(() => {
     let active = true;
@@ -512,8 +528,18 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
         <div className="mt-3">
           <input value={title} onChange={(e) => setTitle(e.target.value)} className={`w-full rounded-lg border px-3 py-2 text-sm font-bold ${field}`} placeholder="عنوان المستند"/>
         </div>
+        <div className={`mt-3 mx-auto flex max-w-[794px] flex-wrap items-center justify-between gap-2 rounded-t-xl border border-slate-700 bg-[#202a3b] px-3 py-2 text-white shadow-lg`}>
+          <div className="flex items-center gap-2 text-xs font-bold">
+            <span className="rounded-md bg-slate-700 px-3 py-2">معاينة الورقة A4</span>
+            <span className="rounded-md bg-slate-800 px-3 py-2">صفحات المستند: {pageCount}</span>
+          </div>
+          <div className="flex items-center gap-1 rounded-lg bg-slate-800 p-1">
+            <button type="button" onClick={() => setActiveView('paper')} className={`rounded-md px-3 py-1.5 text-xs font-bold ${activeView === 'paper' ? 'bg-blue-600 text-white' : 'text-slate-300'}`}>عرض الورقة</button>
+            <button type="button" onClick={() => setActiveView('text')} className={`rounded-md px-3 py-1.5 text-xs font-bold ${activeView === 'text' ? 'bg-blue-600 text-white' : 'text-slate-300'}`}>عرض النص</button>
+          </div>
+        </div>
         <div
-          className={`relative mt-3 mx-auto min-h-[calc(100vw*1.414)] w-full max-w-[794px] overflow-hidden text-right text-slate-950 shadow-xl sm:min-h-[1123px] ${templatePreview ? 'border-[4px] border-double border-slate-900 bg-white' : 'rounded-sm border border-slate-300 bg-white'}`}
+          className={`relative mt-0 mx-auto min-h-[calc(100vw*1.414)] w-full max-w-[794px] overflow-hidden text-right text-slate-950 shadow-xl sm:min-h-[1123px] ${templatePreview ? 'border-x-[4px] border-b-[4px] border-double border-slate-900 bg-white' : 'rounded-b-sm border border-slate-300 bg-white'}`}
           dir="rtl"
           lang="ar"
           style={{ fontFamily, fontSize }}
@@ -549,8 +575,15 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
             onInput={persistHtml}
             onMouseUp={captureSelection}
             onKeyUp={captureSelection}
-            className={`min-h-[780px] text-right leading-[2] outline-none focus:outline-none ${templatePreview?.kind === 'announcement' ? 'ml-[205px] mr-3 mt-8 px-3 py-3' : templatePreview ? 'mx-5 mt-6 px-4 py-4' : 'min-h-[calc(100vw*1.414)] p-4 sm:min-h-[1123px] sm:p-[2.5cm]'}`}
-            style={{ fontFamily, fontSize, direction: 'rtl', unicodeBidi: 'plaintext', textAlign: 'right', whiteSpace: 'pre-wrap' }}
+            className={`min-h-[780px] text-right leading-[2] outline-none focus:outline-none ${activeView === 'text' ? 'mx-3 mt-3 rounded-lg border border-slate-300 bg-white p-4' : templatePreview?.kind === 'announcement' ? 'ml-[205px] mr-3 mt-8 px-3 py-3' : templatePreview ? 'mx-5 mt-6 px-4 py-4' : 'min-h-[calc(100vw*1.414)] p-4 sm:min-h-[1123px] sm:p-[2.5cm]'}`}
+            style={{
+              fontFamily, fontSize, direction: 'rtl', unicodeBidi: 'plaintext', textAlign: 'right', whiteSpace: 'pre-wrap',
+              backgroundColor: '#ffffff',
+              backgroundImage: activeView === 'paper' && templatePreview?.kind !== 'announcement'
+                ? 'repeating-linear-gradient(to bottom, #ffffff 0px, #ffffff 1098px, #e2e8f0 1098px, #e2e8f0 1123px)'
+                : 'none',
+              backgroundSize: '100% 1123px',
+            }}
           />
         </div>
         <div className="mt-3 flex justify-center">
