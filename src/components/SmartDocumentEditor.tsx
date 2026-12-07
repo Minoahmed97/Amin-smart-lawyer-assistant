@@ -269,6 +269,8 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
       const result = await mammoth.convertToHtml({ arrayBuffer });
       if (!editorRef.current) return;
       editorRef.current.innerHTML = result.value || '<p><br></p>';
+      setDocumentRevisions([]);
+      try { localStorage.removeItem(storageKey + '_revisions'); } catch {}
       setSelectedTemplateId('');
       setTitle(file.name.replace(/\.docx$/i, ''));
       persistHtml();
@@ -385,6 +387,8 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
 
   const newDocument = () => {
     if (editorRef.current) editorRef.current.innerHTML = '<p><br></p>';
+    setDocumentRevisions([]);
+    try { localStorage.removeItem(storageKey + '_revisions'); } catch {}
     setTitle('مستند قانوني جديد');
     setSelectedTemplateId('');
     setSidebarSubject('');
@@ -423,7 +427,6 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
 
   const acceptGeminiResult = () => {
     if (!geminiResult.trim()) return;
-    const beforeHtml = editorRef.current?.innerHTML || '';
     const applied = replaceSelection(geminiResult.trim(), pendingWasSelection);
     if (applied) {
       const afterHtml = editorRef.current?.innerHTML || '';
