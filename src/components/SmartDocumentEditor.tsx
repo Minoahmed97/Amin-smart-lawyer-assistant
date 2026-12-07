@@ -129,6 +129,13 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
   const [isApplying, setIsApplying] = useState(false);
   const [finalReviewStatus, setFinalReviewStatus] = useState<'idle' | 'running' | 'success' | 'error'>('idle');
   const [geminiResult, setGeminiResult] = useState('');
+  const [pendingCommand, setPendingCommand] = useState('');
+  const [documentRevisions, setDocumentRevisions] = useState<Array<{ id: string; command: string; createdAt: string; html: string }>>(() => {
+    try {
+      const saved = localStorage.getItem(storageKey + '_revisions');
+      return saved ? JSON.parse(saved) : [];
+    } catch { return []; }
+  });
   const [pendingWasSelection, setPendingWasSelection] = useState(false);
   const [notice, setNotice] = useState('');
   const [fontFamily, setFontFamily] = useState('Traditional Arabic');
@@ -350,6 +357,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
     }
     const targetText = selectedText.trim() || savedRangeRef.current?.toString().trim() || '';
     setPendingWasSelection(Boolean(targetText));
+    setPendingCommand(activeCommand);
     setGeminiResult('');
     const isFinalReview = Boolean(commandOverride);
     if (isFinalReview) setFinalReviewStatus('running');
@@ -415,12 +423,35 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
 
   const acceptGeminiResult = () => {
     if (!geminiResult.trim()) return;
+    const beforeHtml = editorRef.current?.innerHTML || '';
     const applied = replaceSelection(geminiResult.trim(), pendingWasSelection);
     if (applied) {
+      const afterHtml = editorRef.current?.innerHTML || '';
+      const revision = {
+        id: `revision_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        command: pendingCommand || command || 'تعديل على المستند',
+        createdAt: new Date().toISOString(),
+        html: afterHtml,
+      };
+      setDocumentRevisions((previous) => {
+        const next = [...previous, revision].slice(-30);
+        try { localStorage.setItem(storageKey + '_revisions', JSON.stringify(next)); } catch {}
+        return next;
+      });
       setGeminiResult('');
       setCommand('');
-      setNotice(pendingWasSelection ? 'تم اعتماد تعديل Gemini على الجزء المحدد.' : 'تم اعتماد نتيجة Gemini في المستند.');
+      setNotice(pendingWasSelection
+        ? 'تم اعتماد التعديل على الجزء المحدد وحفظ نسخة في سجل التعديلات. يمكنك الآن طلب تعديل جديد على النسخة الحالية.'
+        : 'تم اعتماد التعديل على المستند الحالي وحفظ نسخة في سجل التعديلات. يمكنك الآن طلب تعديلات أخرى على آخر نسخة.');
     }
+  };
+
+  const restoreRevision = (revisionHtml: string) => {
+    if (!editorRef.current) return;
+    editorRef.current.innerHTML = revisionHtml || '<p><br></p>';
+    persistHtml();
+    setGeminiResult('');
+    setNotice('تمت استعادة النسخة المختارة. أي طلب جديد سيُنفذ على هذه النسخة الحالية.');
   };
 
   const shell = theme === 'warm-light'
@@ -558,6 +589,25 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
             <Download size={18}/> تحميل المستند بصيغة Word
           </button>
         </div>
+        {documentRevisions.length > 0 && (
+          <section className={`mt-4 rounded-xl border p-3 ${theme === 'warm-light' ? 'border-slate-300 bg-slate-50' : 'border-slate-600 bg-slate-900'}`}>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-sm font-black">سجل التعديلات المعتمدة</h4>
+              <span className="text-[11px] text-slate-500">{documentRevisions.length} نسخة محفوظة — آخر 30 تعديل</span>
+            </div>
+            <ol className="space-y-2">
+              {documentRevisions.map((revision, index) => (
+                <li key={revision.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-300/60 bg-white p-2 text-slate-900">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-bold">التعديل {index + 1}: {revision.command}</div>
+                    <div className="text-[10px] text-slate-500">{new Date(revision.createdAt).toLocaleString('ar-EG')}</div>
+                  </div>
+                  <button type="button" onClick={() => restoreRevision(revision.html)} className="shrink-0 rounded-md border border-sky-600 px-3 py-1.5 text-[11px] font-bold text-sky-700">استعادة هذه النسخة</button>
+                </li>
+              ))}
+            </ol>
+          </section>
+        )}
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
           <span>{selectedText ? `تم تحديد ${selectedText.length} حرفاً — أمر Gemini سيطبق على التحديد فقط` : 'لا يوجد تحديد — أمر Gemini سيطبق على المستند كله'}</span>
           <span>يحفظ المحرر نسخة محلية تلقائياً على هذا الجهاز.</span>
