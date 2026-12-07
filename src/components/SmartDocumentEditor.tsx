@@ -147,7 +147,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
   const [sidebarSubject, setSidebarSubject] = useState(() => readEditorStorage(storageKey + '_sidebar_subject'));
   const [sidebarSession, setSidebarSession] = useState(() => readEditorStorage(storageKey + '_sidebar_session'));
   const [sidebarRole, setSidebarRole] = useState(() => readEditorStorage(storageKey + '_sidebar_role'));
-  const [paperZoom, setPaperZoom] = useState(0.28);
+  const [paperZoom, setPaperZoom] = useState(0.32);
 
   const persistHtml = () => {
     const html = editorRef.current?.innerHTML || '';
@@ -466,7 +466,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
     : 'bg-slate-950 border-slate-700 text-slate-100 placeholder:text-slate-500';
 
   return (
-    <div className="mx-auto max-w-7xl space-y-4 px-3 py-4 sm:px-6" dir="rtl">
+    <div className="w-full max-w-none space-y-4 px-0 py-4 sm:px-2" dir="rtl">
       <section className={`rounded-2xl border p-4 shadow-lg ${shell}`}>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -513,7 +513,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
         <div className="mt-3">
           <input value={title} onChange={(e) => setTitle(e.target.value)} className={`w-full rounded-lg border px-3 py-2 text-sm font-bold ${field}`} placeholder="عنوان المستند"/>
         </div>
-        <div className="mt-3 mx-auto flex max-w-[794px] flex-wrap items-center justify-between gap-2 rounded-t-xl border border-slate-700 bg-[#202a3b] px-3 py-2 text-white shadow-lg">
+        <div className="mt-3 -mx-4 flex w-[calc(100%+2rem)] flex-wrap items-center justify-between gap-2 rounded-t-xl border border-slate-700 bg-[#202a3b] px-3 py-2 text-white shadow-lg sm:mx-0 sm:w-full">
           <div className="flex items-center gap-2 text-xs font-bold">
             <span className="rounded-md bg-slate-700 px-3 py-2">ورقة مستند بالعرض</span>
             <span className="text-slate-300">تكبير وتصغير الورقة</span>
@@ -522,10 +522,10 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
             <button type="button" aria-label="تصغير الورقة" onClick={() => setPaperZoom((value) => Math.max(0.25, Number((value - 0.05).toFixed(2))))} className="h-9 w-9 rounded-md bg-slate-700 text-lg font-black">−</button>
             <span className="min-w-[48px] text-center text-xs font-bold">{Math.round(paperZoom * 100)}%</span>
             <button type="button" aria-label="تكبير الورقة" onClick={() => setPaperZoom((value) => Math.min(1.5, Number((value + 0.05).toFixed(2))))} className="h-9 w-9 rounded-md bg-slate-700 text-lg font-black">+</button>
-            <button type="button" onClick={() => setPaperZoom(0.28)} className="rounded-md bg-slate-800 px-2 py-2 text-[11px] font-bold">ملاءمة الشاشة</button>
+            <button type="button" onClick={() => setPaperZoom(0.32)} className="rounded-md bg-slate-800 px-2 py-2 text-[11px] font-bold">ملاءمة الشاشة</button>
           </div>
         </div>
-        <div className="mx-auto w-full max-w-none overflow-auto rounded-b-xl border-x border-b border-slate-300 bg-[#e5e7eb] p-1 sm:p-2" style={{ touchAction: 'pan-x pan-y' }}>
+        <div className="-mx-4 w-[calc(100%+2rem)] overflow-auto rounded-b-xl border-x border-b border-slate-300 bg-[#e5e7eb] p-0 sm:mx-0 sm:w-full sm:p-2" style={{ touchAction: 'pan-x pan-y' }}>
           <div style={{ width: `${1123 * paperZoom}px`, height: `${794 * paperZoom}px`, margin: '0 auto' }}>
             <div
               className={`relative min-h-[794px] w-[1123px] overflow-visible text-right text-slate-950 shadow-2xl ${templatePreview ? 'border-[4px] border-double border-slate-900 bg-white' : 'border border-slate-400 bg-white'}`}
