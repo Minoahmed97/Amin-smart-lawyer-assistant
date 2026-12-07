@@ -161,9 +161,9 @@ export default async function handler(req: any, res: any) {
 نص قابل للتحديد استخرجه PDF.js من الصفحة نفسها. حافظ عليه حرفياً، واستخدمه لمراجعة قراءة الصورة، وادمجه مع النص المستخرج دون تكرار:
 ${pageText}\`
           : '';
-        const pagePrompt = \`${ocrPrompt}
+        const pagePrompt = `${ocrPrompt}
 
-هذه صورة الصفحة رقم ${image.pageNumber} من ملف PDF. استخرج نص هذه الصفحة وحدها كاملاً، ولا تنتقل إلى صفحة أخرى. لا تلخص ولا تسقط أي جزء مقروء.${pageTextContext}\`;
+هذه صورة الصفحة رقم ${image.pageNumber} من ملف PDF. استخرج نص هذه الصفحة وحدها كاملاً، ولا تنتقل إلى صفحة أخرى. لا تلخص ولا تسقط أي جزء مقروء.${pageTextContext}`;
 
         // A separate key/model rotation and deadline for every individual page.
         const pageTextResult = await executeWithDedicatedOCRKeyRotation(async (ai, _key, model) => {
@@ -177,12 +177,12 @@ ${pageText}\`
             config: { temperature: 0.2, maxOutputTokens: 32768 },
           } as any);
           const text = response.text?.trim() || '';
-          if (!text) throw Object.assign(new Error(\`لم يُرجع النموذج ${model} نصاً صالحاً للصفحة ${image.pageNumber} من PDF.\`), { status: 503, statusCode: 503 });
+          if (!text) throw Object.assign(new Error(`لم يُرجع النموذج ${model} نصاً صالحاً للصفحة ${image.pageNumber} من PDF.`), { status: 503, statusCode: 503 });
           return text;
         }, GEMINI_MODELS, 240000);
 
         const mergedPageText = pageText && !pageTextResult.includes(pageText)
-          ? \`${mergedPageText}
+          ? `${pageTextResult}
 
 [النص القابل للتحديد من الصفحة]
 ${pageText}\`
@@ -198,7 +198,7 @@ ${pageText}\`
 
       extractedText = [...pageResults.entries()]
         .sort((a, b) => a[0] - b[0])
-        .map(([pageNumber, text]) => \`[الصفحة رقم ${image.pageNumber}]\\n${mergedPageText}\`)
+        .map(([pageNumber, text]) => `[الصفحة رقم ${pageNumber}]\\n${text}`)
         .join('\\n\\n');
     } else {
       extractedText = await executeWithDedicatedOCRKeyRotation(async (ai, _key, model) => {
