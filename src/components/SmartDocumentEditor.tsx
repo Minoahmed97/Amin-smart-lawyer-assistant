@@ -158,7 +158,6 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
       const availableWidth = Math.max(280, workspace.clientWidth - 8);
       const nextZoom = Math.min(1.5, Math.max(0.25, availableWidth / 794));
       setFitPaperZoom(Number(nextZoom.toFixed(3)));
-      setPaperZoom(Number(nextZoom.toFixed(3)));
     };
     updateFit();
     const observer = new ResizeObserver(updateFit);
@@ -556,12 +555,12 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
           </div>
         </div>
         <div ref={paperWorkspaceRef} className="-mx-4 w-[calc(100%+2rem)] overflow-x-hidden overflow-y-auto rounded-b-xl border-x border-b border-slate-300 bg-[#e9edf2] p-0 sm:mx-0 sm:w-full sm:p-2" style={{ touchAction: 'pan-y', colorScheme: 'light' }}>
-          <div style={{ width: `${794 * paperZoom}px`, height: `${1123 * paperZoom}px`, margin: '0 auto' }}>
+          <div style={{ width: '100%', height: `${1123 * paperZoom}px`, position: 'relative', overflow: 'visible' }}>
             <div
-              className={`relative min-h-[1123px] w-[794px] overflow-visible text-right text-slate-950 shadow-2xl ${templatePreview ? 'border-[4px] border-double border-slate-900 bg-white' : 'border border-slate-400 bg-white'}`}
+              className={`absolute left-1/2 top-0 min-h-[1123px] w-[794px] overflow-visible text-right text-slate-950 shadow-2xl ${templatePreview ? 'border-[4px] border-double border-slate-900 bg-white' : 'border border-slate-400 bg-white'}`}
               dir="rtl"
               lang="ar"
-              style={{ fontFamily, fontSize, color: '#111827', backgroundColor: '#ffffff', colorScheme: 'light', transform: `scale(${paperZoom})`, transformOrigin: 'top left' }}
+              style={{ fontFamily, fontSize, color: '#111827', opacity: 1, visibility: 'visible', WebkitTextFillColor: '#111827', backgroundColor: '#ffffff', colorScheme: 'light', transform: `translateX(-50%) scale(${paperZoom})`, transformOrigin: 'top center' }}
             >
           {templatePreview && templatePreview.kind !== 'announcement' && (
             <div contentEditable={false} className="relative mx-2 mt-3 flex min-h-[176px] items-center justify-between gap-2 rounded-[34px] border-[5px] border-dotted border-black px-4 py-3">
@@ -594,8 +593,8 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
             onInput={persistHtml}
             onMouseUp={captureSelection}
             onKeyUp={captureSelection}
-            className={`min-h-[1100px] text-right leading-[2] text-[#111827] [&_*]:!text-[#111827] outline-none focus:outline-none ${templatePreview?.kind === 'announcement' ? 'ml-[205px] mr-3 mt-8 px-3 py-3' : templatePreview ? 'mx-5 mt-6 px-4 py-4' : 'min-h-[1100px] px-[2.5cm] py-[1.8cm]'}`}
-            style={{ fontFamily, fontSize, color: '#111827', direction: 'rtl', unicodeBidi: 'plaintext', textAlign: 'right', whiteSpace: 'pre-wrap', backgroundColor: '#ffffff', colorScheme: 'light' }}
+            className={`min-h-[1100px] text-right leading-[2] !text-slate-900 !opacity-100 [&_*]:!text-slate-900 [&_*]:!opacity-100 [&_*]:!visible [&_*]:![-webkit-text-fill-color:#111827] outline-none focus:outline-none ${templatePreview?.kind === 'announcement' ? 'ml-[205px] mr-3 mt-8 px-3 py-3' : templatePreview ? 'mx-5 mt-6 px-4 py-4' : 'min-h-[1100px] px-[2.5cm] py-[1.8cm]'}`}
+            style={{ fontFamily, fontSize, color: '#111827', opacity: 1, visibility: 'visible', WebkitTextFillColor: '#111827', direction: 'rtl', unicodeBidi: 'plaintext', textAlign: 'right', whiteSpace: 'pre-wrap', backgroundColor: '#ffffff', colorScheme: 'light' }}
           />
             </div>
           </div>
