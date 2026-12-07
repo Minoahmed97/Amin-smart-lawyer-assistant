@@ -62,8 +62,10 @@ function normalizeTemplateText(value: string): string {
   return value.replace(/[\u064B-\u065F\u0670]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/[ـ\s:：،,؛;|.\-–—]+/g, ' ').trim().toLowerCase();
 }
 function classifyTemplateLine(line: string): string {
-  const headingMarker = /^#{1,3}\s*/.test(line.trim());
-  const value = line.trim().replace(/^#{1,3}\s*/, '').replace(/^(?:\*\*|__|\*)/, '').replace(/(?:\*\*|__|\*)$/, '');
+  // Formatting tags are transport-only; ignore them when classifying legal paragraphs.
+  const plainLine = line.replace(/<\/?(?:strong|b|em|i|u|s)>/gi, '');
+  const headingMarker = /^#{1,3}\s*/.test(plainLine.trim());
+  const value = plainLine.trim().replace(/^#{1,3}\s*/, '').replace(/^(?:\*\*|__|\*)/, '').replace(/(?:\*\*|__|\*)$/, '');
   if (!value) return 'BODY';
   if (headingMarker) return 'HEADING';
   const compact = normalizeTemplateText(value);
@@ -117,33 +119,44 @@ function createTemplateParagraph(source: Element, rawLine: string, xmlDoc: XMLDo
   const pPrSource = Array.from(source.children).find((element) => element.localName === 'pPr');
   if (pPrSource) {
     const pPr = pPrSource.cloneNode(true) as Element;
-    if (/^[0-9٠-٩]+\s*[-.)ـ]/.test(rawLine.trim())) Array.from(pPr.children).filter((element) => element.localName === 'numPr').forEach((element) => element.remove());
+    if (/^[0-9٠-٩]+\s*[-.)ـ]/.test(rawLine.replace(/<[^>]+>/g, '').trim())) {
+      Array.from(pPr.children).filter((element) => element.localName === 'numPr').forEach((element) => element.remove());
+    }
     paragraph.appendChild(pPr);
   }
   if (!rawLine) return paragraph;
   const sourceRun = Array.from(source.getElementsByTagNameNS(ns, 'r')).find((run) => run.getElementsByTagNameNS(ns, 't').length > 0);
   const sourceRunProperties = sourceRun ? Array.from(sourceRun.children).find((element) => element.localName === 'rPr') as Element | undefined : undefined;
   const cleanLine = rawLine.replace(/^#{1,3}\s*/, '');
-  const parts = cleanLine.split(/(\*\*[^*]+\*\*|__[^_]+__|\*[^*]+\*|~~[^~]+~~)/g).filter((part) => part !== '');
-  parts.forEach((part) => {
-    let value = part;
-    let format: 'bold' | 'underline' | 'italic' | 'strike' | null = null;
-    if (part.startsWith('**') && part.endsWith('**')) { value = part.slice(2, -2); format = 'bold'; }
-    else if (part.startsWith('__') && part.endsWith('__')) { value = part.slice(2, -2); format = 'underline'; }
-    else if (part.startsWith('~~') && part.endsWith('~~')) { value = part.slice(2, -2); format = 'strike'; }
-    else if (part.startsWith('*') && part.endsWith('*')) { value = part.slice(1, -1); format = 'italic'; }
+  const fragment = new DOMParser().parseFromString('<div>' + cleanLine + '</div>', 'text/html').body.firstElementChild;
+  const appendRun = (value: string, formats: Array<'bold' | 'italic' | 'underline' | 'strike'>) => {
     if (!value) return;
     const run = xmlDoc.createElementNS(ns, 'w:r');
     const rPr = sourceRunProperties ? sourceRunProperties.cloneNode(true) as Element : xmlDoc.createElementNS(ns, 'w:rPr');
     clearHiddenRunFormatting(rPr);
-    if (format) addRunFormatting(rPr, format, xmlDoc, ns);
+    formats.forEach((format) => addRunFormatting(rPr, format, xmlDoc, ns));
     if (rPr.childNodes.length) run.appendChild(rPr);
     const textNode = xmlDoc.createElementNS(ns, 'w:t');
     textNode.setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve');
     textNode.textContent = value;
     run.appendChild(textNode);
     paragraph.appendChild(run);
-  });
+  };
+  const visit = (node: Node, formats: Array<'bold' | 'italic' | 'underline' | 'strike'>) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      appendRun(node.textContent || '', formats);
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const tag = (node as Element).tagName.toLowerCase();
+    const next = formats.slice();
+    if (tag === 'strong' || tag === 'b') next.push('bold');
+    else if (tag === 'em' || tag === 'i') next.push('italic');
+    else if (tag === 'u') next.push('underline');
+    else if (tag === 's' || tag === 'del') next.push('strike');
+    Array.from(node.childNodes).forEach((child) => visit(child, next));
+  };
+  if (fragment) Array.from(fragment.childNodes).forEach((node) => visit(node, []));
   return paragraph;
 }
 function replaceTokenInParagraph(paragraph: Element, token: string, replacement: string, ns: string): void {
@@ -720,17 +733,18 @@ function removeUnpairedMarkdownMarkers(value: string): string {
 function htmlToTemplateText(html: string): string {
   const parser = new DOMParser();
   const doc = parser.parseFromString(html || '<p></p>', 'text/html');
+  const escapeText = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const inline = (node: Node): string => {
-    if (node.nodeType === Node.TEXT_NODE) return node.textContent || '';
+    if (node.nodeType === Node.TEXT_NODE) return escapeText(node.textContent || '');
     if (node.nodeType !== Node.ELEMENT_NODE) return '';
     const element = node as Element;
     const tag = element.tagName.toLowerCase();
     if (tag === 'br') return '\n';
     const content = Array.from(element.childNodes).map(inline).join('');
-    if (tag === 'strong' || tag === 'b') return '**' + content + '**';
-    if (tag === 'u') return '__' + content + '__';
-    if (tag === 'em' || tag === 'i') return '*' + content + '*';
-    if (tag === 's' || tag === 'del') return '~~' + content + '~~';
+    if (tag === 'strong' || tag === 'b' || tag === 'em' || tag === 'i' || tag === 'u' || tag === 's' || tag === 'del') {
+      const outputTag = tag === 'b' ? 'strong' : tag === 'i' ? 'em' : tag === 'del' ? 's' : tag;
+      return '<' + outputTag + '>' + content + '</' + outputTag + '>';
+    }
     return content;
   };
   const blocks: string[] = [];
@@ -747,7 +761,7 @@ function htmlToTemplateText(html: string): string {
     if (tag === 'ul' || tag === 'ol') {
       Array.from(element.children).forEach((item, index) => {
         const value = Array.from(item.childNodes).map(inline).join('').trim();
-        if (value) blocks.push(tag === 'ol' ? String(index + 1) + '- ' + value : '• ' + value);
+        if (value) blocks.push((tag === 'ol' ? String(index + 1) + '- ' : '• ') + value);
       });
       return;
     }
@@ -763,11 +777,8 @@ function htmlToTemplateText(html: string): string {
     }
   };
   Array.from(doc.body.children).forEach(visit);
-  // Sanitize each paragraph independently: markdown markers cannot open in one
-  // paragraph and close in another. Keep valid inline pairs for real Word styling.
-  return blocks.map((block) => removeUnpairedMarkdownMarkers(block)).join('\n');
+  return blocks.join('\n');
 }
-
 /** Export editor HTML as a real Office Open XML .docx file. */
 export async function exportRichLegalDocToWord(html: string, baseTitle = 'مستند_قانوني', options: Pick<LegalWordExportOptions, 'userId' | 'templateId' | 'sidebarSubject' | 'sidebarSession' | 'sidebarRole'> = {}): Promise<void> {
   if (!html?.trim()) return;
