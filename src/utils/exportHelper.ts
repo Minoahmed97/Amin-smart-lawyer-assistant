@@ -77,6 +77,12 @@ function classifyTemplateLine(line: string): string {
   if (/^(وأتشرف|واتشرف|أتشرف|اتشرف|نعرض\s+على|نتشرف\s+بعرض)/.test(value)) return 'INTRO';
   return 'BODY';
 }
+function clearHiddenRunFormatting(rPr: Element): void {
+  Array.from(rPr.children)
+    .filter((element) => element.localName === 'vanish' || element.localName === 'webHidden')
+    .forEach((element) => element.remove());
+}
+
 function addRunFormatting(rPr: Element, format: 'bold' | 'underline' | 'italic' | 'strike', xmlDoc: XMLDocument, ns: string) {
   const elementName = format === 'bold' ? 'b' : format === 'italic' ? 'i' : format === 'underline' ? 'u' : 'strike';
   if (rPr.getElementsByTagNameNS(ns, elementName).length) return;
@@ -107,6 +113,7 @@ function createTemplateParagraph(source: Element, rawLine: string, xmlDoc: XMLDo
     if (!value) return;
     const run = xmlDoc.createElementNS(ns, 'w:r');
     const rPr = sourceRunProperties ? sourceRunProperties.cloneNode(true) as Element : xmlDoc.createElementNS(ns, 'w:rPr');
+    clearHiddenRunFormatting(rPr);
     if (format) addRunFormatting(rPr, format, xmlDoc, ns);
     if (rPr.childNodes.length) run.appendChild(rPr);
     const textNode = xmlDoc.createElementNS(ns, 'w:t');
@@ -147,6 +154,12 @@ function replaceTokenInParagraph(paragraph: Element, token: string, replacement:
     if (startNode < 0 || endNode < 0) continue;
     const startValue = textNodes[startNode].textContent || '';
     const endValue = textNodes[endNode].textContent || '';
+    for (let i = startNode; i <= endNode; i += 1) {
+      let run = textNodes[i].parentElement;
+      while (run && run.localName !== 'r') run = run.parentElement;
+      const runProperties = run?.getElementsByTagNameNS(ns, 'rPr')[0];
+      if (runProperties) clearHiddenRunFormatting(runProperties);
+    }
     if (startNode === endNode) textNodes[startNode].textContent = startValue.slice(0, startOffset) + replacement + startValue.slice(endOffset);
     else {
       textNodes[startNode].textContent = startValue.slice(0, startOffset) + replacement;
