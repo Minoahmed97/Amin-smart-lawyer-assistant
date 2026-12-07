@@ -116,6 +116,7 @@ const readEditorStorage = (key: string): string => {
 
 export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId, theme, initialDocument, onOpenDrafting, onOpenVault }) => {
   const editorRef = useRef<HTMLDivElement>(null);
+  const paperWorkspaceRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const referenceInputRef = useRef<HTMLInputElement>(null);
   const learnedTemplateInputRef = useRef<HTMLInputElement>(null);
@@ -148,6 +149,21 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
   const [sidebarSession, setSidebarSession] = useState(() => readEditorStorage(storageKey + '_sidebar_session'));
   const [sidebarRole, setSidebarRole] = useState(() => readEditorStorage(storageKey + '_sidebar_role'));
   const [paperZoom, setPaperZoom] = useState(0.32);
+  const [fitPaperZoom, setFitPaperZoom] = useState(0.32);
+
+  useEffect(() => {
+    const workspace = paperWorkspaceRef.current;
+    if (!workspace) return;
+    const updateFit = () => {
+      const availableWidth = Math.max(280, workspace.clientWidth - 8);
+      const nextZoom = Math.min(1.5, Math.max(0.25, availableWidth / 1123));
+      setFitPaperZoom(Number(nextZoom.toFixed(3)));
+    };
+    updateFit();
+    const observer = new ResizeObserver(updateFit);
+    observer.observe(workspace);
+    return () => observer.disconnect();
+  }, []);
 
   const persistHtml = () => {
     const html = editorRef.current?.innerHTML || '';
@@ -522,16 +538,16 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
             <button type="button" aria-label="تصغير الورقة" onClick={() => setPaperZoom((value) => Math.max(0.25, Number((value - 0.05).toFixed(2))))} className="h-9 w-9 rounded-md bg-slate-700 text-lg font-black">−</button>
             <span className="min-w-[48px] text-center text-xs font-bold">{Math.round(paperZoom * 100)}%</span>
             <button type="button" aria-label="تكبير الورقة" onClick={() => setPaperZoom((value) => Math.min(1.5, Number((value + 0.05).toFixed(2))))} className="h-9 w-9 rounded-md bg-slate-700 text-lg font-black">+</button>
-            <button type="button" onClick={() => setPaperZoom(0.32)} className="rounded-md bg-slate-800 px-2 py-2 text-[11px] font-bold">ملاءمة الشاشة</button>
+            <button type="button" onClick={() => setPaperZoom(fitPaperZoom)} className="rounded-md bg-slate-800 px-2 py-2 text-[11px] font-bold">ملاءمة الشاشة</button>
           </div>
         </div>
-        <div className="-mx-4 w-[calc(100%+2rem)] overflow-auto rounded-b-xl border-x border-b border-slate-300 bg-[#e5e7eb] p-0 sm:mx-0 sm:w-full sm:p-2" style={{ touchAction: 'pan-x pan-y' }}>
+        <div ref={paperWorkspaceRef} className="-mx-4 w-[calc(100%+2rem)] overflow-auto rounded-b-xl border-x border-b border-slate-300 bg-[#f1f3f5] p-0 sm:mx-0 sm:w-full sm:p-2" style={{ touchAction: 'pan-x pan-y', colorScheme: 'light' }}>
           <div style={{ width: `${1123 * paperZoom}px`, height: `${794 * paperZoom}px`, margin: '0 auto' }}>
             <div
               className={`relative min-h-[794px] w-[1123px] overflow-visible text-right text-slate-950 shadow-2xl ${templatePreview ? 'border-[4px] border-double border-slate-900 bg-white' : 'border border-slate-400 bg-white'}`}
               dir="rtl"
               lang="ar"
-              style={{ fontFamily, fontSize, transform: `scale(${paperZoom})`, transformOrigin: 'top left' }}
+              style={{ fontFamily, fontSize, color: '#111827', backgroundColor: '#ffffff', colorScheme: 'light', transform: `scale(${paperZoom})`, transformOrigin: 'top left' }}
             >
           {templatePreview && templatePreview.kind !== 'announcement' && (
             <div contentEditable={false} className="relative mx-2 mt-3 flex min-h-[176px] items-center justify-between gap-2 rounded-[34px] border-[5px] border-dotted border-black px-4 py-3">
@@ -565,7 +581,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
             onMouseUp={captureSelection}
             onKeyUp={captureSelection}
             className={`min-h-[780px] text-right leading-[2] outline-none focus:outline-none ${templatePreview?.kind === 'announcement' ? 'ml-[205px] mr-3 mt-8 px-3 py-3' : templatePreview ? 'mx-5 mt-6 px-4 py-4' : 'min-h-[794px] px-[2.5cm] py-[1.8cm]'}`}
-            style={{ fontFamily, fontSize, direction: 'rtl', unicodeBidi: 'plaintext', textAlign: 'right', whiteSpace: 'pre-wrap', backgroundColor: '#ffffff' }}
+            style={{ fontFamily, fontSize, color: '#111827', direction: 'rtl', unicodeBidi: 'plaintext', textAlign: 'right', whiteSpace: 'pre-wrap', backgroundColor: '#ffffff', colorScheme: 'light' }}
           />
             </div>
           </div>
