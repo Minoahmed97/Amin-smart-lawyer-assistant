@@ -482,7 +482,7 @@ function htmlToWordParagraphs(html: string): string {
         const rawValue = node.textContent || '';
         if (!rawValue) return;
         const value = removeUnpairedMarkdownMarkers(rawValue);
-        const parts = value.split(/(\\*\\*[^*]+\\*\\*|__[^_]+__|\\*[^*]+\\*|~~[^~]+~~)/g).filter(Boolean);
+        const parts = value.split(/(\*\*[^*]+\*\*|__[^_]+__|\*[^*]+\*|~~[^~]+~~)/g).filter(Boolean);
         parts.forEach((part) => {
           let text = part;
           const isBold = part.startsWith('**') && part.endsWith('**');
@@ -493,7 +493,7 @@ function htmlToWordParagraphs(html: string): string {
           if (!text) return;
           const runStyle = (bold || isBold ? '<w:b/><w:bCs/>' : '') + (italic || isItalic ? '<w:i/><w:iCs/>' : '') +
             (underline || isUnderline ? '<w:u w:val="single"/>' : '') + (strike || isStrike ? '<w:strike/>' : '');
-          runs.push(`<w:r><w:rPr>${runStyle}<w:rFonts w:ascii="Traditional Arabic" w:hAnsi="Traditional Arabic" w:cs="Traditional Arabic"/><w:rtl/></w:rPr><w:t xml:space="preserve">${xmlEscape(text.replace(/\\s+/g, ' '))}</w:t></w:r>`);
+          runs.push(\`<w:r><w:rPr>\${runStyle}<w:rFonts w:ascii="Traditional Arabic" w:hAnsi="Traditional Arabic" w:cs="Traditional Arabic"/><w:rtl/></w:rPr><w:t xml:space="preserve">\${xmlEscape(text.replace(/\s+/g, ' '))}</w:t></w:r>\`);
         });
         return;
       }
