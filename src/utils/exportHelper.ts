@@ -84,9 +84,24 @@ function classifyTemplateLine(line: string): string {
   return 'BODY';
 }
 function clearHiddenRunFormatting(rPr: Element): void {
+  // Remove hidden flags and inherited character spacing from the template sample run.
   Array.from(rPr.children)
-    .filter((element) => element.localName === 'vanish' || element.localName === 'webHidden')
+    .filter((element) => ['vanish', 'webHidden', 'spacing'].includes(element.localName))
     .forEach((element) => element.remove());
+
+  // Force complex-script shaping so Arabic letters remain connected across Word runs.
+  if (!rPr.getElementsByTagNameNS(rPr.namespaceURI, 'rtl').length) {
+    rPr.appendChild(rPr.ownerDocument!.createElementNS(rPr.namespaceURI, 'w:rtl'));
+  }
+  let fonts = Array.from(rPr.children).find((element) => element.localName === 'rFonts') as Element | undefined;
+  if (!fonts) {
+    fonts = rPr.ownerDocument!.createElementNS(rPr.namespaceURI, 'w:rFonts');
+    rPr.insertBefore(fonts, rPr.firstChild);
+  }
+  if (!fonts.getAttributeNS(rPr.namespaceURI, 'cs')) {
+    const complexFont = fonts.getAttributeNS(rPr.namespaceURI, 'hAnsi') || fonts.getAttributeNS(rPr.namespaceURI, 'ascii') || 'Traditional Arabic';
+    fonts.setAttributeNS(rPr.namespaceURI, 'w:cs', complexFont);
+  }
 }
 
 function addRunFormatting(rPr: Element, format: 'bold' | 'underline' | 'italic' | 'strike', xmlDoc: XMLDocument, ns: string) {
@@ -455,7 +470,7 @@ function htmlToWordParagraphs(html: string): string {
         const cells = Array.from(row.children).filter((cell) => ['TD','TH'].includes(cell.tagName)).map((cell) => {
           const isHeader = cell.tagName === 'TH';
           const cellText = xmlEscape((cell.textContent || '').trim());
-          return '<w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/><w:tcBorders><w:top w:val="single" w:sz="6" w:color="475569"/><w:left w:val="single" w:sz="6" w:color="475569"/><w:bottom w:val="single" w:sz="6" w:color="475569"/><w:right w:val="single" w:sz="6" w:color="475569"/></w:tcBorders>' + (isHeader ? '<w:shd w:fill="E2E8F0"/>' : '') + '</w:tcPr><w:p><w:pPr><w:bidi/><w:jc w:val="right"/></w:pPr><w:r><w:rPr>' + (isHeader ? '<w:b/><w:bCs/>' : '') + '<w:rFonts w:ascii="Traditional Arabic" w:hAnsi="Traditional Arabic" w:cs="Traditional Arabic"/></w:rPr><w:t xml:space="preserve">' + cellText + '</w:t></w:r></w:p></w:tc>';
+          return '<w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/><w:tcBorders><w:top w:val="single" w:sz="6" w:color="475569"/><w:left w:val="single" w:sz="6" w:color="475569"/><w:bottom w:val="single" w:sz="6" w:color="475569"/><w:right w:val="single" w:sz="6" w:color="475569"/></w:tcBorders>' + (isHeader ? '<w:shd w:fill="E2E8F0"/>' : '') + '</w:tcPr><w:p><w:pPr><w:bidi/><w:jc w:val="right"/></w:pPr><w:r><w:rPr>' + (isHeader ? '<w:b/><w:bCs/>' : '') + '<w:rFonts w:ascii="Traditional Arabic" w:hAnsi="Traditional Arabic" w:cs="Traditional Arabic"/><w:rtl/></w:rPr><w:t xml:space="preserve">' + cellText + '</w:t></w:r></w:p></w:tc>';
         }).join('');
         return '<w:tr>' + cells + '</w:tr>';
       }).join('');
@@ -468,7 +483,7 @@ function htmlToWordParagraphs(html: string): string {
         if (!value) return;
         const runStyle = (bold ? '<w:b/><w:bCs/>' : '') + (italic ? '<w:i/><w:iCs/>' : '') +
           (underline ? '<w:u w:val="single"/>' : '') + (strike ? '<w:strike/>' : '');
-        runs.push(`<w:r><w:rPr>${runStyle}<w:rFonts w:ascii="Traditional Arabic" w:hAnsi="Traditional Arabic" w:cs="Traditional Arabic"/></w:rPr><w:t xml:space="preserve">${xmlEscape(value.replace(/\\s+/g, ' '))}</w:t></w:r>`);
+        runs.push(`<w:r><w:rPr>${runStyle}<w:rFonts w:ascii="Traditional Arabic" w:hAnsi="Traditional Arabic" w:cs="Traditional Arabic"/><w:rtl/></w:rPr><w:t xml:space="preserve">${xmlEscape(value.replace(/\\s+/g, ' '))}</w:t></w:r>`);
         return;
       }
       if (node.nodeType !== Node.ELEMENT_NODE) return;
@@ -498,7 +513,7 @@ function htmlToWordParagraphs(html: string): string {
     const listMarker = tag !== 'li' ? '' : listParent?.tagName.toLowerCase() === 'ol'
       ? `${Array.from(listParent.children).indexOf(block) + 1}. `
       : '• ';
-    const markerRun = listMarker ? `<w:r><w:rPr><w:rFonts w:ascii="Traditional Arabic" w:hAnsi="Traditional Arabic" w:cs="Traditional Arabic"/></w:rPr><w:t xml:space="preserve">${xmlEscape(listMarker)}</w:t></w:r>` : '';
+    const markerRun = listMarker ? `<w:r><w:rPr><w:rFonts w:ascii="Traditional Arabic" w:hAnsi="Traditional Arabic" w:cs="Traditional Arabic"/><w:rtl/></w:rPr><w:t xml:space="preserve">${xmlEscape(listMarker)}</w:t></w:r>` : '';
     const shape = block.getAttribute('data-legal-shape') || '';
     const shapeBorder = shape === 'box' || shape === 'note'
       ? '<w:pBdr><w:top w:val="single" w:sz="8" w:space="6" w:color="64748B"/><w:left w:val="single" w:sz="8" w:space="6" w:color="64748B"/><w:bottom w:val="single" w:sz="8" w:space="6" w:color="64748B"/><w:right w:val="single" w:sz="8" w:space="6" w:color="64748B"/></w:pBdr>'
@@ -673,9 +688,10 @@ export async function exportEditorSnapshotToWord(snapshot: EditorWordSnapshot): 
 }
 
 function removeUnpairedMarkdownMarkers(value: string): string {
-  let result = value;
-  // Keep balanced markers so the DOCX writer can turn them into real Word formatting.
-  // Remove only orphan markers that otherwise leak visibly into the exported document.
+  // Unsupported runs of three or more Markdown symbols were leaking visibly into Word.
+  // Remove decoration-only runs while preserving all surrounding legal text.
+  let result = value.replace(/\\*{3,}|_{3,}|~{3,}/g, '');
+  // Keep balanced supported markers so the DOCX writer can convert them to real formatting.
   for (const marker of ['**', '__', '~~']) {
     const positions: number[] = [];
     let from = 0;
