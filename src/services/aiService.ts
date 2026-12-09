@@ -597,7 +597,7 @@ export async function resumeDraftCounterBrief(
   if (typeof payload.facts === 'string' && payload.facts.trim() && !payload.effectiveWorkType) {
     payload = { ...payload, effectiveWorkType: String(payload.customJudicialWorkType || payload.judicialWorkType || payload.briefType || payload.caseContext?.selectedDocumentType || '').trim() };
   }
-  const partial = readTaskPartial('counter-brief', userId, expectedCaseFingerprint);
+  const partial = readTaskPartial('counter-brief', userId, `${expectedCaseFingerprint}_${jobId}`);
   if (partial && !payload._resumePartialText) payload = { ...payload, _resumePartialText: partial };
   if (typeof payload.facts === 'string' && payload.facts.trim()) saveDraftJobPayload(userId, expectedCaseFingerprint, jobId, payload);
   return requestSavedJob('counter-brief', payload, onChunk, userId, jobId, undefined, undefined, undefined, { onStage });
