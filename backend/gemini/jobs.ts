@@ -142,8 +142,13 @@ function configureWebPush() {
     ? `mailto:${configuredSubject}`
     : configuredSubject;
   if (!/^mailto:[^\s@]+@[^\s@]+\.[^\s@]+$/.test(subject) && !/^https:\/\//i.test(subject)) return false;
-  webpush.setVapidDetails(subject, publicKey, privateKey);
-  return true;
+  try {
+    webpush.setVapidDetails(subject, publicKey, privateKey);
+    return true;
+  } catch (error: any) {
+    console.warn('Completion push notification setup failed:', safeDiagnosticMessage(error?.message || error));
+    return false;
+  }
 }
 
 async function savePushSubscription(userId: string, subscription: any) {
@@ -165,27 +170,40 @@ async function savePushSubscription(userId: string, subscription: any) {
 
 async function sendCompletionPush(userId: string, jobId: string, taskType: string, status: 'completed' | 'failed', fileName = '') {
   try {
-    if (!configureWebPush()) return;
+    if (!configureWebPush()) {
+      console.warn('[completion-push] VAPID settings are incomplete or invalid; no notification was sent.', { jobId, taskType });
+      return;
+    }
     const response = await supabase(`${PUSH_TABLE}?select=id,endpoint,subscription&user_id=eq.${encodeURIComponent(userId)}`);
-    if (!response.ok) return;
+    if (!response.ok) {
+      console.warn('[completion-push] Subscription lookup failed.', { jobId, taskType, httpStatus: response.status });
+      return;
+    }
     const subscriptions = await response.json();
+    if (!Array.isArray(subscriptions) || subscriptions.length === 0) {
+      console.info('[completion-push] No active device subscriptions for this account.', { jobId, taskType });
+      return;
+    }
     const taskNames: Record<string, string> = {
       'counter-brief': 'توليد المذكرة', deconstruct: 'تحليل المستند', qualify: 'دراسة الموقف القانوني والبدائل قبل التقاضي', refine: 'مراجعة الصياغة', 'legal-chat': 'الدردشة القانونية', ocr: 'استخراج النص من الملف',
     };
     const title = status === 'completed' ? 'اكتملت المهمة القانونية' : 'تعذّر إكمال المهمة القانونية';
     const fileLabel = taskType === 'ocr' && fileName ? ` (${String(fileName).slice(0, 120)})` : '';
     const body = `${taskNames[taskType] || 'المهمة'}${fileLabel} ${status === 'completed' ? 'اكتملت؛ افتح التطبيق لعرض النتيجة.' : 'لم تكتمل؛ افتح التطبيق لمعرفة التفاصيل.'}`;
-    await Promise.all((Array.isArray(subscriptions) ? subscriptions : []).map(async (row: any) => {
+    await Promise.all(subscriptions.map(async (row: any) => {
       try {
         await webpush.sendNotification(row.subscription, JSON.stringify({ title, body, tag: `amin-ai-${jobId}`, url: `/?jobId=${encodeURIComponent(jobId)}` }), { TTL: 60 * 60 * 24 });
+        console.info('[completion-push] Notification delivered.', { jobId, subscriptionId: row.id, status });
       } catch (error: any) {
-        if (error?.statusCode === 404 || error?.statusCode === 410) {
+        const statusCode = Number(error?.statusCode || error?.status || 0);
+        console.warn('[completion-push] Delivery failed.', { jobId, subscriptionId: row.id, httpStatus: statusCode, error: safeDiagnosticMessage(error?.message || error) });
+        if (statusCode === 404 || statusCode === 410) {
           await supabase(`${PUSH_TABLE}?id=eq.${encodeURIComponent(row.id)}`, { method: 'DELETE' }).catch(() => undefined);
         }
       }
     }));
   } catch (error: any) {
-    console.warn('Completion push notification skipped:', safeDiagnosticMessage(error?.message || error));
+    console.warn('[completion-push] Notification processing failed.', { jobId, error: safeDiagnosticMessage(error?.message || error) });
   }
 }
 
@@ -689,14 +707,14 @@ async function retryDeadlineDraftingJob(
   jobId: string, userId: string, payload: Record<string, string>, partialText: string, error: unknown,
 ): Promise<boolean> {
   const message = String((error as any)?.message || error || '');
-  const status = Number((error as any)?.statusCode || (error as any)?.status || (message.match(/"(?:code|status)"\s*:\s*(\d{3})/i) || message.match(/(?:HTTP|statusCode|code)[^0-9]{0,8}(429|503|504)/i) || [])[1] || 0);
+  const status = Number((error as any)?.statusCode || (error as any)?.status || (message.match(/"(?:code|status)"\s*:\s*(\d{3})/i) || message.match(/(?:HTTP|statusCode|code)[^0-9]{0,8}(425|429|503|504)/i) || [])[1] || 0);
   // A model-scoped Gemini Free Tier quota does not mean every model/key is exhausted.
   // Retry the same durable job so its saved drafting ledger can continue.
   const modelScopedQuota = status === 429 &&
     /RESOURCE_EXHAUSTED|GenerateRequestsPerDayPerProjectPerModel|PerProjectPerModel/i.test(message) &&
     /quotaDimensions[\s\S]{0,300}model|model[\s\S]{0,100}gemini/i.test(message) &&
     !/project[- ]wide|quota for (?:the )?(?:entire )?project|spend.?cap|billing.?limit/i.test(message);
-  const deadlineFailure = status === 503 || status === 504 ||
+  const deadlineFailure = [425, 503, 504].includes(status) ||
     /deadline.?exceeded|deadline expired|انتهى الوقت المتاح|timed?\s*out|high demand|service unavailable|temporarily unavailable/i.test(message);
   if (!deadlineFailure && !modelScopedQuota) return false;
 
@@ -1226,7 +1244,10 @@ export default async function handler(req: any, res: any) {
       const session = requireSession(req);
       if (String(req?.query?.action || '') === 'push-public-key') {
         const publicKey = (process.env.VAPID_PUBLIC_KEY || '').trim();
-        if (!publicKey) return res.status(503).json({ error: 'إعدادات إشعارات الإنجاز غير مكتملة.' });
+        // A public key alone is not enough: the server must also be able to send.
+        if (!publicKey || !configureWebPush()) {
+          return res.status(503).json({ error: 'إعدادات إرسال الإشعارات غير مكتملة أو غير صالحة على الخادم (VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY / VAPID_SUBJECT).' });
+        }
         return res.status(200).json({ publicKey });
       }
       const id = String(req?.query?.id || '').trim();

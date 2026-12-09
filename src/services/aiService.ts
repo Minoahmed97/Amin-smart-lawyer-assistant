@@ -68,6 +68,72 @@ function sanitizeStoragePart(value: string): string {
   return String(value || 'default').replace(/[^a-zA-Z0-9_-]/g, '_');
 }
 
+/** Stable local identity for a drafting snapshot; ignores volatile updatedAt fields. */
+export function getDraftCaseFingerprint(input: any): string {
+  let context: any = input?.caseContext || null;
+  if (typeof context === 'string') {
+    try { context = JSON.parse(context); } catch { context = null; }
+  }
+  const materials = Array.isArray(context?.materials)
+    ? context.materials.filter((item: any) => item && item.kind !== 'drafting_snapshot')
+        .map((item: any) => ({ kind: String(item.kind || ''), title: String(item.title || ''), content: String(item.content || '') }))
+    : [];
+  const identity = JSON.stringify({
+    caseId: String(context?.caseId || ''),
+    caseTitle: String(input?.caseTitle || context?.caseTitle || ''),
+    court: String(input?.courtType || context?.court || ''),
+    circuit: String(input?.circuit || context?.circuit || ''),
+    caseNumber: String(input?.caseNumber || context?.caseNumber || ''),
+    clientName: String(input?.clientName || context?.clientName || ''),
+    clientRole: String(input?.clientRole || context?.clientRole || ''),
+    opponentName: String(input?.opponentName || context?.opponentName || ''),
+    workType: String(input?.customJudicialWorkType || input?.judicialWorkType || input?.briefType || context?.selectedDocumentType || ''),
+    facts: String(input?.facts || ''),
+    defenses: String(input?.defenses || context?.defenses || ''),
+    requests: String(input?.requests || context?.requests || ''),
+    customInstructions: String(input?.customInstructions || ''),
+    materials,
+  });
+  let hashA = 0x811c9dc5;
+  let hashB = 5381;
+  for (let index = 0; index < identity.length; index += 1) {
+    const code = identity.charCodeAt(index);
+    hashA = Math.imul(hashA ^ code, 0x01000193);
+    hashB = Math.imul(hashB, 33) ^ code;
+  }
+  return `case-${(hashA >>> 0).toString(36)}-${(hashB >>> 0).toString(36)}-${identity.length.toString(36)}`;
+}
+
+export interface SavedDraftJobReference { jobId: string; caseFingerprint: string; updatedAt: string; }
+function draftJobReferenceStorageKey(userId: string | undefined, fingerprint: string): string {
+  return `amin_judicial_draft_job_ref_${sanitizeStoragePart(userId || 'default')}_${sanitizeStoragePart(fingerprint)}`;
+}
+export function getSavedDraftJobReference(userId: string | undefined, fingerprint: string): SavedDraftJobReference | null {
+  if (!fingerprint) return null;
+  try {
+    const raw = localStorage.getItem(draftJobReferenceStorageKey(userId, fingerprint));
+    const value = raw ? JSON.parse(raw) : null;
+    return value && typeof value.jobId === 'string' && value.caseFingerprint === fingerprint ? value as SavedDraftJobReference : null;
+  } catch { return null; }
+}
+function saveDraftJobReference(userId: string | undefined, jobId: string, fingerprint: string): void {
+  if (!jobId || !fingerprint) return;
+  try { localStorage.setItem(draftJobReferenceStorageKey(userId, fingerprint), JSON.stringify({ jobId, caseFingerprint: fingerprint, updatedAt: new Date().toISOString() } satisfies SavedDraftJobReference)); }
+  catch (error) { console.warn('Draft recovery reference could not be saved:', error); }
+}
+export function clearSavedDraftJobReference(userId: string | undefined, fingerprint: string, expectedJobId?: string): void {
+  if (!fingerprint) return;
+  const reference = getSavedDraftJobReference(userId, fingerprint);
+  if (expectedJobId && reference?.jobId !== expectedJobId) return;
+  try {
+    localStorage.removeItem(draftJobReferenceStorageKey(userId, fingerprint));
+    if (reference) {
+      const currentJobKey = jobStorageKey('counter-brief', userId);
+      if (localStorage.getItem(currentJobKey) === reference.jobId) localStorage.removeItem(currentJobKey);
+    }
+  } catch {}
+}
+
 function ocrJobsStorageKey(scope: string, userId?: string): string {
   return `amin_ai_ocr_jobs_${sanitizeStoragePart(scope)}_${sanitizeStoragePart(userId || 'default')}`;
 }
@@ -135,60 +201,52 @@ function jobStorageKey(type: SavedJobType, userId?: string, storageScope?: strin
   return `amin_ai_job_${type}_${user}`;
 }
 
-function draftJobPayloadKey(userId?: string): string {
-  return `amin_judicial_draft_job_payload_${sanitizeStoragePart(userId || 'default')}`;
+function draftJobPayloadKey(userId: string | undefined, fingerprint: string): string {
+  return `amin_judicial_draft_job_payload_${sanitizeStoragePart(userId || 'default')}_${sanitizeStoragePart(fingerprint)}`;
 }
-
-function savedTaskPayloadKey(type: SavedJobType, userId?: string): string {
-  return `amin_ai_job_payload_${sanitizeStoragePart(type)}_${sanitizeStoragePart(userId || 'default')}`;
+function savedTaskPayloadKey(type: SavedJobType, userId?: string, scope?: string): string {
+  const base = `amin_ai_job_payload_${sanitizeStoragePart(type)}_${sanitizeStoragePart(userId || 'default')}`;
+  return type === 'counter-brief' && scope ? `${base}_${sanitizeStoragePart(scope)}` : base;
 }
-
-function savedTaskPartialKey(type: SavedJobType, userId?: string): string {
-  return `amin_ai_job_partial_${sanitizeStoragePart(type)}_${sanitizeStoragePart(userId || 'default')}`;
+function savedTaskPartialKey(type: SavedJobType, userId?: string, scope?: string): string {
+  const base = `amin_ai_job_partial_${sanitizeStoragePart(type)}_${sanitizeStoragePart(userId || 'default')}`;
+  return type === 'counter-brief' && scope ? `${base}_${sanitizeStoragePart(scope)}` : base;
 }
-
-function saveTaskPayload(type: SavedJobType, userId: string | undefined, payload: Record<string, any>): void {
-  try { localStorage.setItem(savedTaskPayloadKey(type, userId), JSON.stringify(payload)); } catch {}
+function saveTaskPayload(type: SavedJobType, userId: string | undefined, payload: Record<string, any>, scope?: string): void {
+  try { localStorage.setItem(savedTaskPayloadKey(type, userId, scope), JSON.stringify(payload)); } catch {}
 }
-
-function readTaskPayload(type: SavedJobType, userId?: string): Record<string, any> | null {
+function readTaskPayload(type: SavedJobType, userId?: string, scope?: string): Record<string, any> | null {
   try {
-    const raw = localStorage.getItem(savedTaskPayloadKey(type, userId));
+    const raw = localStorage.getItem(savedTaskPayloadKey(type, userId, scope));
     const value = raw ? JSON.parse(raw) : null;
     return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
   } catch { return null; }
 }
-
-function saveTaskPartial(type: SavedJobType, userId: string | undefined, text: string): void {
-  try { if (text) localStorage.setItem(savedTaskPartialKey(type, userId), text); } catch {}
+function saveTaskPartial(type: SavedJobType, userId: string | undefined, text: string, scope?: string): void {
+  try { if (text) localStorage.setItem(savedTaskPartialKey(type, userId, scope), text); } catch {}
 }
-
-function readTaskPartial(type: SavedJobType, userId?: string): string {
-  try { return localStorage.getItem(savedTaskPartialKey(type, userId)) || ''; } catch { return ''; }
+function readTaskPartial(type: SavedJobType, userId?: string, scope?: string): string {
+  try { return localStorage.getItem(savedTaskPartialKey(type, userId, scope)) || ''; } catch { return ''; }
 }
-
-function clearTaskRecovery(type: SavedJobType, userId?: string): void {
+function clearTaskRecovery(type: SavedJobType, userId?: string, scope?: string): void {
   try {
-    localStorage.removeItem(savedTaskPayloadKey(type, userId));
-    localStorage.removeItem(savedTaskPartialKey(type, userId));
+    localStorage.removeItem(savedTaskPayloadKey(type, userId, scope));
+    localStorage.removeItem(savedTaskPartialKey(type, userId, scope));
   } catch {}
 }
-
-function saveDraftJobPayload(userId: string | undefined, payload: Record<string, any>): void {
-  try { localStorage.setItem(draftJobPayloadKey(userId), JSON.stringify(payload)); }
+function saveDraftJobPayload(userId: string | undefined, fingerprint: string, payload: Record<string, any>): void {
+  try { localStorage.setItem(draftJobPayloadKey(userId, fingerprint), JSON.stringify(payload)); }
   catch (error) { console.warn('Draft recovery payload could not be persisted locally:', error); }
 }
-
-function readDraftJobPayload(userId?: string): Record<string, any> | null {
+function readDraftJobPayload(userId: string | undefined, fingerprint: string): Record<string, any> | null {
   try {
-    const raw = localStorage.getItem(draftJobPayloadKey(userId));
+    const raw = localStorage.getItem(draftJobPayloadKey(userId, fingerprint));
     const value = raw ? JSON.parse(raw) : null;
-    return value && typeof value === 'object' && typeof value.facts === 'string' ? value : null;
+    return value && typeof value === 'object' && typeof value.facts === 'string' && value._draftCaseFingerprint === fingerprint ? value : null;
   } catch { return null; }
 }
-
-function clearDraftJobPayload(userId?: string): void {
-  try { localStorage.removeItem(draftJobPayloadKey(userId)); } catch {}
+function clearDraftJobPayload(userId: string | undefined, fingerprint: string): void {
+  try { localStorage.removeItem(draftJobPayloadKey(userId, fingerprint)); } catch {}
 }
 
 export async function enableCompletionPushNotifications(): Promise<'enabled' | 'denied' | 'unsupported' | 'failed'> {
@@ -271,12 +329,14 @@ async function requestSavedJob<T extends Record<string, any>>(
 ): Promise<string> {
   const key = jobStorageKey(type, userId, storageScope);
   let jobPayload: T = payload;
+  const initialDraftFingerprint = type === 'counter-brief' ? String((jobPayload as any)._draftCaseFingerprint || '') : '';
+  const recoveryScopeKey = type === 'counter-brief' ? initialDraftFingerprint : undefined;
   const hasProvidedPayload = Object.values(jobPayload).some((value) => value !== undefined && value !== null && String(value).length > 0);
-  const savedPayload = type === 'counter-brief' ? readDraftJobPayload(userId) : readTaskPayload(type, userId);
+  const savedPayload = type === 'counter-brief' && recoveryScopeKey ? readDraftJobPayload(userId, recoveryScopeKey) : readTaskPayload(type, userId);
   if (!hasProvidedPayload && savedPayload) jobPayload = savedPayload as T;
   if (Object.values(jobPayload).some((value) => value !== undefined && value !== null && String(value).length > 0)) {
-    saveTaskPayload(type, userId, jobPayload);
-    if (type === 'counter-brief') saveDraftJobPayload(userId, jobPayload);
+    saveTaskPayload(type, userId, jobPayload, recoveryScopeKey);
+    if (type === 'counter-brief' && recoveryScopeKey) saveDraftJobPayload(userId, recoveryScopeKey, jobPayload);
   }
   let storage: Storage | null = null;
   try {
@@ -289,6 +349,7 @@ async function requestSavedJob<T extends Record<string, any>>(
   // Keep the newly generated id before POST so a lost response can be recovered
   // idempotently without charging for a second generation.
   const jobId = resumeId || forcedJobId || makeJobId();
+  if (type === 'counter-brief' && recoveryScopeKey) saveDraftJobReference(userId, jobId, recoveryScopeKey);
   const reportOcrStatus = async (status: 'queued' | 'processing' | 'completed' | 'failed') => {
     try {
       await lifecycle?.onStatus?.(status);
@@ -316,6 +377,7 @@ async function requestSavedJob<T extends Record<string, any>>(
   }
   const clearJobReference = () => {
     try { if (hasLocalJobReference()) storage?.removeItem(key); } catch {}
+    if (type === 'counter-brief' && recoveryScopeKey) clearSavedDraftJobReference(userId, recoveryScopeKey, jobId);
     if (type === 'ocr' && storageScope) {
       writeSavedOcrJobs(storageScope, userId, readSavedOcrJobs(storageScope, userId).filter((row) => row.jobId !== jobId));
     }
@@ -331,42 +393,54 @@ async function requestSavedJob<T extends Record<string, any>>(
   };
   let created = Boolean(resumeId);
   if (!resumeId) {
-    // Push permission is requested only from the explicit notification-enable button.
-    // Do not create a durable server job if the user removed the file while
-    // notification setup was waiting for permission or service-worker readiness.
+    // Retry transient create responses with the same ID; this is idempotent and cannot duplicate generation.
     await cancelIfAborted();
     let receivedHttpResponse = false;
-    try {
-      const createResponse = await fetch('/api/gemini/jobs', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          taskType: String(jobPayload._routeTaskType || type),
-          payload: jobPayload,
-          jobId,
-          deferQueue: type === 'ocr' && lifecycle?.deferQueue === true,
-        }),
-      });
-      receivedHttpResponse = true;
-      if (!createResponse.ok) {
-        const error = await createResponse.json().catch(() => ({}));
-        clearJobReference();
-        throw new Error(error?.error || `تعذر حفظ المهمة (${createResponse.status}).`);
+    let createData: any = null;
+    for (let attempt = 0; attempt < 4 && !created; attempt += 1) {
+      receivedHttpResponse = false;
+      try {
+        const createResponse = await fetch('/api/gemini/jobs', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            taskType: String(jobPayload._routeTaskType || type),
+            payload: jobPayload,
+            jobId,
+            deferQueue: type === 'ocr' && lifecycle?.deferQueue === true,
+          }),
+        });
+        receivedHttpResponse = true;
+        if (!createResponse.ok) {
+          const error = await createResponse.json().catch(() => ({}));
+          if ([408, 425, 429, 500, 502, 503, 504].includes(createResponse.status) && attempt < 3) {
+            await new Promise((resolve) => setTimeout(resolve, 700 * (attempt + 1)));
+            continue;
+          }
+          const failure: any = new Error(error?.error || `تعذر حفظ المهمة (${createResponse.status}).`);
+          failure.status = createResponse.status;
+          failure.statusCode = createResponse.status;
+          clearJobReference();
+          throw failure;
+        }
+        createData = await createResponse.json().catch(() => ({}));
+        created = true;
+      } catch (err: any) {
+        // A lost response may mean the server accepted the job, so keep the same ID and poll it.
+        if (receivedHttpResponse || (!hasLocalJobReference() && !forcedJobId)) throw err;
+        if (attempt < 3) {
+          await new Promise((resolve) => setTimeout(resolve, 700 * (attempt + 1)));
+          continue;
+        }
       }
-      const createdData = await createResponse.json().catch(() => ({}));
-      created = true;
-      if (type === 'ocr') {
-        const initialStatus = String(createdData?.status || 'queued');
-        const normalizedInitialStatus: 'queued' | 'processing' | 'completed' | 'failed' = initialStatus === 'running' ? 'processing'
-          : initialStatus === 'completed' ? 'completed'
-            : initialStatus === 'failed' ? 'failed'
-              : 'queued';
-        await reportOcrStatus(normalizedInitialStatus);
-      }
-    } catch (err: any) {
-      // Only a transport failure can mean the server accepted the idempotent POST
-      // but its response was lost. HTTP/application errors must be shown immediately.
-      if (receivedHttpResponse || (!hasLocalJobReference() && !forcedJobId)) throw err;
+    }
+    if (created && type === 'ocr') {
+      const initialStatus = String(createData?.status || 'queued');
+      const normalizedInitialStatus: 'queued' | 'processing' | 'completed' | 'failed' = initialStatus === 'running' ? 'processing'
+        : initialStatus === 'completed' ? 'completed'
+          : initialStatus === 'failed' ? 'failed'
+            : 'queued';
+      await reportOcrStatus(normalizedInitialStatus);
     }
   }
 
@@ -420,19 +494,22 @@ async function requestSavedJob<T extends Record<string, any>>(
         const delta = currentText.slice(lastText.length);
         if (delta && onChunk) onChunk(delta);
         lastText = currentText;
-        saveTaskPartial(type, userId, lastText);
+        saveTaskPartial(type, userId, lastText, recoveryScopeKey);
       } else if (currentText && !lastText) {
         if (onChunk) onChunk(currentText);
         lastText = currentText;
-        saveTaskPartial(type, userId, lastText);
+        saveTaskPartial(type, userId, lastText, recoveryScopeKey);
       }
 
       if (data.status === 'completed') {
         const result = String(data.result || lastText);
         if (type === 'ocr' && storageScope) updateSavedOcrJob(storageScope, userId, jobId, 'completed');
-        else if (storage) storage.removeItem(key);
-        clearTaskRecovery(type, userId);
-        if (type === 'counter-brief') clearDraftJobPayload(userId);
+        else if (hasLocalJobReference()) storage?.removeItem(key);
+        clearTaskRecovery(type, userId, recoveryScopeKey);
+        if (type === 'counter-brief' && recoveryScopeKey) {
+          clearDraftJobPayload(userId, recoveryScopeKey);
+          clearSavedDraftJobReference(userId, recoveryScopeKey, jobId);
+        }
         return result;
       }
       if (data.status === 'failed') {
@@ -441,7 +518,7 @@ async function requestSavedJob<T extends Record<string, any>>(
         failure.jobId = jobId;
         if (type === 'ocr' && storageScope) updateSavedOcrJob(storageScope, userId, jobId, 'failed', failure.message);
         else clearJobReference();
-        if (type === 'counter-brief') clearDraftJobPayload(userId);
+        if (type === 'counter-brief' && recoveryScopeKey) clearDraftJobPayload(userId, recoveryScopeKey);
         throw failure;
       }
     } catch (err: any) {
@@ -455,7 +532,7 @@ async function requestSavedJob<T extends Record<string, any>>(
         const restoreResponse = await fetch('/api/gemini/jobs', {
           method: 'POST',
           headers,
-          body: JSON.stringify({ taskType: type, payload: { ...jobPayload, _resumePartialText: lastText || readTaskPartial(type, userId) }, jobId }),
+          body: JSON.stringify({ taskType: type, payload: { ...jobPayload, _resumePartialText: lastText || readTaskPartial(type, userId, recoveryScopeKey) }, jobId }),
         }).catch(() => null);
         if (restoreResponse?.ok) {
           consecutiveNotFound = 0;
@@ -476,7 +553,7 @@ async function requestSavedJob<T extends Record<string, any>>(
         await new Promise((resolve) => setTimeout(resolve, 3000));
         continue;
       }
-      const permanentClientError = statusCode >= 400 && statusCode < 500 && statusCode !== 408 && statusCode !== 429 && statusCode !== 404;
+      const permanentClientError = statusCode >= 400 && statusCode < 500 && statusCode !== 408 && statusCode !== 425 && statusCode !== 429 && statusCode !== 404;
       if (err?.terminalJobError || permanentClientError || (statusCode === 404 && consecutiveNotFound >= 6)) {
         if (statusCode === 404) {
           err.message = 'لم يتم العثور على المهمة مؤقتًا في سجل الخادم بعد عدة محاولات. احتفظنا بمعرّفها والجزء المحفوظ؛ لم نبدأ توليدًا جديدًا ولم نحذف مرجع الاستعادة. أعد فتح التطبيق للمحاولة مرة أخرى.';
@@ -506,24 +583,25 @@ export async function resumeDraftCounterBrief(
   userId?: string,
   fallbackPayload?: Record<string, any>,
   onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void,
+  expectedCaseFingerprint = '',
 ): Promise<string> {
-  let payload = readDraftJobPayload(userId) || fallbackPayload || {};
+  const reference = getSavedDraftJobReference(userId, expectedCaseFingerprint);
+  if (!reference || reference.jobId !== jobId) throw new Error('تم منع استعادة مهمة صياغة لا تخص القضية المفتوحة حالياً.');
+  let payload = readDraftJobPayload(userId, expectedCaseFingerprint) || fallbackPayload || {};
+  if (payload._draftCaseFingerprint !== expectedCaseFingerprint) throw new Error('بيانات استعادة الصياغة لا تخص ملف القضية الحالي. لم نبدأ توليداً جديداً.');
   if (typeof payload.facts === 'string' && payload.facts.trim() && !payload.effectiveWorkType) {
-    payload = {
-      ...payload,
-      effectiveWorkType: String(payload.customJudicialWorkType || payload.judicialWorkType || payload.briefType || payload.caseContext?.selectedDocumentType || '').trim(),
-    };
+    payload = { ...payload, effectiveWorkType: String(payload.customJudicialWorkType || payload.judicialWorkType || payload.briefType || payload.caseContext?.selectedDocumentType || '').trim() };
   }
-  const partial = (() => { try { return localStorage.getItem('amin_judicial_draft_result') || ''; } catch { return ''; } })();
+  const partial = readTaskPartial('counter-brief', userId, expectedCaseFingerprint);
   if (partial && !payload._resumePartialText) payload = { ...payload, _resumePartialText: partial };
-  if (typeof payload.facts === 'string' && payload.facts.trim()) saveDraftJobPayload(userId, payload);
+  if (typeof payload.facts === 'string' && payload.facts.trim()) saveDraftJobPayload(userId, expectedCaseFingerprint, payload);
   return requestSavedJob('counter-brief', payload, onChunk, userId, jobId, undefined, undefined, undefined, { onStage });
 }
 
 
 export async function resumeSavedAiTask(type: 'deconstruct' | 'reply' | 'qualify', jobId: string, onChunk?: (text: string) => void, userId?: string, onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void): Promise<string> {
   const payload = readTaskPayload(type, userId) || {};
-  const partial = readTaskPartial(type, userId);
+  const partial = readTaskPartial(type, userId, recoveryScopeKey);
   if (partial) payload._resumePartialText = partial;
   return requestSavedJob(type, payload, onChunk, userId, jobId, undefined, undefined, undefined, { onStage });
 }
@@ -697,7 +775,7 @@ async function postWithSilentRetry( url: string, payload: any, maxRetries = 5, o
         return data;
       }
 
-      if (response.status === 429 || response.status >= 500) {
+      if (response.status === 425 || response.status === 429 || response.status >= 500) {
         if (attempt < maxRetries - 1) {
           await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
           continue;
@@ -787,6 +865,7 @@ export async function draftCounterBrief(params: { courtType?: string; circuit?: 
     const { userId: _userId, caseAnalysisContext: _caseAnalysisContext, ...requestParams } = params;
     const requestPayload = {
       ...requestParams,
+      _draftCaseFingerprint: getDraftCaseFingerprint(params),
       caseContext: params.caseContext ? JSON.stringify(params.caseContext) : '',
       effectiveWorkType,
       taskMode: 'drafting',

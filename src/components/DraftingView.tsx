@@ -6,6 +6,9 @@ import {
   refineDraftText,
   draftCounterBrief,
   resumeDraftCounterBrief,
+  getDraftCaseFingerprint,
+  getSavedDraftJobReference,
+  clearSavedDraftJobReference,
 } from '../services/aiService.ts';
 import { getAllLawModels } from '../utils/legalVaultService.ts';
 import {
@@ -62,9 +65,6 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
   onSaveCaseResult,
   caseSelectionRevision = 0,
 }) => {
-  // Keep the generated document isolated per lawyer so navigating between app views
-  // cannot replace or clear this drafting result.
-  const draftResultStorageKey = `amin_judicial_draft_result_user_${sanitizeDraftJobUserId(userId)}`;
   const [formData, setFormData] = useState<DraftingFormData>(() => {
     const saved = persistentStorage.getJSON<DraftingFormData>('amin_judicial_draft_form');
     if (saved) {
@@ -107,6 +107,10 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     };
   });
 
+  // Keep each saved result tied to the exact active case/input snapshot.
+  const draftCaseFingerprint = getDraftCaseFingerprint(formData);
+  const draftResultStorageKey = `amin_judicial_draft_result_user_${sanitizeDraftJobUserId(userId)}_${draftCaseFingerprint}`;
+
   const [uploadedDocName, setUploadedDocName] = useState<string>(() => {
     return persistentStorage.getItem('amin_judicial_draft_docname', '');
   });
@@ -114,9 +118,8 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
   const factsTextAreaRef = useRef<HTMLTextAreaElement | null>(null);
   const extractedDocumentBatchRef = useRef(false);
   const [documentTextInserted, setDocumentTextInserted] = useState(false);
-  const [generatedBrief, setGeneratedBrief] = useState<string>(() => {
-    return persistentStorage.getItem(draftResultStorageKey, '') || persistentStorage.getItem('amin_judicial_draft_result', '');
-  });
+  const [generatedBrief, setGeneratedBrief] = useState<string>(() => persistentStorage.getItem(draftResultStorageKey, ''));
+  const [generatedBriefFingerprint, setGeneratedBriefFingerprint] = useState(draftCaseFingerprint);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [generationStage, setGenerationStage] = useState<'drafting' | 'reviewing'>('drafting');
   const [isRefining, setIsRefining] = useState<boolean>(false);
@@ -266,15 +269,11 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
   }, [formData]);
 
   useEffect(() => {
-    if (clearPersistenceRef.current) {
-      persistentStorage.removeItem('amin_judicial_draft_result');
-      persistentStorage.removeItem(draftResultStorageKey);
-    } else {
-      const result = generatedBrief || '';
-      persistentStorage.setItem('amin_judicial_draft_result', result);
-      persistentStorage.setItem(draftResultStorageKey, result);
-    }
-  }, [generatedBrief, draftResultStorageKey]);
+    // Never let the previous case's render write into the newly selected case.
+    if (generatedBriefFingerprint !== draftCaseFingerprint) return;
+    if (clearPersistenceRef.current) persistentStorage.removeItem(draftResultStorageKey);
+    else persistentStorage.setItem(draftResultStorageKey, generatedBrief || '');
+  }, [generatedBrief, generatedBriefFingerprint, draftCaseFingerprint, draftResultStorageKey]);
 
   useEffect(() => {
     if (clearPersistenceRef.current) persistentStorage.removeItem('amin_judicial_draft_docname'); else persistentStorage.setItem('amin_judicial_draft_docname', uploadedDocName || '');
@@ -374,10 +373,9 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
       exemplarBrief: initialFormData.exemplarBrief || '',
       useFewShot: initialFormData.useFewShot,
     });
-    setGeneratedBrief('');
-    persistentStorage.removeItem('amin_judicial_draft_result');
-    persistentStorage.removeItem(draftResultStorageKey);
-  }, [caseSelectionRevision, draftResultStorageKey]);
+    // The case-specific output is restored by the fingerprint effect below.
+    // Switching cases must not delete another case's saved result.
+  }, [caseSelectionRevision]);
 
   useEffect(() => { clearPersistenceRef.current = false; });
 
@@ -412,72 +410,61 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     setGeneratedBrief('');
     setRefineNote('');
     persistentStorage.removeItem('amin_judicial_draft_form');
-    persistentStorage.removeItem('amin_judicial_draft_result');
     persistentStorage.removeItem(draftResultStorageKey);
+    clearSavedDraftJobReference(userId, draftCaseFingerprint);
     persistentStorage.removeItem('amin_judicial_draft_docname');
-    try {
-      const storageUser = sanitizeDraftJobUserId(userId);
-      const jobKey = `amin_judicial_draft_job_id_${storageUser}`;
-      const legacyJobKey = `amin_judicial_draft_job_id_${String(userId || 'default')}`;
-      localStorage.removeItem(jobKey);
-      if (legacyJobKey !== jobKey) localStorage.removeItem(legacyJobKey);
-    } catch {}
+
     try { const prefix = `amin_legal_followup_draft_` + (String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')) + '_'; for (let i = localStorage.length - 1; i >= 0; i -= 1) { const key = localStorage.key(i); if (key && key.startsWith(prefix)) { localStorage.removeItem(key); localStorage.removeItem(`${key}_pending_job`); } } } catch {}
   };
 
   const [draftError, setDraftError] = useState<string>('');
 
-  // Recover an in-flight server-side job after refresh, app backgrounding, or reopening.
+  // Switching cases invalidates callbacks from the previous case and restores only
+  // the result saved under the new case/input fingerprint.
+  useEffect(() => {
+    if (generatedBriefFingerprint === draftCaseFingerprint) return;
+    resultOperationRef.current += 1;
+    setIsLoading(false);
+    setIsRefining(false);
+    setDraftError('');
+    setRefineNote('');
+    setGeneratedBrief(persistentStorage.getItem(draftResultStorageKey, ''));
+    setGeneratedBriefFingerprint(draftCaseFingerprint);
+  }, [draftCaseFingerprint, draftResultStorageKey, generatedBriefFingerprint]);
+
+  // Resume only when both the saved job and its payload belong to this case snapshot.
   useEffect(() => {
     let active = true;
-    const operationId = resultOperationRef.current;
-    let jobId = '';
-    const storageUser = sanitizeDraftJobUserId(userId);
-    const jobKey = `amin_judicial_draft_job_id_${storageUser}`;
-    const legacyJobKey = `amin_judicial_draft_job_id_${String(userId || 'default')}`;
-    try {
-      jobId = localStorage.getItem(jobKey) || '';
-      // Migrate an older unsanitized key only when the canonical key is absent.
-      if (!jobId && legacyJobKey !== jobKey) {
-        const legacyJobId = localStorage.getItem(legacyJobKey) || '';
-        if (legacyJobId) {
-          jobId = legacyJobId;
-          try {
-            localStorage.setItem(jobKey, legacyJobId);
-            localStorage.removeItem(legacyJobKey);
-          } catch {}
-        }
-      }
-    } catch {}
-    if (!jobId) return () => { active = false; };
+    const operationId = ++resultOperationRef.current;
+    const savedReference = getSavedDraftJobReference(userId, draftCaseFingerprint);
+    if (!savedReference?.jobId) return () => { active = false; };
     setIsLoading(true);
     setGenerationStage('drafting');
     setDraftError('');
-    void resumeDraftCounterBrief(jobId, (chunk) => {
-      if (active && operationId === resultOperationRef.current) {
-        const savedPartial = persistentStorage.getItem('amin_judicial_draft_result', '');
-        persistentStorage.setItem(
-          'amin_judicial_draft_result',
-          chunk.startsWith(savedPartial) ? chunk : savedPartial + chunk,
-        );
-        setGeneratedBrief((current) => {
-          if (!current) return chunk;
-          if (chunk.startsWith(current)) return chunk;
-          if (current.startsWith(chunk)) return current;
-          return current + chunk;
-        });
-      }
-    }, userId, {
+    const recoveryPayload = {
       ...formData,
       caseAnalysisContext: [
         formData.caseAnalysisContext || '',
         formData.caseContext ? JSON.stringify(formData.caseContext) : '',
       ].filter(Boolean).join('\\n\\n'),
-      _resumePartialText: persistentStorage.getItem('amin_judicial_draft_result', ''),
-    }, (stage) => { if (active && operationId === resultOperationRef.current) setGenerationStage(stage === 'reviewing' ? 'reviewing' : 'drafting'); }).then(async (result) => {
+      _draftCaseFingerprint: draftCaseFingerprint,
+    };
+    void resumeDraftCounterBrief(savedReference.jobId, (chunk) => {
+      if (active && operationId === resultOperationRef.current) {
+        const savedPartial = persistentStorage.getItem(draftResultStorageKey, '');
+        const next = chunk.startsWith(savedPartial) ? chunk : savedPartial + chunk;
+        persistentStorage.setItem(draftResultStorageKey, next);
+        setGeneratedBrief(next);
+        setGeneratedBriefFingerprint(draftCaseFingerprint);
+      }
+    }, userId, recoveryPayload,
+      (stage) => { if (active && operationId === resultOperationRef.current) setGenerationStage(stage === 'reviewing' ? 'reviewing' : 'drafting'); },
+      draftCaseFingerprint,
+    ).then((result) => {
       if (!active || operationId !== resultOperationRef.current) return;
       setGeneratedBrief(result);
-      persistentStorage.setItem('amin_judicial_draft_result', result);
+      setGeneratedBriefFingerprint(draftCaseFingerprint);
+      persistentStorage.setItem(draftResultStorageKey, result);
       setRefineNote('اكتملت مهمة الصياغة المحفوظة.');
     }).catch((err: any) => {
       if (active && operationId === resultOperationRef.current) setDraftError(err?.message || 'تعذر استعادة مهمة الصياغة المحفوظة.');
@@ -485,7 +472,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
       if (active && operationId === resultOperationRef.current) setIsLoading(false);
     });
     return () => { active = false; };
-  }, [userId]);
+  }, [userId, draftCaseFingerprint, caseSelectionRevision]);
 
 
   const generateDraft = async () => {
@@ -498,6 +485,8 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     resultCaseIdRef.current = formData.caseContext?.caseId || null;
     caseResultIdRef.current = formData.caseContext?.caseId ? `result-${formData.caseContext.caseId}-draft-${Date.now()}` : null;
     const operationId = ++resultOperationRef.current;
+    setGeneratedBriefFingerprint(draftCaseFingerprint);
+    persistentStorage.removeItem(draftResultStorageKey);
     setIsLoading(true);
     setGenerationStage('drafting');
     setRefineNote('');
@@ -551,14 +540,16 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
         userId,
       }, (chunk) => {
         if (operationId === resultOperationRef.current) {
-          const savedPartial = persistentStorage.getItem('amin_judicial_draft_result', '');
-          persistentStorage.setItem('amin_judicial_draft_result', savedPartial + chunk);
+          const savedPartial = persistentStorage.getItem(draftResultStorageKey, '');
+          persistentStorage.setItem(draftResultStorageKey, savedPartial + chunk);
+          setGeneratedBriefFingerprint(draftCaseFingerprint);
           setGeneratedBrief((current) => current + chunk);
         }
       }, (stage) => { if (operationId === resultOperationRef.current) setGenerationStage(stage === 'reviewing' ? 'reviewing' : 'drafting'); });
       if (aiText && operationId === resultOperationRef.current) {
         setGeneratedBrief(aiText);
-        persistentStorage.setItem('amin_judicial_draft_result', aiText);
+        setGeneratedBriefFingerprint(draftCaseFingerprint);
+        persistentStorage.setItem(draftResultStorageKey, aiText);
         setRefineNote('تمت العملية بنجاح.');
       }
     } catch (err: any) {
@@ -567,7 +558,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
       const rawMessage = String(err?.message || '');
       const looksLikeNetworkFailure = /failed to fetch|network request failed|networkerror|load failed|fetch failed/i.test(rawMessage);
       if (looksLikeNetworkFailure) {
-        const partialText = persistentStorage.getItem('amin_judicial_draft_result', '');
+        const partialText = persistentStorage.getItem(draftResultStorageKey, '');
         setDraftError(partialText
           ? 'انقطع الاتصال أثناء التوليد. تم الاحتفاظ بالجزء الذي وصل بالفعل؛ راجعه قبل إعادة المحاولة.'
           : 'انقطع الاتصال أثناء التوليد قبل وصول النتيجة. تحقق من الاتصال قبل إعادة المحاولة.');
@@ -623,7 +614,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
         const finalDocument = refinedOutput.document || refined;
         const finalOutput = combineLegalStrategyOutput(finalStrategy, finalDocument);
         setGeneratedBrief(finalOutput);
-        persistentStorage.setItem('amin_judicial_draft_result', finalOutput);
+        persistentStorage.setItem(draftResultStorageKey, finalOutput);
         const notes: Record<string, string> = {
           moreDecisive: 'تم تعزيز العبارات القضائية وجعل الصياغة أكثر حسماً.',
           addPrecedents: 'تم تدعيم المذكرة بأحدث مبادئ وأحكام محكمة النقض المصرية.',
@@ -1340,7 +1331,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
                     onChange={(e) => {
                       const updated = combineLegalStrategyOutput(legalStrategyRecommendation, e.target.value);
                       setGeneratedBrief(updated);
-                      persistentStorage.setItem('amin_judicial_draft_result', updated);
+                      persistentStorage.setItem(draftResultStorageKey, updated);
                     }}
                     className="w-full p-4 border border-amber-500/60 rounded-xl text-white bg-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500 font-sans"
                     style={{
@@ -1451,7 +1442,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
         generatedText={generatedDocument}
         isComplete={!isLoading && !isRefining}
       />}
-      {generatedBrief && <LegalFollowupChat taskType="draft" userId={userId} originalContext={JSON.stringify(formData)} result={generatedDocument} onResultChange={(nextResult) => { const updated = combineLegalStrategyOutput(legalStrategyRecommendation, nextResult); setGeneratedBrief(updated); persistentStorage.setItem('amin_judicial_draft_result', updated); }} />}
+      {generatedBrief && <LegalFollowupChat taskType="draft" userId={userId} originalContext={JSON.stringify(formData)} result={generatedDocument} onResultChange={(nextResult) => { const updated = combineLegalStrategyOutput(legalStrategyRecommendation, nextResult); setGeneratedBrief(updated); persistentStorage.setItem(draftResultStorageKey, updated); }} />}
     </div>
   );
 };
