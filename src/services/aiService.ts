@@ -867,7 +867,7 @@ export async function draftCounterBrief(params: { courtType?: string; circuit?: 
         ? params.judicialWorkType.trim()
         : params.briefType?.trim()
           ? params.briefType.trim()
-          : String(params.executionPacket?.documentType || params.caseContext?.selectedDocumentType || '').trim();
+          : String((params.draftingMode === 'deconstruction_execution' ? params.executionPacket?.documentType : '') || params.caseContext?.selectedDocumentType || '').trim();
 
   const isDeconstructionExecution = params.draftingMode === 'deconstruction_execution';
   const lawyerVaultContext = isDeconstructionExecution ? '' : getLawyerStyleContext({
