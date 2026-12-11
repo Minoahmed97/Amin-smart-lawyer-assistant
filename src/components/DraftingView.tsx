@@ -449,7 +449,9 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     setDraftError('');
     const recoveryExecutionPacket = formData.draftingMode === 'deconstruction_execution' && formData.executionPacket ? {
       ...formData.executionPacket,
-      documentType: String(formData.customJudicialWorkType || formData.judicialWorkType || formData.briefType || formData.executionPacket.documentType || '').trim(),
+      documentType: formData.judicialWorkType === '__custom__'
+        ? String(formData.customJudicialWorkType || '').trim()
+        : String(formData.customJudicialWorkType || formData.judicialWorkType || formData.briefType || formData.executionPacket.documentType || '').trim(),
       facts: formData.facts,
       defenses: formData.defenses,
       requests: formData.requests,
@@ -508,7 +510,16 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     }
 
     const isDeconstructionExecution = formData.draftingMode === 'deconstruction_execution';
-    if (isDeconstructionExecution && (!formData.executionPacket || !String(formData.executionPacket.executionPlan || '').trim())) {
+    const selectedExecutionDocumentType = isDeconstructionExecution
+      ? formData.judicialWorkType === '__custom__'
+        ? String(formData.customJudicialWorkType || '').trim()
+        : String(formData.customJudicialWorkType || formData.judicialWorkType || formData.briefType || formData.executionPacket?.documentType || '').trim()
+      : '';
+    if (isDeconstructionExecution && (
+      !formData.executionPacket ||
+      !String(formData.executionPacket.executionPlan || '').trim() ||
+      !selectedExecutionDocumentType
+    )) {
       setDraftError('حزمة التنفيذ المنقولة من التفنيد غير مكتملة. ارجع إلى التفنيد وأعد نقل الصياغة بعد اكتمال التقرير.');
       return;
     }
@@ -561,7 +572,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
       ].filter(Boolean).join('\n\n');
       const executionPacketForPrompt = isDeconstructionExecution && formData.executionPacket ? {
         ...formData.executionPacket,
-        documentType: String(formData.customJudicialWorkType || formData.judicialWorkType || formData.briefType || formData.executionPacket.documentType || '').trim(),
+        documentType: selectedExecutionDocumentType,
         facts: formData.facts,
         defenses: formData.defenses,
         requests: formData.requests,
