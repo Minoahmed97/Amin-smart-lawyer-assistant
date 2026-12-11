@@ -88,6 +88,8 @@ export interface DeconstructionTransferSections {
   facts: string;
   defenses: string;
   documentType: string;
+  requests: string;
+  executionPlan: string;
 }
 
 /**
@@ -100,6 +102,8 @@ export function splitDeconstructionTransferOutput(raw: string): DeconstructionTr
     'AMIN_TRANSFER_FACTS',
     'AMIN_TRANSFER_DEFENSES',
     'AMIN_TRANSFER_DOCUMENT_TYPE',
+    'AMIN_TRANSFER_REQUESTS',
+    'AMIN_TRANSFER_EXECUTION_PLAN',
   ];
   const values: Record<string, string> = {};
   let report = source;
@@ -126,5 +130,7 @@ export function splitDeconstructionTransferOutput(raw: string): DeconstructionTr
     facts: values.AMIN_TRANSFER_FACTS || '',
     defenses: values.AMIN_TRANSFER_DEFENSES || '',
     documentType: values.AMIN_TRANSFER_DOCUMENT_TYPE || '',
+    requests: values.AMIN_TRANSFER_REQUESTS || '',
+    executionPlan: values.AMIN_TRANSFER_EXECUTION_PLAN || '',
   };
 }
