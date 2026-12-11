@@ -490,7 +490,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     }
 
     const isDeconstructionExecution = formData.draftingMode === 'deconstruction_execution';
-    if (isDeconstructionExecution && (!formData.executionPacket || !formData.executionPacket.executionPlan.trim())) {
+    if (isDeconstructionExecution && (!formData.executionPacket || !String(formData.executionPacket.executionPlan || '').trim())) {
       setDraftError('حزمة التنفيذ المنقولة من التفنيد غير مكتملة. ارجع إلى التفنيد وأعد نقل الصياغة بعد اكتمال التقرير.');
       return;
     }
