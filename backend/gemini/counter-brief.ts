@@ -444,7 +444,9 @@ export default async function handler(req: any, res: any) {
     const draftingInstructionsContext = '';
     const draftingAnalysisDeadline = Date.now() + 270000;
 
-    const legalResearch = /(?:بحث\s+(?:قانوني|عن|في)|تحقق\s+(?:من|من صحة)|مصادر\s+(?:رسمية|موثوقة)|أحكام\s+(?:النقض|الإدارية العليا)|المحكمة\s+الإدارية\s+العليا|رقم\s+طعن|رقم\s+الطعن|مبدأ\s+قضائي|سابقة\s+قضائية|نص\s+المادة|المادة\s+رقم|قانون\s+رقم|آخر\s+تعديل|أحدث\s+تعديل)/i.test([facts, defenses, requests, customInstructions].filter(Boolean).join(' '));
+    // Drafting is intentionally independent from external legal research.
+    // Keep Google Search disabled here so research availability or failure can never gate document generation.
+    const legalResearch = false;
 
     const draftingOnlyInstruction = `[حدود مهمة الصياغة القانونية]
 هذه المهمة مخصصة لإنشاء نوع المستند القضائي المطلوب فقط. لا تنشئ تقرير تفنيد أو تقرير تحليل مستقل أو ملخصاً يحل محل المستند. استخدم التحليل السابق وأوجه الدفاع كمدخلات داخلية لتكوين المستند، ولا تُعد إخراجها في صورة تقرير منفصل.`;
