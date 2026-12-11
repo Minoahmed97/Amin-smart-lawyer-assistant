@@ -561,7 +561,6 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
 
       const aiText = await draftCounterBrief({
         ...formData,
-        caseContext: isDeconstructionExecution ? undefined : formData.caseContext,
         draftingMode: isDeconstructionExecution ? 'deconstruction_execution' : 'free',
         executionPacket: executionPacketForPrompt,
         caseAnalysisContext: caseAnalysisContextForPrompt,
