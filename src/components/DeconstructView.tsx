@@ -78,6 +78,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
   });
   const requestedRequestsCaseIdRef = useRef(caseContext?.caseId || '');
   const resultStorageKey = taskMode === 'reply' ? 'judicial_reply_result' : 'judicial_deconstruct_result';
+  const completionStorageKey = `${resultStorageKey}_complete`;
   const [analysisResult, setAnalysisResult] = useState<string>(() => {
     return persistentStorage.getItem(resultStorageKey, '');
   });
@@ -86,7 +87,10 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
   });
   const [selectedTemplate, setSelectedTemplate] = useState<StyleTemplate>(DEFAULT_STYLE_TEMPLATES[0]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
-  const [isDocumentComplete, setIsDocumentComplete] = useState<boolean>(false);
+  const [isDocumentComplete, setIsDocumentComplete] = useState<boolean>(() =>
+    persistentStorage.getItem(completionStorageKey, 'false') === 'true' &&
+    Boolean(persistentStorage.getItem(resultStorageKey, '').trim())
+  );
   const [isTransferring, setIsTransferring] = useState<boolean>(false);
   const [generationStage, setGenerationStage] = useState<'drafting' | 'reviewing'>('drafting');
   const [isUploadingDoc, setIsUploadingDoc] = useState<boolean>(false);
@@ -155,6 +159,9 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
   useEffect(() => {
     if (clearPersistenceRef.current) persistentStorage.removeItem(resultStorageKey); else persistentStorage.setItem(resultStorageKey, analysisResult);
   }, [analysisResult]);
+  useEffect(() => {
+    persistentStorage.setItem(completionStorageKey, isDocumentComplete ? 'true' : 'false');
+  }, [completionStorageKey, isDocumentComplete]);
   useEffect(() => {
     if (clearPersistenceRef.current) persistentStorage.removeItem('judicial_deconstruct_docname'); else persistentStorage.setItem('judicial_deconstruct_docname', uploadedDocName);
   }, [uploadedDocName]);
@@ -336,6 +343,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
         analysisContext: [legalStrategyRecommendation, analysisReport].filter(Boolean).join('\n\n'),
         sourceDocumentText: opponentBriefText,
       });
+      setIsTransferring(false);
       onSwitchTab('draft');
     } catch (err: any) {
       setDeconstructError(err?.message || 'تعذر نقل حزمة التنفيذ إلى شاشة الصياغة.');
