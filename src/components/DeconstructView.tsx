@@ -71,6 +71,9 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
   const [additionalFacts, setAdditionalFacts] = useState<string>(() => {
     return persistentStorage.getItem('judicial_deconstruct_addfacts', '');
   });
+  const [requestedRequests, setRequestedRequests] = useState<string>(() => {
+    return persistentStorage.getItem('judicial_deconstruct_requested_requests', caseContext?.requests || '');
+  });
   const resultStorageKey = taskMode === 'reply' ? 'judicial_reply_result' : 'judicial_deconstruct_result';
   const [analysisResult, setAnalysisResult] = useState<string>(() => {
     return persistentStorage.getItem(resultStorageKey, '');
@@ -134,6 +137,9 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
     if (clearPersistenceRef.current) persistentStorage.removeItem('judicial_deconstruct_addfacts'); else persistentStorage.setItem('judicial_deconstruct_addfacts', additionalFacts);
   }, [additionalFacts]);
   useEffect(() => {
+    if (clearPersistenceRef.current) persistentStorage.removeItem('judicial_deconstruct_requested_requests'); else persistentStorage.setItem('judicial_deconstruct_requested_requests', requestedRequests);
+  }, [requestedRequests]);
+  useEffect(() => {
     if (clearPersistenceRef.current) persistentStorage.removeItem(resultStorageKey); else persistentStorage.setItem(resultStorageKey, analysisResult);
   }, [analysisResult]);
   useEffect(() => {
@@ -153,6 +159,8 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
     setResponseWorkType('__smart__');
     setOurPosition('');
     setAdditionalFacts('');
+    setRequestedRequests('');
+    persistentStorage.removeItem('judicial_deconstruct_requested_requests');
     setAnalysisResult('');
     setUploadedDocName('');
     persistentStorage.removeItem('judicial_deconstruct_brief');
@@ -227,6 +235,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
         judicialWorkType: responseWorkType === '__smart__' ? '' : responseWorkType,
         ourPosition,
         additionalFacts,
+        requests: requestedRequests.trim() || caseContext?.requests || '',
         caseContext,
         userId,
       }, (chunk) => {
@@ -494,7 +503,11 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
                   <option value="مذكرة رد أو دفوع">مذكرة رد أو دفوع</option>
                   <option value="عريضة أو صحيفة دعوى">عريضة أو صحيفة دعوى</option>
                   <option value="صحيفة طعن">صحيفة طعن</option>
+                  <option value="صحيفة استئناف">صحيفة استئناف</option>
+                  <option value="صحيفة طعن بالنقض">صحيفة طعن بالنقض</option>
                   <option value="حافظة مستندات">حافظة مستندات</option>
+                  <option value="مرافعة شفوية">مرافعة شفوية أمام المحكمة</option>
+                  <option value="مرافعة جنائية شفوية">مرافعة جنائية شفوية</option>
                   <option value="إنذار">إنذار</option>
                   <option value="تعقيب">تعقيب</option>
                   <option value="إجراء أو مستند قانوني آخر">إجراء أو مستند قانوني آخر</option>
@@ -548,6 +561,22 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
                 placeholder="أي مستندات أو إيصالات سداد أو وقائع إضافية ترغب في استخدامها للدفاع..."
                 className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-white text-xs focus:outline-none focus:border-[#b45309]"
               ></textarea>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-amber-300 mb-1">
+                الطلبات التي تريد قصر المستند عليها (اختياري):
+              </label>
+              <textarea
+                rows={3}
+                value={requestedRequests}
+                onChange={(e) => setRequestedRequests(e.target.value)}
+                placeholder="اكتب طلباتك القضائية كما تريد تنفيذها. سينقلها التفنيد والصياغة حرفياً دون إضافة طلبات أخرى. اترك الحقل فارغاً ليحدد التفنيد الطلبات المناسبة."
+                className="w-full bg-slate-900 border border-amber-500/40 rounded-lg p-2.5 text-white text-xs leading-relaxed focus:outline-none focus:border-amber-400"
+              />
+              <p className="mt-1 text-[10px] text-slate-400">
+                عند إدخال طلباتك تكون هي المرجع الحصري. وعند تركها فارغة، يضع التفنيد طلباته المقترحة داخل خطة التنفيذ.
+              </p>
             </div>
 
             <div className="pt-1">
@@ -643,13 +672,36 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
                               : '',
                           ].filter(Boolean).join('\n\n');
                           const draftingBrief = transferSections.defenses || [
-                            '[شرح موضوع النزاع ونتيجة التفنيد والدفوع المقترحة — تُراجع على ضوء المستندات ولا تُنقل كوقائع مستقلة]:',
+                            '[شرح موضوع النزاع ونتيجة التفنيد والدفوع المقترحة — تعليمات تنفيذية مستخلصة من التفنيد]:',
+                            analysisReport,
+                          ].filter(Boolean).join('\n\n');
+                          const explicitRequests = requestedRequests.trim() || caseContext?.requests?.trim() || '';
+                          const transferredRequests = explicitRequests || transferSections.requests || '';
+                          const executionPlan = transferSections.executionPlan || [
+                            legalStrategyRecommendation,
+                            '[تقرير التفنيد الكامل — مرجع الخطة التنفيذية]',
                             analysisReport,
                           ].filter(Boolean).join('\n\n');
                           onTransferToDrafting({
                             facts: extractedFacts,
                             defenses: draftingBrief,
                             documentType: selectedResponseType,
+                            requests: transferredRequests,
+                            requestsMode: explicitRequests ? 'lawyer_defined' : 'deconstruction_recommended',
+                            executionPlan,
+                            caseMetadata: {
+                              caseTitle: caseContext?.caseTitle || '',
+                              courtType: courtType || caseContext?.court || '',
+                              circuit: caseContext?.circuit || '',
+                              caseNumber: caseContext?.caseNumber || '',
+                              clientName: caseContext?.clientName || '',
+                              clientRole: caseContext?.clientRole || '',
+                              opponentName: caseContext?.opponentName || '',
+                              sessionDate: caseContext?.sessionDate || '',
+                              caseNature: caseNature || caseContext?.caseNature || '',
+                              proceduralStage: caseContext?.proceduralStage || '',
+                              clientGoals: caseContext?.clientGoals || '',
+                            },
                             caseNature,
                             analysisContext: [legalStrategyRecommendation, analysisReport].filter(Boolean).join('\n\n'),
                             sourceDocumentText: opponentBriefText,
