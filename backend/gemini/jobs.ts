@@ -1025,7 +1025,8 @@ async function processJob(jobId: string, userId: string, token: string, taskType
     if (fakeRes.statusCode >= 400 || streamError || !fullText.trim()) {
       const error = streamError || `تعذر إكمال المهمة (HTTP ${fakeRes.statusCode}).`;
       phase = 'persist-handler-failure';
-      if (taskType === 'counter-brief' && !reviewFailed && await retryDeadlineDraftingJob(jobId, userId, payload, fullText, error)) return;\n      if (taskType === 'deconstruct' && !reviewFailed && await retryTransientDeconstructJob(jobId, userId, payload, fullText, error)) return;
+      if (taskType === 'counter-brief' && !reviewFailed && await retryDeadlineDraftingJob(jobId, userId, payload, fullText, error)) return;
+      if (taskType === 'deconstruct' && !reviewFailed && await retryTransientDeconstructJob(jobId, userId, payload, fullText, error)) return;
       console.error('AI job handler returned failure:', JSON.stringify({ jobId, taskType, phase, statusCode: fakeRes.statusCode, error: safeDiagnosticMessage(error), hasPartialResult: Boolean(fullText.trim()) }));
       if (taskType === 'ocr') {
         if (await retryTransientOcrJob(jobId, userId, payload, fullText, error)) return;
@@ -1063,7 +1064,8 @@ async function processJob(jobId: string, userId: string, token: string, taskType
     console.error('AI job processing failed:', JSON.stringify({ jobId, taskType, phase, error: safeDiagnosticMessage(message), hasPartialResult: Boolean(fullText.trim()) }));
     try {
       phase = 'persist-caught-failure';
-      if (taskType === 'counter-brief' && await retryDeadlineDraftingJob(jobId, userId, payload, fullText, message)) return;\n      if (taskType === 'deconstruct' && await retryTransientDeconstructJob(jobId, userId, payload, fullText, message)) return;
+      if (taskType === 'counter-brief' && await retryDeadlineDraftingJob(jobId, userId, payload, fullText, message)) return;
+      if (taskType === 'deconstruct' && await retryTransientDeconstructJob(jobId, userId, payload, fullText, message)) return;
       if (taskType === 'ocr') {
         if (await retryTransientOcrJob(jobId, userId, payload, fullText, message)) return;
         const finalized = await finalizeOcrJob(jobId, userId, {
