@@ -220,6 +220,19 @@ function safePayload(input: any, taskType: string) {
     }
   }
 
+  // The deconstruction handoff is the only counter-brief path that carries
+  // a structured execution packet. Persist that object as JSON so the worker
+  // and counter-brief handler can validate and consume the complete packet.
+  if (
+    taskType === 'counter-brief' &&
+    input?.draftingMode === 'deconstruction_execution' &&
+    input?.executionPacket &&
+    typeof input.executionPacket === 'object' &&
+    !Array.isArray(input.executionPacket)
+  ) {
+    payload.executionPacket = JSON.stringify(input.executionPacket);
+  }
+
   if (taskType === 'legal-chat') {
     const chatType = String(input?.taskType || '');
     if (!['deconstruct', 'qualify', 'draft'].includes(chatType)) {
