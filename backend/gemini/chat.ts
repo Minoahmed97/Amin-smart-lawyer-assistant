@@ -89,11 +89,48 @@ export default async function handler(req: any, res: any) {
 
     if (isDocumentEditIntent) {
 
-      /* * تعديل موضعي: * لا نطلب إعادة توليد المستند بالكامل. * النموذج يحدد النص الأصلي والنص البديل فقط. */
+      /*
+       * Section-aware editing:
+       * allow one or more complete sections to be revised while preserving
+       * every part of the document outside the exact section replacements.
+       */
+      const editPrompt = `أنت محرر مستندات قانونية مصرية تعمل بناءً على تعليمات المحامي.
+[طلب المحامي]
+${latestUserMessage}
 
-      const editPrompt = `أنت محرر مستندات قانونية مصرية. المطلوب تنفيذ تعديل موضعي على المستند التالي. [طلب المحامي] ${latestUserMessage} [المستند الحالي] ${result} تعليمات إلزامية: 1. حدد النص الموجود فعلياً في المستند الذي يجب تغييره. 2. أرجع النص القديم حرفياً دون إعادة صياغته. 3. أرجع النص البديل المطلوب فقط. 4. لا تعيد كتابة المستند بالكامل. 5. لا تعدل أي فقرة أخرى. 6. لا تختلق وقائع أو أسماء أو مواد قانونية. 7. إذا كان التعديل غير واضح أو لا يمكن تحديد موضعه بدقة، أرجع status بقيمة unclear. 8. إذا كان المطلوب إضافة نص جديد، حدد نصاً موجوداً يتم إدراج الإضافة بعده. 9. لا تختصر النص القديم ولا تستخدم علامات الحذف بدلاً منه. 10. اختر موضعاً فريداً لا يتكرر داخل المستند. 11. إذا كان الطلب يتطلب تعديلات متعددة أو إعادة صياغة شاملة لا يمكن تمثيلها باستبدال موضعي واحد، أرجع unclear. أرجع JSON صالحاً فقط بهذا الشكل: { "status": "ok", "oldText": "النص الأصلي المطابق حرفياً", "newText": "النص البديل" } في حالة الإضافة، اجعل newText يحتوي على النص الأصلي المحدد ثم الإضافة المطلوبة بعده. في حالة عدم وضوح الطلب: { "status": "unclear", "oldText": "", "newText": "" } ممنوع إضافة أي شرح خارج JSON.`;
+[المستند الحالي]
+${result}
 
-      // طلب قصير مخصص للتعديل بدلاً من مولد المستندات الطويلة
+المطلوب:
+1. افهم هل المحامي يطلب تعديل جملة، فقرة، قسم كامل (مثل الوقائع أو الدفاع أو الطلبات)، أم أكثر من قسم.
+2. لا تشترط أن يحدد المحامي جملة حرفية. إذا سمّى قسمًا أو وصفه بوضوح، فتعامل مع القسم كاملًا كوحدة تعديل.
+3. عند طلب تعديل قسم كامل: اجعل oldText هو النص الكامل الموجود حاليًا لذلك القسم، من عنوانه إن وجد وحتى بداية القسم التالي، مطابقًا حرفيًا للمستند. واجعل newText هو القسم بعد تنفيذ تعليمات المحامي.
+4. عند طلب تعديل أكثر من قسم: أخرج عملية مستقلة لكل قسم، مع الحفاظ على ترتيب الأقسام ومحتواها القانوني غير المطلوب تغييره.
+5. إذا طلب المحامي الإحالة إلى صحيفة الدعوى بدل إعادة سرد الوقائع، فنفذ ذلك في قسم الوقائع بصياغة إحالة قانونية مناسبة، ولا تطلب منه تحديد جملة بعينها.
+6. لا تغيّر أي قسم لم يطلب المحامي تعديله. لا تعِد كتابة المستند كاملًا.
+7. حافظ على الوقائع والأسماء والتواريخ والطلبات والدفوع والأسانيد كما هي ما لم يطلب المحامي تعديلها صراحة.
+8. لا تختلق وقائع أو مستندات أو مواد قانونية أو أحكامًا.
+9. إذا كان القسم المطلوب غير موجود أو تعذر تمييز حدوده بدقة، أرجع status بقيمة unclear واشرح السبب في reason بالعربية.
+10. أخرج JSON صالحًا فقط، دون Markdown أو شرح خارجه، بهذا الشكل:
+{
+  "status": "ok",
+  "edits": [
+    {
+      "section": "اسم القسم",
+      "oldText": "النص الكامل المطابق حرفيًا للقسم قبل التعديل",
+      "newText": "النص الكامل للقسم بعد التعديل"
+    }
+  ],
+  "reason": ""
+}
+وفي حالة تعذر التنفيذ:
+{
+  "status": "unclear",
+  "edits": [],
+  "reason": "سبب محدد ومفهوم"
+}
+يجب أن تحتوي edits على عملية واحدة أو أكثر. ممنوع استخدام علامات الحذف بدل النص الكامل. `;
+
       const editResponse = await executeWithKeyRotation(
         async (ai, key, model) => {
           const response = await ai.models.generateContent({
@@ -101,7 +138,7 @@ export default async function handler(req: any, res: any) {
             contents: editPrompt,
             config: {
               temperature: 0.1,
-              maxOutputTokens: 8192,
+              maxOutputTokens: 16384,
               responseMimeType: 'application/json'
             }
           });
@@ -110,83 +147,88 @@ export default async function handler(req: any, res: any) {
             ? response.text.trim()
             : '';
 
-          if (!text) {
-            throw new Error('لم يصل رد صالح لتنفيذ التعديل.');
-          }
-
+          if (!text) throw new Error('لم يصل رد صالح لتنفيذ التعديل.');
           return text;
         }
       );
 
       let editData: any;
-
       try {
         const cleanJson = String(editResponse)
           .replace(/^```(?:json)?\s*/i, '')
           .replace(/\s*```$/, '')
           .trim();
-
         editData = JSON.parse(cleanJson);
-
       } catch {
-        throw new Error('تعذر قراءة التعديل المطلوب. حاول توضيح الجزء المراد تغييره.');
+        throw new Error('تعذر قراءة خطة التعديل. حاول إعادة صياغة التعليمات.');
       }
 
-      if (
-        !editData ||
-        editData.status !== 'ok' ||
-        typeof editData.oldText !== 'string' ||
-        typeof editData.newText !== 'string' ||
-        !editData.oldText.length
-      ) {
+      if (!editData || editData.status !== 'ok' || !Array.isArray(editData.edits) || !editData.edits.length) {
         return res.status(422).json({
-          error: 'لم أتمكن من تحديد موضع التعديل بدقة. حدد الجملة أو الفقرة المطلوب تعديلها.',
+          error: editData?.reason || 'لم أتمكن من تحديد القسم المطلوب تعديله داخل المستند.',
           updatedResult: null
         });
       }
 
-      const oldText = editData.oldText;
-      const newText = editData.newText;
+      const edits = editData.edits.map((edit: any) => ({
+        section: typeof edit?.section === 'string' ? edit.section : '',
+        oldText: typeof edit?.oldText === 'string' ? edit.oldText : '',
+        newText: typeof edit?.newText === 'string' ? edit.newText : ''
+      }));
 
-      // التحقق من وجود النص الأصلي فعلياً
-      const firstIndex = result.indexOf(oldText);
-
-      if (firstIndex === -1) {
+      if (edits.some((edit: any) => !edit.oldText.trim() || !edit.newText.trim())) {
         return res.status(422).json({
-          error: 'تعذر العثور على النص المطلوب تعديله داخل النتيجة الأصلية.',
+          error: 'خطة التعديل غير مكتملة؛ لم يصل النص الكامل للقسم القديم والجديد.',
           updatedResult: null
         });
       }
 
-      // منع تعديل موضع خاطئ إذا تكرر النص
-      const secondIndex = result.indexOf(
-        oldText,
-        firstIndex + oldText.length
-      );
+      // Validate every exact source section before changing anything.
+      const locatedEdits = edits.map((edit: any) => {
+        const firstIndex = result.indexOf(edit.oldText);
+        if (firstIndex < 0) return { ...edit, firstIndex, invalid: 'missing' };
+        if (result.indexOf(edit.oldText, firstIndex + edit.oldText.length) >= 0) {
+          return { ...edit, firstIndex, invalid: 'duplicate' };
+        }
+        return { ...edit, firstIndex, lastIndex: firstIndex + edit.oldText.length };
+      });
 
-      if (secondIndex !== -1) {
+      const invalidEdit = locatedEdits.find((edit: any) => edit.invalid);
+      if (invalidEdit) {
         return res.status(422).json({
-          error: 'النص المطلوب تعديله متكرر داخل المستند. يرجى تحديد الفقرة المقصودة بدقة.',
+          error: invalidEdit.invalid === 'duplicate'
+            ? `تعذر تحديد قسم «${invalidEdit.section || 'المطلوب'}» لأنه يتكرر بالنص نفسه داخل المستند.`
+            : `تعذر العثور على النص الكامل لقسم «${invalidEdit.section || 'المطلوب'}» مطابقًا للمستند الحالي. لم يتم تطبيق أي تعديل.`,
           updatedResult: null
         });
       }
 
-      // تنفيذ الاستبدال مع الحفاظ على باقي المستند حرفياً
-      const modifiedDocument =
-        result.slice(0, firstIndex) +
-        newText +
-        result.slice(firstIndex + oldText.length);
-
-      if (!modifiedDocument.trim()) {
-        throw new Error('لا يمكن استبدال المستند بنتيجة فارغة.');
+      const orderedEdits = [...locatedEdits].sort((a: any, b: any) => a.firstIndex - b.firstIndex);
+      for (let i = 1; i < orderedEdits.length; i += 1) {
+        if (orderedEdits[i].firstIndex < orderedEdits[i - 1].lastIndex) {
+          return res.status(422).json({
+            error: 'تداخلت الأقسام المحددة للتعديل. لم يتم تطبيق أي تعديل حفاظًا على المستند.',
+            updatedResult: null
+          });
+        }
       }
 
+      // Apply from end to start so earlier offsets remain valid.
+      let modifiedDocument = result;
+      for (const edit of [...orderedEdits].reverse()) {
+        modifiedDocument =
+          modifiedDocument.slice(0, edit.firstIndex) +
+          edit.newText +
+          modifiedDocument.slice(edit.lastIndex);
+      }
+
+      if (!modifiedDocument.trim()) throw new Error('لا يمكن استبدال المستند بنتيجة فارغة.');
       if (modifiedDocument === result) {
         answer = 'النص المطلوب موجود بالفعل ولا يحتاج إلى تعديل.';
         updatedResult = null;
       } else {
         updatedResult = modifiedDocument;
-        answer = 'تم تنفيذ التعديل المطلوب على النتيجة.';
+        answer = `تم تنفيذ التعديل المطلوب على ${edits.length === 1 ? 'القسم المحدد' : `الأقسام المحددة (${edits.length})`}، مع الحفاظ على بقية المستند دون تغيير.`;
       }
 
     } else {
