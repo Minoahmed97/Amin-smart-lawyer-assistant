@@ -89,8 +89,12 @@ export function getDraftCaseFingerprint(input: any): string {
     opponentName: String(input?.opponentName || context?.opponentName || ''),
     workType: String(input?.customJudicialWorkType || input?.judicialWorkType || input?.briefType || context?.selectedDocumentType || ''),
     facts: String(input?.facts || ''),
-    defenses: String(input?.defenses || context?.defenses || ''),
-    requests: String(input?.requests || context?.requests || ''),
+    defenses: String(input?.draftingMode === 'deconstruction_execution'
+      ? input?.defenses ?? ''
+      : input?.defenses || context?.defenses || ''),
+    requests: String(input?.draftingMode === 'deconstruction_execution'
+      ? input?.requests ?? ''
+      : input?.requests || context?.requests || ''),
     customInstructions: String(input?.customInstructions || ''),
     ...(input?.draftingMode === 'deconstruction_execution' ? {
       draftingMode: 'deconstruction_execution',
