@@ -780,15 +780,15 @@ async function retryTransientDeconstructJob(
   const status = Number(
     (error as any)?.statusCode ||
     (error as any)?.status ||
-    (message.match(/"(?:code|status)"\\s*:\\s*(\\d{3})/i) || [])[1] ||
-    (message.match(/(?:HTTP|statusCode|code)[^0-9]{0,8}(408|425|429|500|502|503|504)\\b/i) || [])[1] ||
+    (message.match(/"(?:code|status)"\s*:\s*(\d{3})/i) || [])[1] ||
+    (message.match(/(?:HTTP|statusCode|code)[^0-9]{0,8}(408|425|429|500|502|503|504)\b/i) || [])[1] ||
     0
   );
 
   // A 429 response can mean exhausted quota; do not retry it as a transient outage.
   if (status === 429) return false;
   const transientStatus = [408, 425, 503, 504].includes(status);
-  const transientMessage = /AbortError|operation was aborted|\\baborted\\b|deadline.?exceeded|deadline expired|انتهى الوقت المتاح|timed?\\s*out|high demand|service unavailable|temporarily unavailable|fetch failed|econnreset|socket hang up|network error/i.test(message);
+  const transientMessage = /AbortError|operation was aborted|\baborted\b|deadline.?exceeded|deadline expired|انتهى الوقت المتاح|timed?\s*out|high demand|service unavailable|temporarily unavailable|fetch failed|econnreset|socket hang up|network error/i.test(message);
   if (!transientStatus && !transientMessage) return false;
 
   // Read the latest persisted payload before requeueing; never replace newer job data
