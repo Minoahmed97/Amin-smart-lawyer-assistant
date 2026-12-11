@@ -23,6 +23,29 @@ export interface LegalCaseResult {
   updatedAt: string;
 }
 
+export interface DeconstructionExecutionPacket {
+  source: 'deconstruction';
+  documentType: string;
+  facts: string;
+  defenses: string;
+  requests: string;
+  requestsMode: 'lawyer_defined' | 'deconstruction_recommended';
+  executionPlan: string;
+  caseMetadata: {
+    caseTitle?: string;
+    courtType?: string;
+    circuit?: string;
+    caseNumber?: string;
+    clientName?: string;
+    clientRole?: string;
+    opponentName?: string;
+    sessionDate?: string;
+    caseNature?: string;
+    proceduralStage?: string;
+    clientGoals?: string;
+  };
+}
+
 export interface DeconstructionDraftingTransfer {
   /** وقائع مستخلصة من التقرير، مع التمييز بين الثابت وادعاءات الخصم. */
   facts: string;
@@ -30,6 +53,12 @@ export interface DeconstructionDraftingTransfer {
   defenses: string;
   /** نوع المستند القضائي الذي انتهى إليه التفنيد أو اختاره المحامي. */
   documentType: string;
+  /** الطلبات الحرفية للمحامي أو الطلبات التي أوصى بها التفنيد عند عدم تحديده لها. */
+  requests?: string;
+  requestsMode?: 'lawyer_defined' | 'deconstruction_recommended';
+  /** الخطة التنفيذية الكاملة التي أعدها التفنيد للصائغ. */
+  executionPlan?: string;
+  caseMetadata?: DeconstructionExecutionPacket['caseMetadata'];
   caseNature?: string;
   analysisContext?: string;
   sourceDocumentText?: string;
@@ -89,6 +118,9 @@ export interface DraftingFormData {
   requests: string;
   customInstructions?: string;
   caseAnalysisContext?: string;
+  /** Free drafting keeps the case-analysis workflow; deconstruction mode executes its sealed handoff packet. */
+  draftingMode?: 'free' | 'deconstruction_execution';
+  executionPacket?: DeconstructionExecutionPacket;
   caseContext?: LegalCaseContext;
   exemplarBrief?: string;
   useFewShot?: boolean;
