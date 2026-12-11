@@ -72,8 +72,11 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
     return persistentStorage.getItem('judicial_deconstruct_addfacts', '');
   });
   const [requestedRequests, setRequestedRequests] = useState<string>(() => {
-    return persistentStorage.getItem('judicial_deconstruct_requested_requests', caseContext?.requests || '');
+    return caseContext?.caseId
+      ? caseContext.requests || ''
+      : persistentStorage.getItem('judicial_deconstruct_requested_requests', '');
   });
+  const requestedRequestsCaseIdRef = useRef(caseContext?.caseId || '');
   const resultStorageKey = taskMode === 'reply' ? 'judicial_reply_result' : 'judicial_deconstruct_result';
   const [analysisResult, setAnalysisResult] = useState<string>(() => {
     return persistentStorage.getItem(resultStorageKey, '');
@@ -136,6 +139,14 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
   useEffect(() => {
     if (clearPersistenceRef.current) persistentStorage.removeItem('judicial_deconstruct_addfacts'); else persistentStorage.setItem('judicial_deconstruct_addfacts', additionalFacts);
   }, [additionalFacts]);
+  useEffect(() => {
+    const nextCaseId = caseContext?.caseId || '';
+    if (requestedRequestsCaseIdRef.current === nextCaseId) return;
+    requestedRequestsCaseIdRef.current = nextCaseId;
+    // Do not carry one case's explicit court requests into another case.
+    setRequestedRequests(caseContext?.requests || '');
+  }, [caseContext?.caseId]);
+
   useEffect(() => {
     if (clearPersistenceRef.current) persistentStorage.removeItem('judicial_deconstruct_requested_requests'); else persistentStorage.setItem('judicial_deconstruct_requested_requests', requestedRequests);
   }, [requestedRequests]);
