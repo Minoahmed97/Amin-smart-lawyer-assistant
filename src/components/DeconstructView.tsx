@@ -246,7 +246,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
         judicialWorkType: responseWorkType === '__smart__' ? '' : responseWorkType,
         ourPosition,
         additionalFacts,
-        requests: requestedRequests.trim() || caseContext?.requests || '',
+        requests: requestedRequests.trim(),
         caseContext,
         userId,
       }, (chunk) => {
@@ -676,7 +676,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
                             responseWorkType && responseWorkType !== '__smart__'
                               ? responseWorkType
                               : transferSections.documentType || '';
-                          const explicitRequests = requestedRequests.trim() || caseContext?.requests?.trim() || '';
+                          const explicitRequests = requestedRequests.trim();
                           const transferredRequests = explicitRequests || transferSections.requests || '';
                           const missingHandoffParts = [
                             !transferSections.facts.trim() ? 'الوقائع المستخلصة' : '',
