@@ -46,6 +46,56 @@ import { combineLegalStrategyOutput, splitLegalStrategyOutput } from '../utils/l
 const sanitizeDraftJobUserId = (value: string | null | undefined): string =>
   String(value || 'default').replace(/[^a-zA-Z0-9_-]/g, '_');
 
+/**
+ * Keep follow-up chat context useful without resending the full case vault,
+ * uploaded materials, and prior result history on every message.
+ * The current generated document is sent separately as the chat "result".
+ */
+const buildDraftChatContext = (data: DraftingFormData): string => {
+  const shortText = (value: unknown, max = 12000): string =>
+    typeof value === 'string' ? value.slice(0, max) : '';
+  const packet = data.draftingMode === 'deconstruction_execution' && data.executionPacket
+    ? {
+        source: data.executionPacket.source,
+        documentType: shortText(data.executionPacket.documentType, 500),
+        facts: shortText(data.executionPacket.facts, 14000),
+        defenses: shortText(data.executionPacket.defenses, 14000),
+        requests: shortText(data.executionPacket.requests, 8000),
+        requestsMode: data.executionPacket.requestsMode,
+        executionPlan: shortText(data.executionPacket.executionPlan, 16000),
+        caseMetadata: data.executionPacket.caseMetadata,
+      }
+    : undefined;
+
+  const context = {
+    draftingMode: data.draftingMode || 'free',
+    documentType: shortText(data.judicialWorkType || data.briefType || data.customJudicialWorkType, 500),
+    caseTitle: shortText(data.caseTitle, 1000),
+    courtType: shortText(data.courtType, 500),
+    circuit: shortText(data.circuit, 500),
+    caseNumber: shortText(data.caseNumber, 500),
+    clientName: shortText(data.clientName, 1000),
+    clientRole: shortText(data.clientRole, 300),
+    opponentName: shortText(data.opponentName, 1000),
+    sessionDate: shortText(data.sessionDate, 300),
+    facts: packet ? undefined : shortText(data.facts, 14000),
+    defenses: packet ? undefined : shortText(data.defenses, 14000),
+    requests: packet ? undefined : shortText(data.requests, 8000),
+    customInstructions: packet ? undefined : shortText(data.customInstructions, 8000),
+    caseAnalysisContext: packet ? undefined : shortText(data.caseAnalysisContext, 18000),
+    executionPacket: packet,
+    // Deliberately omit caseContext.materials, results, and priorAnalysis:
+    // the current document is supplied separately and raw attachments are not
+    // needed to answer follow-up questions about that document.
+    caseStage: shortText(data.caseContext?.proceduralStage, 1000),
+    clientGoals: shortText(data.caseContext?.clientGoals, 3000),
+    verificationNotes: Array.isArray(data.caseContext?.verificationNotes)
+      ? data.caseContext.verificationNotes.slice(0, 12).map((note) => shortText(note, 1000))
+      : [],
+  };
+  return JSON.stringify(context);
+};
+
 interface DraftingViewProps {
   initialFormData?: Partial<DraftingFormData>;
   userId: string;
@@ -1529,7 +1579,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
         generatedText={generatedDocument}
         isComplete={!isLoading && !isRefining}
       />}
-      {generatedBrief && <LegalFollowupChat taskType="draft" userId={userId} originalContext={JSON.stringify(formData)} result={generatedDocument} onResultChange={(nextResult) => { const updated = combineLegalStrategyOutput(legalStrategyRecommendation, nextResult); setGeneratedBrief(updated); persistentStorage.setItem(draftResultStorageKey, updated); }} />}
+      {generatedBrief && <LegalFollowupChat taskType="draft" userId={userId} originalContext={buildDraftChatContext(formData)} result={generatedDocument} onResultChange={(nextResult) => { const updated = combineLegalStrategyOutput(legalStrategyRecommendation, nextResult); setGeneratedBrief(updated); persistentStorage.setItem(draftResultStorageKey, updated); }} />}
     </div>
   );
 };
