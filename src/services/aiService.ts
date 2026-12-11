@@ -92,8 +92,10 @@ export function getDraftCaseFingerprint(input: any): string {
     defenses: String(input?.defenses || context?.defenses || ''),
     requests: String(input?.requests || context?.requests || ''),
     customInstructions: String(input?.customInstructions || ''),
-    draftingMode: String(input?.draftingMode || 'free'),
-    executionPacket: input?.executionPacket ? JSON.stringify(input.executionPacket) : '',
+    ...(input?.draftingMode === 'deconstruction_execution' ? {
+      draftingMode: 'deconstruction_execution',
+      executionPacket: input?.executionPacket ? JSON.stringify(input.executionPacket) : '',
+    } : {}),
     materials,
   });
   let hashA = 0x811c9dc5;
@@ -861,7 +863,7 @@ export async function draftCounterBrief(params: { courtType?: string; circuit?: 
         ? params.judicialWorkType.trim()
         : params.briefType?.trim()
           ? params.briefType.trim()
-          : String(params.caseContext?.selectedDocumentType || '').trim();
+          : String(params.executionPacket?.documentType || params.caseContext?.selectedDocumentType || '').trim();
 
   const isDeconstructionExecution = params.draftingMode === 'deconstruction_execution';
   const lawyerVaultContext = isDeconstructionExecution ? '' : getLawyerStyleContext({
