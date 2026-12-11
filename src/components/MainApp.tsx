@@ -351,116 +351,117 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
   };
 
   const handleTransferFromDeconstruct = (transfer: DeconstructionDraftingTransfer) => {
-    const lockedCaseNature = transfer.caseNature?.trim() || '';
+    const metadata = transfer.caseMetadata || {};
+    const lockedCaseNature = transfer.caseNature?.trim() || metadata.caseNature?.trim() || '';
     const selectedResponseType = transfer.documentType?.trim() || '';
-    const extractedFacts = transfer.facts?.trim() || [
-      '[لم يتوافر حقل مستقل للوقائع المستخلصة؛ النص التالي مصدر أصلي يتضمن ادعاءات الخصم ويجب التحقق منه ولا يعد كله وقائع ثابتة]',
-      transfer.sourceDocumentText?.trim() || '',
-    ].filter(Boolean).join('\n\n');
-    const draftingDefenses = transfer.defenses?.trim() || transfer.analysisContext?.trim() || '';
-    const transferInstruction = [
-      'هذه المهمة انتقلت من التفنيد إلى الصياغة بعد فحص المستندات.',
-      lockedCaseNature
-        ? 'طبيعة النزاع التي حددها التفنيد: "' + lockedCaseNature + '". حافظ عليها ولا تستبدلها بنوع دعوى آخر دون توجيه صريح.'
-        : 'طبيعة النزاع غير محسومة صراحةً؛ استخلصها بحذر من الوقائع ولا تفترض غير الثابت.',
-      selectedResponseType
-        ? 'نوع المستند القضائي المطلوب حصراً: "' + selectedResponseType + '". أنشئ هذا النوع بذاته ولا تستبدله بنوع آخر.'
-        : 'لم يتحدد نوع المستند في حقل النقل؛ راجع نتيجة التفنيد في أوجه الدفاع وحدد النوع الملائم، ولا تفترض تلقائياً أنها مذكرة دفاع.',
-      'استخدم الوقائع في حقل الوقائع، واستخدم شرح النزاع والدفوع المقترحة في حقل أوجه الدفاع.',
-      'مهمة الصياغة هي إنشاء المستند القضائي المطلوب فقط؛ لا تنشئ تقرير تفنيد أو تقرير تحليل أو تعِد إخراج تقرير التفنيد داخل المستند.',
-      'افصل دائماً بين طبيعة الدعوى ونوع المستند المطلوب صياغته.',
-    ].join('\n');
-
+    const extractedFacts = transfer.facts?.trim() || '';
+    const draftingDefenses = transfer.defenses?.trim() || '';
+    const transferredRequests = transfer.requests?.trim() || '';
+    const requestsMode = transfer.requestsMode || (transferredRequests ? 'lawyer_defined' : 'deconstruction_recommended');
+    const executionPlan = transfer.executionPlan?.trim() || transfer.analysisContext?.trim() || '';
     const capturedAt = new Date().toISOString();
     const existingCase = activeCaseId && draftingData.caseContext?.caseId === activeCaseId ? draftingData.caseContext : null;
     const caseContext: LegalCaseContext = {
       schemaVersion: 1,
       caseId: existingCase?.caseId || createCaseId(),
-      caseTitle: existingCase?.caseTitle || '',
+      caseTitle: metadata.caseTitle?.trim() || existingCase?.caseTitle || '',
       updatedAt: capturedAt,
-      court: existingCase?.court || '',
-      circuit: existingCase?.circuit || '',
-      caseNumber: existingCase?.caseNumber || '',
-      clientName: existingCase?.clientName || '',
-      clientRole: existingCase?.clientRole || '',
-      opponentName: existingCase?.opponentName || '',
+      court: metadata.courtType?.trim() || existingCase?.court || '',
+      circuit: metadata.circuit?.trim() || existingCase?.circuit || '',
+      caseNumber: metadata.caseNumber?.trim() || existingCase?.caseNumber || '',
+      clientName: metadata.clientName?.trim() || existingCase?.clientName || '',
+      clientRole: metadata.clientRole?.trim() || existingCase?.clientRole || '',
+      opponentName: metadata.opponentName?.trim() || existingCase?.opponentName || '',
       caseNature: lockedCaseNature || existingCase?.caseNature || '',
       selectedDocumentType: selectedResponseType || existingCase?.selectedDocumentType || '',
-      sessionDate: existingCase?.sessionDate || '',
-      defenses: draftingDefenses || existingCase?.defenses || '',
-      requests: existingCase?.requests || '',
-      proceduralStage: existingCase?.proceduralStage || '',
+      sessionDate: metadata.sessionDate?.trim() || existingCase?.sessionDate || '',
+      defenses: draftingDefenses,
+      requests: transferredRequests,
+      proceduralStage: metadata.proceduralStage?.trim() || existingCase?.proceduralStage || '',
       proceduralStageSource: existingCase?.proceduralStageSource || 'not_provided',
-      clientGoals: existingCase?.clientGoals || '',
+      clientGoals: metadata.clientGoals?.trim() || existingCase?.clientGoals || '',
       results: existingCase?.results || [],
       materials: [
         ...(existingCase?.materials || []),
         ...(transfer.sourceDocumentText?.trim() ? [{
           id: 'material-opponent-' + Date.now(),
-          kind: 'opponent_pleading',
+          kind: 'opponent_pleading' as const,
           title: 'المستند الأصلي المقدم للفحص في مرحلة التفنيد',
           content: transfer.sourceDocumentText.trim(),
-          sourceView: 'deconstruction',
+          sourceView: 'deconstruction' as const,
           capturedAt,
         }] : []),
-        ...(extractedFacts.trim() ? [{
+        ...(extractedFacts ? [{
           id: 'material-facts-' + Date.now(),
-          kind: 'case_facts',
+          kind: 'case_facts' as const,
           title: 'الوقائع المستخلصة من التفنيد',
           content: extractedFacts,
-          sourceView: 'deconstruction',
+          sourceView: 'deconstruction' as const,
           capturedAt,
         }] : []),
       ],
-      priorAnalysis: [...(existingCase?.priorAnalysis || []), ...(transfer.analysisContext?.trim() ? [{
-        type: 'deconstruction',
-        content: transfer.analysisContext.trim(),
-        capturedAt,
-      }] : [])],
+      // Preserve archived history in the case record only; it is excluded from the sealed execution request.
+      priorAnalysis: existingCase?.priorAnalysis || [],
       verificationNotes: [
         ...(existingCase?.verificationNotes || []),
-        'بيانات المحكمة ورقم الدعوى وأطرافها وصفة الموكل لا تُستنتج من تقرير التفنيد؛ تُستكمل من ملف القضية.',
-        'الوقائع والادعاءات المنقولة من المستند الأصلي تظل خاضعة للتحقق من مصدرها ودلالتها.',
+        'هذه الصياغة تنفذ حزمة التفنيد المنقولة فقط؛ لا يعاد فتح ملف القضية أو إعادة تحليله في هذا المسار.',
+        'بيانات الأطراف والمحكمة التي لم تكن متاحة وقت التفنيد تظل خانات تحتاج إلى استكمال ولا تُستنتج.',
       ],
     };
-    const caseContextSummary = {
-      schemaVersion: caseContext.schemaVersion,
-      caseId: caseContext.caseId,
-      updatedAt: caseContext.updatedAt,
-      court: caseContext.court,
+
+    const executionPacket = {
+      source: 'deconstruction' as const,
+      documentType: selectedResponseType,
+      facts: extractedFacts,
+      defenses: draftingDefenses,
+      requests: transferredRequests,
+      requestsMode,
+      executionPlan,
+      caseMetadata: {
+        caseTitle: caseContext.caseTitle,
+        courtType: caseContext.court,
+        circuit: caseContext.circuit,
+        caseNumber: caseContext.caseNumber,
+        clientName: caseContext.clientName,
+        clientRole: caseContext.clientRole,
+        opponentName: caseContext.opponentName,
+        sessionDate: caseContext.sessionDate,
+        caseNature: caseContext.caseNature,
+        proceduralStage: caseContext.proceduralStage,
+        clientGoals: caseContext.clientGoals,
+      },
+    };
+
+    const transferInstruction = [
+      'وضع تنفيذ حزمة التفنيد: لا تعِد تحليل ملف القضية ولا تطلب المستندات الأصلية مرة أخرى.',
+      'مصدر الوقائع والدفوع والطلبات ونوع المستند الوحيد هو حزمة التنفيذ المنظمة المنقولة من التفنيد.',
+      requestsMode === 'lawyer_defined'
+        ? 'طلبات المحامي محددة صراحةً؛ التزم بها حرفياً دون إضافة أو حذف أو توسيع أو استبدال.'
+        : 'لم يحدد المحامي طلبات صراحةً؛ نفّذ الطلبات التي أوصى بها التفنيد داخل الحزمة فقط ولا تضف إليها.',
+      selectedResponseType
+        ? 'نوع المستند المطلوب حصراً: ' + selectedResponseType + '.'
+        : 'لم يتحدد نوع المستند؛ لا تبدأ الصياغة قبل أن تتضمن حزمة التنفيذ نوعاً واضحاً.',
+      'أنشئ المستند النهائي وفق خطة التنفيذ، ولا تعِد طباعة تقرير التفنيد أو التحليل.',
+    ].join('\n');
+
+    setDraftingData({
+      facts: extractedFacts,
+      defenses: draftingDefenses,
+      requests: transferredRequests,
+      briefType: selectedResponseType,
+      judicialWorkType: selectedResponseType,
+      customInstructions: transferInstruction,
+      caseAnalysisContext: '',
+      draftingMode: 'deconstruction_execution',
+      executionPacket,
+      caseContext,
+      courtType: caseContext.court,
       circuit: caseContext.circuit,
       caseNumber: caseContext.caseNumber,
       clientName: caseContext.clientName,
       clientRole: caseContext.clientRole,
       opponentName: caseContext.opponentName,
-      caseNature: caseContext.caseNature,
-      selectedDocumentType: caseContext.selectedDocumentType,
       sessionDate: caseContext.sessionDate,
-      defenses: caseContext.defenses,
-      requests: caseContext.requests,
-      proceduralStage: caseContext.proceduralStage,
-      proceduralStageSource: caseContext.proceduralStageSource,
-      clientGoals: caseContext.clientGoals,
-      verificationNotes: caseContext.verificationNotes,
-    };
-    const caseAnalysisContext = [
-      '[بيانات ملف القضية المنظمة]:',
-      JSON.stringify(caseContextSummary, null, 2),
-      ...(existingCase?.priorAnalysis || []).map((item) => '[تحليل سابق - ' + item.type + ']:\n' + item.content),
-      transfer.analysisContext?.trim()
-        ? '[نتائج التفنيد والتحليل السابق — مرجع لإعداد المستند المحدد فقط]:\n' + transfer.analysisContext.trim() + '\n\nاستخدم التحليل لتوجيه المستند المطلوب، مع التحقق من الوقائع والدفوع وعدم إخراج تقرير التفنيد مرة أخرى.'
-        : '',
-    ].filter(Boolean).join('\n\n');
-
-    setDraftingData({
-      facts: extractedFacts,
-      defenses: draftingDefenses,
-      requests: caseContext.requests,
-      briefType: selectedResponseType || existingCase?.selectedDocumentType || '',
-      judicialWorkType: selectedResponseType || existingCase?.selectedDocumentType || '',
-      customInstructions: transferInstruction,
-      caseAnalysisContext,
-      caseContext,
     });
     setCaseSelectionRevision((value) => value + 1);
     setAiWorkMode('drafting');
