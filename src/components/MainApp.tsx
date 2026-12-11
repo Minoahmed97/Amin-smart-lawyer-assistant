@@ -465,7 +465,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
     });
     setCaseSelectionRevision((value) => value + 1);
     setAiWorkMode('drafting');
-    setActiveTab('draft');
+    setActiveTab('deconstruct');
   };
 
   const handleEnableNotifications = async () => {
