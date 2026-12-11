@@ -657,7 +657,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
                     <Printer className="w-3.5 h-3.5" />
                     <span>طباعة / ملف بي دي إف</span>
                   </button>
-                  {onSwitchTab && (
+                  {onSwitchTab && taskMode !== 'reply' && (
                     <button
                       onClick={() => {
                         if (onTransferToDrafting) {
@@ -665,20 +665,22 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
                             responseWorkType && responseWorkType !== '__smart__'
                               ? responseWorkType
                               : transferSections.documentType || '';
-                          const extractedFacts = transferSections.facts || [
-                            additionalFacts.trim() ? '[وقائع ومعلومات إضافية قدمها المحامي]:\n' + additionalFacts.trim() : '',
-                          ].filter(Boolean).join('\n\n');
-                          const draftingBrief = transferSections.defenses || [
-                            '[شرح موضوع النزاع ونتيجة التفنيد والدفوع المقترحة — تعليمات تنفيذية مستخلصة من التفنيد]:',
-                            analysisReport,
-                          ].filter(Boolean).join('\n\n');
                           const explicitRequests = requestedRequests.trim() || caseContext?.requests?.trim() || '';
                           const transferredRequests = explicitRequests || transferSections.requests || '';
-                          const executionPlan = transferSections.executionPlan || [
-                            legalStrategyRecommendation,
-                            '[تقرير التفنيد الكامل — مرجع الخطة التنفيذية]',
-                            analysisReport,
-                          ].filter(Boolean).join('\n\n');
+                          const missingHandoffParts = [
+                            !transferSections.facts.trim() ? 'الوقائع المستخلصة' : '',
+                            !transferSections.defenses.trim() ? 'الدفوع وتعليمات الصياغة' : '',
+                            !selectedResponseType.trim() ? 'نوع المستند المحدد' : '',
+                            !transferSections.executionPlan.trim() ? 'خطة التنفيذ التفصيلية' : '',
+                            !explicitRequests && !transferSections.requests.trim() ? 'الطلبات التي يوصي بها التفنيد' : '',
+                          ].filter(Boolean);
+                          if (missingHandoffParts.length) {
+                            setDeconstructError('تعذر نقل الصياغة لأن حزمة التنفيذ غير مكتملة. أعد تشغيل التفنيد حتى يستكمل: ' + missingHandoffParts.join('، ') + '.');
+                            return;
+                          }
+                          const extractedFacts = transferSections.facts;
+                          const draftingBrief = transferSections.defenses;
+                          const executionPlan = transferSections.executionPlan;
                           onTransferToDrafting({
                             facts: extractedFacts,
                             defenses: draftingBrief,
