@@ -583,7 +583,7 @@ ${criminalOralInstruction}
       oralArgumentInstruction,
       criminalOralInstruction,
       'استكمل من آخر موضع في المستند السابق دون تكرار المكتمل. التزم بالحزمة ونوع المستند والطلبات فقط، ولا تضف وقائع أو دفوعاً أو أسانيد أو طلبات جديدة.',
-    ].filter(Boolean).join('\\n\\n') : [
+    ].filter(Boolean).join('\n\n') : [
       '[سياق استكمال مضغوط — لا تعِد إرسال المستندات أو النصوص الخام]',
       legalReasoningProtocol,
       workTypeInstruction,
@@ -591,7 +591,7 @@ ${criminalOralInstruction}
       `المحكمة: ${courtType || ''}؛ الدائرة: ${circuit || ''}؛ الموكل: ${clientName || ''}؛ الصفة: ${clientRole || ''}؛ الخصم: ${opponentName || ''}؛ رقم الدعوى: ${caseNumber || ''}؛ الجلسة: ${sessionDate || ''}`,
       draftingFactsContext,
       'استكمل من آخر موضع في النص السابق. لا تكرر النص المكتمل، ولا تضف وقائع أو طلبات أو أسانيد غير واردة. إذا لم يتوفر نموذج أسلوبي، استخدم أسلوباً قانونياً مهنياً عاماً.'
-    ].filter(Boolean).join('\\n\\n');
+    ].filter(Boolean).join('\n\n');
 
     if (body?.stream === true) {
       res.statusCode = 200;
