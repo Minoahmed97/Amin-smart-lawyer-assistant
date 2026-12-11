@@ -301,7 +301,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
 
     setIsTransferring(true);
     try {
-      await new Promise((resolve) => setTimeout(resolve, 120));
+      await new Promise((resolve) => setTimeout(resolve, 350));
       const selectedResponseType =
         responseWorkType && responseWorkType !== '__smart__'
           ? responseWorkType
@@ -343,8 +343,8 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
         analysisContext: [legalStrategyRecommendation, analysisReport].filter(Boolean).join('\n\n'),
         sourceDocumentText: opponentBriefText,
       });
-      setIsTransferring(false);
-      onSwitchTab('draft');
+      // MainApp owns the single navigation transition and changes the keyed view to drafting.
+      // Keep the progress state until this view is unmounted; do not issue a second tab change here.
     } catch (err: any) {
       setDeconstructError(err?.message || 'تعذر نقل حزمة التنفيذ إلى شاشة الصياغة.');
       setIsTransferring(false);
