@@ -94,7 +94,11 @@ export function getDraftCaseFingerprint(input: any): string {
     customInstructions: String(input?.customInstructions || ''),
     ...(input?.draftingMode === 'deconstruction_execution' ? {
       draftingMode: 'deconstruction_execution',
-      executionPacket: input?.executionPacket ? JSON.stringify(input.executionPacket) : '',
+      executionPacket: input?.executionPacket ? JSON.stringify({
+        source: input.executionPacket.source,
+        requestsMode: input.executionPacket.requestsMode,
+        executionPlan: input.executionPacket.executionPlan,
+      }) : '',
     } : {}),
     materials,
   });
