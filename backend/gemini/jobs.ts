@@ -812,6 +812,9 @@ async function retryTransientDeconstructJob(
     ...mergedPayload,
     _deconstructRetryCount: String(attempts + 1),
   };
+  // The partial result column is the single source of truth for resume text;
+  // avoid duplicating a potentially large report inside the original request payload.
+  delete nextPayload._resumePartialText;
   const savedPartial = partialText.trim()
     ? partialText
     : String(currentRows[0]?.partial_result || '');
@@ -1031,7 +1034,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
         });
         if (!finalized) return;
       } else {
-        await patchJob(jobId, userId, { status: 'failed', error, partial_result: fullText, payload: ['counter-brief', 'deconstruct'].includes(taskType) ? payload : {} });
+        await patchJob(jobId, userId, { status: 'failed', error, partial_result: fullText, payload: taskType === 'counter-brief' ? payload : {} });
       }
       await sendCompletionPush(userId, jobId, taskType, 'failed', payload.fileName || '');
       return;
@@ -1068,7 +1071,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
         });
         if (!finalized) return;
       } else {
-        await patchJob(jobId, userId, { status: 'failed', error: message, partial_result: fullText, payload: ['counter-brief', 'deconstruct'].includes(taskType) ? payload : {} });
+        await patchJob(jobId, userId, { status: 'failed', error: message, partial_result: fullText, payload: taskType === 'counter-brief' ? payload : {} });
       }
       await sendCompletionPush(userId, jobId, taskType, 'failed', payload.fileName || '');
     } catch (persistError: any) {
