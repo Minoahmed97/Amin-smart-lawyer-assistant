@@ -86,6 +86,8 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
   });
   const [selectedTemplate, setSelectedTemplate] = useState<StyleTemplate>(DEFAULT_STYLE_TEMPLATES[0]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [isDocumentComplete, setIsDocumentComplete] = useState<boolean>(false);
+  const [isTransferring, setIsTransferring] = useState<boolean>(false);
   const [generationStage, setGenerationStage] = useState<'drafting' | 'reviewing'>('drafting');
   const [isUploadingDoc, setIsUploadingDoc] = useState<boolean>(false);
   const [copied, setCopied] = useState<boolean>(false);
@@ -162,6 +164,8 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
   const clearAllFields = () => {
     resultOperationRef.current += 1;
     setIsLoading(false);
+    setIsDocumentComplete(false);
+    setIsTransferring(false);
     setDeconstructError('');
     clearPersistenceRef.current = true;
     setOpponentBriefText('');
@@ -201,6 +205,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
     } catch {}
     if (!jobId) return () => { active = false; };
     setIsLoading(true);
+    setIsDocumentComplete(false);
     setGenerationStage('drafting');
     setDeconstructError('');
     const taskJobType = taskMode === 'reply' ? 'reply' : 'deconstruct';
@@ -214,8 +219,12 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
       if (!active || operationId !== resultOperationRef.current) return;
       setAnalysisResult(result);
       persistentStorage.setItem(resultStorageKey, result);
+      setIsDocumentComplete(Boolean(String(result || '').trim()));
     }).catch((err: any) => {
-      if (active && operationId === resultOperationRef.current) setDeconstructError(err?.message || 'تعذر استعادة المهمة المحفوظة.');
+      if (active && operationId === resultOperationRef.current) {
+        setIsDocumentComplete(false);
+        setDeconstructError(err?.message || 'تعذر استعادة المهمة المحفوظة.');
+      }
     }).finally(() => {
       if (active && operationId === resultOperationRef.current) setIsLoading(false);
     });
@@ -234,6 +243,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
     caseResultIdRef.current = caseContext?.caseId ? `result-${caseContext.caseId}-${taskMode}-${Date.now()}` : null;
     const operationId = ++resultOperationRef.current;
     setIsLoading(true);
+    setIsDocumentComplete(false);
     setGenerationStage('drafting');
     setDeconstructError('');
     setAnalysisResult('');
@@ -258,13 +268,78 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
       }, (stage) => { if (operationId === resultOperationRef.current) setGenerationStage(stage === 'reviewing' ? 'reviewing' : 'drafting'); });
       if (result && operationId === resultOperationRef.current) {
         setAnalysisResult(result);
+        setIsDocumentComplete(true);
       }
     } catch (err: any) {
       if (operationId !== resultOperationRef.current) return;
+      setIsDocumentComplete(false);
       console.warn('Deconstruct error:', err);
       setDeconstructError(err?.message || 'تعذر استكمال تفكيك المذكرة.');
     } finally {
       if (operationId === resultOperationRef.current) setIsLoading(false);
+    }
+  };
+
+  const handleTransferToDrafting = async () => {
+    if (isTransferring) return;
+    setDeconstructError('');
+    if (!isDocumentComplete) {
+      setDeconstructError('لا يمكن نقل الصياغة قبل اكتمال مهمة التفنيد. النتيجة الظاهرة حالياً جزئية أو لم يؤكد الخادم اكتمالها؛ استكمل المهمة أولاً.');
+      return;
+    }
+    if (!onTransferToDrafting || !onSwitchTab) {
+      setDeconstructError('تعذر بدء النقل لأن مسار الانتقال إلى شاشة الصياغة غير متاح حالياً.');
+      return;
+    }
+
+    setIsTransferring(true);
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      const selectedResponseType =
+        responseWorkType && responseWorkType !== '__smart__'
+          ? responseWorkType
+          : transferSections.documentType || '';
+      const explicitRequests = requestedRequests.trim();
+      const transferredRequests = explicitRequests || transferSections.requests || '';
+      const missingHandoffParts = [
+        !transferSections.facts.trim() ? 'الوقائع المستخلصة' : '',
+        !transferSections.defenses.trim() ? 'الدفوع وتعليمات الصياغة' : '',
+        !selectedResponseType.trim() ? 'نوع المستند المحدد' : '',
+        !transferSections.executionPlan.trim() ? 'خطة التنفيذ التفصيلية' : '',
+        !explicitRequests && !transferSections.requests.trim() ? 'الطلبات التي يوصي بها التفنيد' : '',
+      ].filter(Boolean);
+      if (missingHandoffParts.length) {
+        throw new Error('حزمة التنفيذ غير مكتملة. أعد تشغيل التفنيد لاستكمال: ' + missingHandoffParts.join('، ') + '.');
+      }
+
+      onTransferToDrafting({
+        facts: transferSections.facts,
+        defenses: transferSections.defenses,
+        documentType: selectedResponseType,
+        requests: transferredRequests,
+        requestsMode: explicitRequests ? 'lawyer_defined' : 'deconstruction_recommended',
+        executionPlan: transferSections.executionPlan,
+        caseMetadata: {
+          caseTitle: caseContext?.caseTitle || '',
+          courtType: courtType || caseContext?.court || '',
+          circuit: caseContext?.circuit || '',
+          caseNumber: caseContext?.caseNumber || '',
+          clientName: caseContext?.clientName || '',
+          clientRole: caseContext?.clientRole || '',
+          opponentName: caseContext?.opponentName || '',
+          sessionDate: caseContext?.sessionDate || '',
+          caseNature: caseNature || caseContext?.caseNature || '',
+          proceduralStage: caseContext?.proceduralStage || '',
+          clientGoals: caseContext?.clientGoals || '',
+        },
+        caseNature,
+        analysisContext: [legalStrategyRecommendation, analysisReport].filter(Boolean).join('\n\n'),
+        sourceDocumentText: opponentBriefText,
+      });
+      onSwitchTab('draft');
+    } catch (err: any) {
+      setDeconstructError(err?.message || 'تعذر نقل حزمة التنفيذ إلى شاشة الصياغة.');
+      setIsTransferring(false);
     }
   };
 
@@ -670,60 +745,14 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
                   </button>
                   {onSwitchTab && taskMode !== 'reply' && (
                     <button
-                      onClick={() => {
-                        if (onTransferToDrafting) {
-                          const selectedResponseType =
-                            responseWorkType && responseWorkType !== '__smart__'
-                              ? responseWorkType
-                              : transferSections.documentType || '';
-                          const explicitRequests = requestedRequests.trim();
-                          const transferredRequests = explicitRequests || transferSections.requests || '';
-                          const missingHandoffParts = [
-                            !transferSections.facts.trim() ? 'الوقائع المستخلصة' : '',
-                            !transferSections.defenses.trim() ? 'الدفوع وتعليمات الصياغة' : '',
-                            !selectedResponseType.trim() ? 'نوع المستند المحدد' : '',
-                            !transferSections.executionPlan.trim() ? 'خطة التنفيذ التفصيلية' : '',
-                            !explicitRequests && !transferSections.requests.trim() ? 'الطلبات التي يوصي بها التفنيد' : '',
-                          ].filter(Boolean);
-                          if (missingHandoffParts.length) {
-                            setDeconstructError('تعذر نقل الصياغة لأن حزمة التنفيذ غير مكتملة. أعد تشغيل التفنيد حتى يستكمل: ' + missingHandoffParts.join('، ') + '.');
-                            return;
-                          }
-                          const extractedFacts = transferSections.facts;
-                          const draftingBrief = transferSections.defenses;
-                          const executionPlan = transferSections.executionPlan;
-                          onTransferToDrafting({
-                            facts: extractedFacts,
-                            defenses: draftingBrief,
-                            documentType: selectedResponseType,
-                            requests: transferredRequests,
-                            requestsMode: explicitRequests ? 'lawyer_defined' : 'deconstruction_recommended',
-                            executionPlan,
-                            caseMetadata: {
-                              caseTitle: caseContext?.caseTitle || '',
-                              courtType: courtType || caseContext?.court || '',
-                              circuit: caseContext?.circuit || '',
-                              caseNumber: caseContext?.caseNumber || '',
-                              clientName: caseContext?.clientName || '',
-                              clientRole: caseContext?.clientRole || '',
-                              opponentName: caseContext?.opponentName || '',
-                              sessionDate: caseContext?.sessionDate || '',
-                              caseNature: caseNature || caseContext?.caseNature || '',
-                              proceduralStage: caseContext?.proceduralStage || '',
-                              clientGoals: caseContext?.clientGoals || '',
-                            },
-                            caseNature,
-                            analysisContext: [legalStrategyRecommendation, analysisReport].filter(Boolean).join('\n\n'),
-                            sourceDocumentText: opponentBriefText,
-                          });
-                        }
-                        onSwitchTab('draft');
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 text-xs font-bold flex items-center gap-1 border border-slate-700 transition-colors cursor-pointer"
-                      title="نقل إلى الصياغة الشاملة"
+                      type="button"
+                      onClick={handleTransferToDrafting}
+                      disabled={isTransferring}
+                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-60 disabled:cursor-wait text-amber-300 text-xs font-bold flex items-center gap-1 border border-slate-700 transition-colors cursor-pointer"
+                      title="نقل حزمة التنفيذ المكتملة إلى الصياغة الشاملة"
                     >
-                      <span>نقل للصياغة</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
+                      {isTransferring ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ArrowRight className="w-3.5 h-3.5" />}
+                      <span>{isTransferring ? 'جارٍ تجهيز ونقل الصياغة...' : 'نقل للصياغة'}</span>
                     </button>
                   )}
                 </div>
@@ -831,6 +860,13 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
             )}
 
             <div className="flex-1 bg-[#1e293b] border-2 border-slate-700/80 rounded-2xl p-4 sm:p-6 overflow-y-auto max-h-[850px] shadow-inner text-slate-100">
+              {deconstructError && analysisResult && !isLoading && (
+                <div role="alert" className="mb-4 rounded-xl border border-rose-500/50 bg-rose-950/40 p-3 text-xs leading-6 text-rose-100">
+                  <div className="mb-1 flex items-center gap-2 font-bold"><AlertTriangle className="h-4 w-4" />تعذر إكمال العملية</div>
+                  <p>{deconstructError}</p>
+                  {!isDocumentComplete && <p className="mt-1 text-amber-200">النص المعروض نتيجة جزئية، وليس مستنداً مكتملاً.</p>}
+                </div>
+              )}
               {isLoading ? (
                 <div className="h-full flex flex-col items-center justify-center py-24 sm:py-28 text-center gap-4">
                   <div className="w-16 h-16 rounded-2xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400 animate-pulse">
@@ -962,7 +998,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
           ...(caseContext ? [{ label: 'ملف القضية والمستندات', text: JSON.stringify(caseContext) }] : []),
         ].filter((source) => source.text.trim())}
         generatedText={analysisReport}
-        isComplete={!isLoading}
+        isComplete={isDocumentComplete}
       />}
       {analysisResult && <LegalFollowupChat taskType="deconstruct" userId={userId} originalContext={`${opponentBriefText}\nالمحكمة: ${courtType}\nطبيعة النزاع: ${caseNature}\nموقفنا: ${ourPosition}\nوقائع إضافية: ${additionalFacts}`} result={analysisReport} onResultChange={(nextResult) => { const updated = combineLegalStrategyOutput(legalStrategyRecommendation, nextResult); setAnalysisResult(updated); persistentStorage.setItem(resultStorageKey, updated); }} />}
     </div>
