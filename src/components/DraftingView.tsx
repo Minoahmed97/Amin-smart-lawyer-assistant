@@ -447,13 +447,31 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     setIsLoading(true);
     setGenerationStage('drafting');
     setDraftError('');
+    const recoveryExecutionPacket = formData.draftingMode === 'deconstruction_execution' && formData.executionPacket ? {
+      ...formData.executionPacket,
+      documentType: String(formData.customJudicialWorkType || formData.judicialWorkType || formData.briefType || formData.executionPacket.documentType || '').trim(),
+      facts: formData.facts,
+      defenses: formData.defenses,
+      requests: formData.requests,
+      caseMetadata: {
+        ...formData.executionPacket.caseMetadata,
+        courtType: formData.courtType,
+        circuit: formData.circuit,
+        caseNumber: formData.caseNumber,
+        clientName: formData.clientName,
+        clientRole: formData.clientRole,
+        opponentName: formData.opponentName,
+        sessionDate: formData.sessionDate,
+      },
+    } : undefined;
     const recoveryPayload = {
       ...formData,
+      executionPacket: recoveryExecutionPacket,
       caseContext: formData.draftingMode === 'deconstruction_execution' ? undefined : formData.caseContext,
       caseAnalysisContext: formData.draftingMode === 'deconstruction_execution' ? '' : [
         formData.caseAnalysisContext || '',
         formData.caseContext ? JSON.stringify(formData.caseContext) : '',
-      ].filter(Boolean).join('\\n\\n'),
+      ].filter(Boolean).join('\n\n'),
       _draftCaseFingerprint: draftCaseFingerprint,
     };
     void resumeDraftCounterBrief(savedReference.jobId, (chunk) => {
