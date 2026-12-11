@@ -398,11 +398,31 @@ export default async function handler(req: any, res: any) {
       caseAnalysisContext,
       caseContext,
       vaultContext,
+      draftingMode,
+      executionPacket,
       _resumePartialText,
     } = body || {};
 
+    const isDeconstructionExecution = draftingMode === 'deconstruction_execution';
+    let executionPacketData: any = executionPacket;
+    if (typeof executionPacketData === 'string') {
+      try { executionPacketData = JSON.parse(executionPacketData); } catch { executionPacketData = null; }
+    }
+    const executionPacketText = executionPacketData && typeof executionPacketData === 'object' && !Array.isArray(executionPacketData)
+      ? JSON.stringify(executionPacketData, null, 2)
+      : '';
     if (!facts || !facts.trim()) {
       return res.status(400).json({ error: 'يرجى كتابة وقائع الدعوى.' });
+    }
+    if (isDeconstructionExecution && (
+      executionPacketData?.source !== 'deconstruction' ||
+      !String(executionPacketData?.executionPlan || '').trim() ||
+      !String(executionPacketData?.documentType || '').trim()
+    )) {
+      return res.status(400).json({
+        error: 'حزمة تنفيذ التفنيد غير مكتملة أو لا تتضمن نوع المستند وخطة التنفيذ. أعد نقل الصياغة من تقرير تفنيد مكتمل.',
+        errorCode: 'INCOMPLETE_DECONSTRUCTION_EXECUTION_PACKET',
+      });
     }
 
     rateLimit(req, 'gemini-counter-brief', 8, 10 * 60 * 1000);
@@ -411,9 +431,11 @@ export default async function handler(req: any, res: any) {
     limitBodyString(facts, 900000, 'الوقائع');
     limitBodyString(vaultContext, 30000, 'سياق الخزانة');
     limitBodyString(caseAnalysisContext, 150000, 'سياق التحليل القانوني السابق');
-    // Prepare a complete legal dossier from all current drafting sources.
-    // The source texts are processed in full; no character-based truncation is used here.
-    const legalDossier = await prepareLegalIntelligenceReport(
+    limitBodyString(executionPacketText, 700000, 'حزمة تنفيذ التفنيد');
+    // Free drafting retains the existing case-dossier preparation. A handoff
+    // from deconstruction is already analyzed and must not trigger another
+    // dossier/re-analysis request or load the original case materials again.
+    const legalDossier = isDeconstructionExecution ? '' : await prepareLegalIntelligenceReport(
       'صياغة المستند القضائي المطلوب من ملف القضية وبيانات المحامي',
       [
         { label: 'وقائع القضية', text: facts },
@@ -430,13 +452,13 @@ export default async function handler(req: any, res: any) {
       (customJudicialWorkType && customJudicialWorkType.trim()) ||
       (effectiveWorkType && effectiveWorkType.trim()) ||
       (briefType && briefType.trim()) ||
-      '';
+      String(executionPacketData?.documentType || '').trim();
     const workTypeInstruction = finalWorkType
       ? `نوع المستند المطلوب من المحامي: ${finalWorkType}. التزم بهذا النوع.`
       : 'نوع المستند غير محدد مسبقاً: حدّد داخلياً أنسب نوع مستند قانوني للرد على المادة المنقولة (مذكرة رد/دفاع، عريضة/صحيفة دعوى، صحيفة طعن، حافظة مستندات، إنذار أو غير ذلك) بناءً على الغرض والطلبات والوقائع، ولا تفترض تلقائياً أنها مذكرة دفاع.';
 
     // Pack long inputs locally; avoid duplicate raw payloads and extra Gemini calls.
-    const draftingFactsContext = legalDossier;
+    const draftingFactsContext = isDeconstructionExecution ? executionPacketText : legalDossier;
     const draftingPriorAnalysisContext = '';
     const draftingVaultContext = '';
     const draftingDefensesContext = '';
@@ -469,7 +491,7 @@ export default async function handler(req: any, res: any) {
 - لا تكرر عبارات قانونية عامة في أكثر من موضع دون إضافة تطبيق أو أثر جديد. كل فقرة يجب أن تضيف قاعدة محددة أو واقعة مسندة أو تطبيقاً أو رداً أو نتيجة.
 - قبل إخراج المستند، راجع كل دفع جوهري واسأل: هل يستطيع القارئ تحديد القاعدة، وشروطها، والواقعة والدليل المقابل لكل شرط، ووجه انطباقها، والنتيجة؟ إذا كانت الإجابة لا، فأعد بناء الدفع أو احذفه إذا لم يسنده الملف.`; 
 
-    const prompt = `[مهمة الصياغة القانونية]
+    const freeDraftingPrompt = `[مهمة الصياغة القانونية]
 اكتب بالعربية القانونية المصرية فقط، ولا تضع كلمات إنجليزية لوصف التنسيق. التزم بنوع المستند الذي حدده المحامي؛ لا تفترض تلقائياً أنه مذكرة دفاع. إذا لم يحدد النوع، استنتج الأنسب من الغرض والمرحلة والوقائع، ونبّه إذا تعذر الحسم.
 
 [بيانات المهمة]
@@ -508,7 +530,60 @@ ${legalReasoningProtocol}
 أخرج أولاً توصية مهنية موجزة بين [[AMIN_STRATEGY]] و[[/AMIN_STRATEGY]] تتضمن الإجراء الأنسب وسببه والنقطة الحاسمة والمخاطر والخطوة التالية، دون كشف التفكير الداخلي.
 ثم أخرج المستند وحده بين [[AMIN_DOCUMENT]] و[[/AMIN_DOCUMENT]]، وابدأ مباشرة بديباجته المناسبة. لا تخلط التوصية بمتن المستند. أكمل جميع أقسام نوع المستند والطلبات والخاتمة اللازمة، ولا تتوقف عند منتصفه.`;
 
-    const continuationContext = [
+    const executionRequestsMode = String(executionPacketData?.requestsMode || 'deconstruction_recommended');
+    const executionRequests = String(executionPacketData?.requests || '').trim();
+    const oralArgumentInstruction = /مرافعة.*شفوية|شفوية.*مرافعة/i.test(finalWorkType)
+      ? `[تنسيق المرافعة الشفوية]
+اكتب نص مرافعة معداً للإلقاء أمام المحكمة، لا صحيفة ولا مذكرة. افتتح بمخاطبة المحكمة باحترام، ثم اعرض الموضوع والوقائع الحاسمة بترتيب شفهي واضح، وانتقل بين الدفوع والأسانيد والتطبيقات بجمل مترابطة قابلة للإلقاء، وعالج أقوى ما أثاره الخصم، ثم اختم بالطلبات المحددة في حزمة التنفيذ. لا تستخدم عناوين صحف الدعاوى أو شكل المذكرات إلا بقدر ما يساعد المترافع على ترتيب حديثه.`
+      : '';
+    const criminalOralInstruction = /جنائي.*شفوي|شفوية.*جنائي/i.test(finalWorkType)
+      ? `[ضوابط المرافعة الجنائية الشفوية]
+اجعلها مرافعة دفاع شفوية مناسبة لمرحلة الدعوى والاتهام المبينين في الحزمة. تناول أركان الاتهام وأدلة الثبوت وما كشفه التفنيد من تناقض أو قصور، وقرينة البراءة وعبء الإثبات في الحدود التي تسندها الحزمة. لا تختلق بطلان قبض أو تفتيش أو اعتراف أو تحريات ولا تدفع بدفع جنائي غير وارد أو غير مسند في خطة التفنيد. اختم بالطلبات التي وردت بالحزمة فقط.`
+      : '';
+    const executionRequestsRule = executionRequestsMode === 'lawyer_defined'
+      ? 'هذه طلبات أدخلها المحامي بنفسه: انقلها كما هي، ولا تضف أو تحذف أو تعيد ترتيبها بما يغير مضمونها، ولا تنشئ طلباً أصلياً أو احتياطياً أو تابعاً أو مصروفات أو أتعاباً لم يطلبها.'
+      : 'هذه طلبات أوصى بها التفنيد لعدم إدخال المحامي طلبات صريحة: نفّذ هذه القائمة وحدها دون إضافة طلبات جديدة أو افتراض طلبات تابعة. إذا كانت القائمة فارغة فلا تنشئ طلباً من عندك.';
+    const executionPrompt = `[تنفيذ حزمة التفنيد — مسار تنفيذي مستقل ومقيد]
+أنت الآن المنفذ القانوني لما قرره التفنيد، ولست محللاً جديداً للقضية. لا تعِد قراءة أو فحص ملف القضية، ولا تطلب المستندات الأصلية، ولا تنشئ تحليلاً استراتيجياً جديداً، ولا تستدعِ أي تحليل أو dossier أو سياق من خارج الحزمة أدناه. لا تستخدم إلا ما ورد في حزمة التنفيذ التي أنشأها التفنيد وما أدخله المحامي من تعديلات ظاهرة على حقول الصياغة.
+
+[نوع المستند الملزم]
+${finalWorkType}
+التزم بهذا النوع تحديداً ولا تستبدله بنوع آخر. إذا كان مرافعة شفوية فاكتب نصاً للإلقاء، وإذا كانت مرافعة جنائية فطبّق الضوابط الخاصة بها.
+
+[حزمة التنفيذ الوحيدة]
+${executionPacketText}
+
+[الطلبات — قيد حاسم]
+${executionRequestsRule}
+الطلبات التي يجوز تنفيذها:
+${executionRequests || 'لا توجد طلبات مدونة في الحزمة؛ لا تضف طلباً قضائياً من عندك.'}
+
+[طريقة التنفيذ]
+حوّل خطة التفنيد إلى المستند النهائي المطلوب. التزم بترتيب العناصر والتعليمات والدفوع والمستندات وحدود دلالتها الواردة بالخطة. أكمل بيانات المحكمة والأطراف والصفات ورقم الدعوى والجلسة من البيانات الواردة في الحزمة فقط. أي خانة غير متاحة تبقى موضحة بأنها تحتاج استكمالاً، ولا تملأها بالتخمين. لا تستخرج وقائع أو دفوعاً أو مواد أو أحكاماً أو طلبات جديدة.
+
+[قواعد الصياغة]
+- اكتب المستند كاملاً بالعربية القانونية المصرية، وابدأ مباشرة بالصيغة المناسبة لنوعه.
+- لا تعِد طباعة تقرير التفنيد ولا تعرض ملخصاً للتحليل أو توصية مستقلة مطولة.
+- حافظ على كل دفع جوهري وخطوة تنفيذية حددها التفنيد، ولا تضف دفعاً جديداً.
+- لا تخترع مادة قانونية أو حكم نقض أو رقم طعن أو مستنداً أو تاريخاً أو صفة.
+- لا توسع الطلبات أو تستبدلها؛ نفّذ القائمة المبينة أعلاه وحدها.
+${oralArgumentInstruction}
+${criminalOralInstruction}
+
+[تنسيق الإخراج]
+أخرج توصية تنفيذية قصيرة جداً بين [[AMIN_STRATEGY]] و[[/AMIN_STRATEGY]] عند الحاجة فقط، ثم المستند النهائي كاملاً بين [[AMIN_DOCUMENT]] و[[/AMIN_DOCUMENT]]. لا تخرج تقريراً أو تحليلاً جديداً.`;
+
+    const prompt = isDeconstructionExecution ? executionPrompt : freeDraftingPrompt;
+    const continuationContext = isDeconstructionExecution ? [
+      '[سياق استكمال حزمة التفنيد — لا تفتح الملف ولا تعِد التحليل]',
+      executionPacketText,
+      `نوع المستند: ${finalWorkType}`,
+      executionRequestsRule,
+      `الطلبات المسموح بها فقط: ${executionRequests || 'لا توجد طلبات مدونة؛ لا تضف طلباً.'}`,
+      oralArgumentInstruction,
+      criminalOralInstruction,
+      'استكمل من آخر موضع في المستند السابق دون تكرار المكتمل. التزم بالحزمة ونوع المستند والطلبات فقط، ولا تضف وقائع أو دفوعاً أو أسانيد أو طلبات جديدة.',
+    ].filter(Boolean).join('\\n\\n') : [
       '[سياق استكمال مضغوط — لا تعِد إرسال المستندات أو النصوص الخام]',
       legalReasoningProtocol,
       workTypeInstruction,
@@ -516,7 +591,7 @@ ${legalReasoningProtocol}
       `المحكمة: ${courtType || ''}؛ الدائرة: ${circuit || ''}؛ الموكل: ${clientName || ''}؛ الصفة: ${clientRole || ''}؛ الخصم: ${opponentName || ''}؛ رقم الدعوى: ${caseNumber || ''}؛ الجلسة: ${sessionDate || ''}`,
       draftingFactsContext,
       'استكمل من آخر موضع في النص السابق. لا تكرر النص المكتمل، ولا تضف وقائع أو طلبات أو أسانيد غير واردة. إذا لم يتوفر نموذج أسلوبي، استخدم أسلوباً قانونياً مهنياً عاماً.'
-    ].filter(Boolean).join('\n\n');
+    ].filter(Boolean).join('\\n\\n');
 
     if (body?.stream === true) {
       res.statusCode = 200;
