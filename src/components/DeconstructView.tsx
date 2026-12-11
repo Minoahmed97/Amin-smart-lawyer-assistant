@@ -105,9 +105,15 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
   const clearPersistenceRef = useRef(false);
 
   const statuteVerification = splitStatuteVerificationReport(analysisResult);
-  const deconstructOutput = splitLegalStrategyOutput(statuteVerification.document);
+  // Transfer fields are appended after the AMIN_DOCUMENT wrapper by the backend prompt.
+  // Extract them from the full response before splitting the strategy/document sections.
+  const parsedTransferOutput = splitDeconstructionTransferOutput(statuteVerification.document);
+  const deconstructOutput = splitLegalStrategyOutput(parsedTransferOutput.report);
   const legalStrategyRecommendation = deconstructOutput.strategy;
-  const transferSections = splitDeconstructionTransferOutput(deconstructOutput.document);
+  const transferSections = {
+    ...parsedTransferOutput,
+    report: deconstructOutput.document,
+  };
   const analysisReport = transferSections.report;
 
   useEffect(() => {
