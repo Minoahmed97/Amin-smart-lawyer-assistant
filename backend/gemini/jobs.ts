@@ -773,6 +773,85 @@ async function retryDeadlineDraftingJob(
   return true;
 }
 
+async function retryTransientDeconstructJob(
+  jobId: string, userId: string, payload: Record<string, string>, partialText: string, error: unknown,
+): Promise<boolean> {
+  const message = String((error as any)?.message || error || '');
+  const status = Number(
+    (error as any)?.statusCode ||
+    (error as any)?.status ||
+    (message.match(/"(?:code|status)"\\s*:\\s*(\\d{3})/i) || [])[1] ||
+    (message.match(/(?:HTTP|statusCode|code)[^0-9]{0,8}(408|425|429|500|502|503|504)\\b/i) || [])[1] ||
+    0
+  );
+
+  // A 429 response can mean exhausted quota; do not retry it as a transient outage.
+  if (status === 429) return false;
+  const transientStatus = [408, 425, 503, 504].includes(status);
+  const transientMessage = /AbortError|operation was aborted|\\baborted\\b|deadline.?exceeded|deadline expired|انتهى الوقت المتاح|timed?\\s*out|high demand|service unavailable|temporarily unavailable|fetch failed|econnreset|socket hang up|network error/i.test(message);
+  if (!transientStatus && !transientMessage) return false;
+
+  // Read the latest persisted payload before requeueing; never replace newer job data
+  // with the worker's potentially stale in-memory copy.
+  const currentResponse = await supabase(
+    `${JOB_TABLE}?select=payload,partial_result&id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.deconstruct&status=eq.running&limit=1`,
+  );
+  if (!currentResponse.ok) {
+    throw new Error(`تعذر استرجاع بيانات التفنيد قبل الاستكمال (${currentResponse.status}).`);
+  }
+  const currentRows = await currentResponse.json().catch(() => []);
+  if (!Array.isArray(currentRows) || !currentRows.length) return false;
+
+  const latestPayload = toPayload(currentRows[0]?.payload);
+  const mergedPayload: Record<string, string> = { ...payload, ...latestPayload };
+  const attempts = Math.max(0, Number(mergedPayload._deconstructRetryCount || 0));
+  const maxRetries = 4;
+  if (attempts >= maxRetries) return false;
+
+  const nextPayload = {
+    ...mergedPayload,
+    _deconstructRetryCount: String(attempts + 1),
+  };
+  const savedPartial = partialText.trim()
+    ? partialText
+    : String(currentRows[0]?.partial_result || '');
+
+  const response = await supabase(
+    `${JOB_TABLE}?id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.deconstruct&status=eq.running`,
+    {
+      method: 'PATCH',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({
+        status: 'queued',
+        error: 'توقفت محاولة التفنيد مؤقتاً بسبب تعذر خدمة Gemini أو انتهاء مهلة التنفيذ؛ حُفظ النص الجزئي وبيانات المهمة وستُستكمل تلقائياً.',
+        payload: nextPayload,
+        partial_result: savedPartial,
+        updated_at: new Date().toISOString(),
+      }),
+    },
+  );
+  if (!response.ok) {
+    throw new Error(`تعذر حفظ نقطة استكمال التفنيد وإعادته إلى الطابور (${response.status}).`);
+  }
+  const rows = await response.json().catch(() => []);
+  if (!Array.isArray(rows) || !rows.length) return false;
+
+  try {
+    await enqueueDurableAiJob(jobId);
+  } catch (queueError: any) {
+    scheduleBackground(dispatchQueuedJob(jobId));
+    console.warn('Deconstruction retry delivery deferred:', safeDiagnosticMessage(queueError?.message || queueError));
+  }
+
+  console.info('Deconstruction checkpoint queued for automatic resume:', JSON.stringify({
+    jobId,
+    retryCount: attempts + 1,
+    savedOutputCharacters: savedPartial.length,
+    hasOriginalPayload: Object.keys(nextPayload).some((key) => !key.startsWith('_')),
+  }));
+  return true;
+}
+
 async function requeueDraftingStage(jobId: string, userId: string, partialText: string): Promise<void> {
   const currentResponse = await supabase(
     `${JOB_TABLE}?select=payload,partial_result&id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.counter-brief&status=eq.running&limit=1`,
@@ -943,7 +1022,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
     if (fakeRes.statusCode >= 400 || streamError || !fullText.trim()) {
       const error = streamError || `تعذر إكمال المهمة (HTTP ${fakeRes.statusCode}).`;
       phase = 'persist-handler-failure';
-      if (taskType === 'counter-brief' && !reviewFailed && await retryDeadlineDraftingJob(jobId, userId, payload, fullText, error)) return;
+      if (taskType === 'counter-brief' && !reviewFailed && await retryDeadlineDraftingJob(jobId, userId, payload, fullText, error)) return;\n      if (taskType === 'deconstruct' && !reviewFailed && await retryTransientDeconstructJob(jobId, userId, payload, fullText, error)) return;
       console.error('AI job handler returned failure:', JSON.stringify({ jobId, taskType, phase, statusCode: fakeRes.statusCode, error: safeDiagnosticMessage(error), hasPartialResult: Boolean(fullText.trim()) }));
       if (taskType === 'ocr') {
         if (await retryTransientOcrJob(jobId, userId, payload, fullText, error)) return;
@@ -952,7 +1031,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
         });
         if (!finalized) return;
       } else {
-        await patchJob(jobId, userId, { status: 'failed', error, partial_result: fullText, payload: taskType === 'counter-brief' ? payload : {} });
+        await patchJob(jobId, userId, { status: 'failed', error, partial_result: fullText, payload: ['counter-brief', 'deconstruct'].includes(taskType) ? payload : {} });
       }
       await sendCompletionPush(userId, jobId, taskType, 'failed', payload.fileName || '');
       return;
@@ -981,7 +1060,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
     console.error('AI job processing failed:', JSON.stringify({ jobId, taskType, phase, error: safeDiagnosticMessage(message), hasPartialResult: Boolean(fullText.trim()) }));
     try {
       phase = 'persist-caught-failure';
-      if (taskType === 'counter-brief' && await retryDeadlineDraftingJob(jobId, userId, payload, fullText, message)) return;
+      if (taskType === 'counter-brief' && await retryDeadlineDraftingJob(jobId, userId, payload, fullText, message)) return;\n      if (taskType === 'deconstruct' && await retryTransientDeconstructJob(jobId, userId, payload, fullText, message)) return;
       if (taskType === 'ocr') {
         if (await retryTransientOcrJob(jobId, userId, payload, fullText, message)) return;
         const finalized = await finalizeOcrJob(jobId, userId, {
@@ -989,7 +1068,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
         });
         if (!finalized) return;
       } else {
-        await patchJob(jobId, userId, { status: 'failed', error: message, partial_result: fullText, payload: taskType === 'counter-brief' ? payload : {} });
+        await patchJob(jobId, userId, { status: 'failed', error: message, partial_result: fullText, payload: ['counter-brief', 'deconstruct'].includes(taskType) ? payload : {} });
       }
       await sendCompletionPush(userId, jobId, taskType, 'failed', payload.fileName || '');
     } catch (persistError: any) {
