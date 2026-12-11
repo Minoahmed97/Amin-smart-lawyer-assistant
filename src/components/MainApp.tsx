@@ -378,7 +378,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
       defenses: draftingDefenses,
       requests: transferredRequests,
       proceduralStage: metadata.proceduralStage?.trim() || existingCase?.proceduralStage || '',
-      proceduralStageSource: existingCase?.proceduralStageSource || 'not_provided',
+      proceduralStageSource: metadata.proceduralStage?.trim() ? 'lawyer_provided' : existingCase?.proceduralStageSource || 'not_provided',
       clientGoals: metadata.clientGoals?.trim() || existingCase?.clientGoals || '',
       results: existingCase?.results || [],
       materials: [
