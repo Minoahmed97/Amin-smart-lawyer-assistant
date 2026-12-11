@@ -877,6 +877,10 @@ export async function draftCounterBrief(params: { courtType?: string; circuit?: 
     const requestPayload = {
       ...requestParams,
       _draftCaseFingerprint: getDraftCaseFingerprint(params),
+      facts: isDeconstructionExecution ? String(params.executionPacket?.facts || params.facts || '') : params.facts,
+      defenses: isDeconstructionExecution ? '' : params.defenses || '',
+      requests: isDeconstructionExecution ? '' : params.requests || '',
+      customInstructions: isDeconstructionExecution ? '' : params.customInstructions || '',
       caseContext: isDeconstructionExecution ? '' : params.caseContext ? JSON.stringify(params.caseContext) : '',
       effectiveWorkType,
       taskMode: 'drafting',
