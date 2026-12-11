@@ -103,6 +103,8 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
       requests: initialFormData?.requests || '',
       customInstructions: initialFormData?.customInstructions || '',
       caseAnalysisContext: initialFormData?.caseAnalysisContext || '',
+      draftingMode: initialFormData?.draftingMode || 'free',
+      executionPacket: initialFormData?.executionPacket,
       caseContext: initialFormData?.caseContext,
     };
   });
@@ -200,6 +202,8 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
         { id: 'مذكرة أمام هيئة مفوضي الدولة', label: 'مذكرة أمام هيئة مفوضي الدولة', roleHint: '' },
         { id: 'صحيفة جنحة مباشرة', label: 'صحيفة جنحة مباشرة', roleHint: 'مدعٍ بالحق المدني' },
         { id: 'مذكرة دفاع جنائي', label: 'مذكرة دفاع جنائي', roleHint: 'متهم' },
+        { id: 'مرافعة شفوية', label: 'مرافعة شفوية أمام المحكمة', roleHint: '' },
+        { id: 'مرافعة جنائية شفوية', label: 'مرافعة جنائية شفوية أمام محكمة الجنح أو الجنايات', roleHint: 'متهم' },
         { id: 'معارضة جنائية', label: 'معارضة جنائية', roleHint: 'معارض' },
         { id: 'استئناف جنائي', label: 'استئناف جنائي', roleHint: 'مستأنف' },
         { id: 'طلب إخلاء سبيل', label: 'طلب إخلاء سبيل / استبدال تدبير', roleHint: '' },
@@ -369,6 +373,8 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
       requests: initialFormData.requests || '',
       customInstructions: initialFormData.customInstructions || '',
       caseAnalysisContext: initialFormData.caseAnalysisContext || '',
+      draftingMode: initialFormData.draftingMode || 'free',
+      executionPacket: initialFormData.executionPacket,
       caseContext: initialFormData.caseContext,
       exemplarBrief: initialFormData.exemplarBrief || '',
       useFewShot: initialFormData.useFewShot,
@@ -443,7 +449,8 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     setDraftError('');
     const recoveryPayload = {
       ...formData,
-      caseAnalysisContext: [
+      caseContext: formData.draftingMode === 'deconstruction_execution' ? undefined : formData.caseContext,
+      caseAnalysisContext: formData.draftingMode === 'deconstruction_execution' ? '' : [
         formData.caseAnalysisContext || '',
         formData.caseContext ? JSON.stringify(formData.caseContext) : '',
       ].filter(Boolean).join('\\n\\n'),
@@ -482,6 +489,12 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
       return;
     }
 
+    const isDeconstructionExecution = formData.draftingMode === 'deconstruction_execution';
+    if (isDeconstructionExecution && (!formData.executionPacket || !formData.executionPacket.executionPlan.trim())) {
+      setDraftError('حزمة التنفيذ المنقولة من التفنيد غير مكتملة. ارجع إلى التفنيد وأعد نقل الصياغة بعد اكتمال التقرير.');
+      return;
+    }
+
     resultCaseIdRef.current = formData.caseContext?.caseId || null;
     caseResultIdRef.current = formData.caseContext?.caseId ? `result-${formData.caseContext.caseId}-draft-${Date.now()}` : null;
     const operationId = ++resultOperationRef.current;
@@ -493,7 +506,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     setDraftError('');
     setGeneratedBrief('');
     try {
-      const caseContextForPrompt = formData.caseContext ? {
+      const caseContextForPrompt = !isDeconstructionExecution && formData.caseContext ? {
         schemaVersion: formData.caseContext.schemaVersion,
         caseId: formData.caseContext.caseId,
         updatedAt: formData.caseContext.updatedAt,
@@ -522,15 +535,35 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
             content: item.content,
           })),
       } : null;
-      const caseAnalysisContextForPrompt = [
+      const caseAnalysisContextForPrompt = isDeconstructionExecution ? '' : [
         formData.caseAnalysisContext?.trim() || '',
         caseContextForPrompt
-          ? `[البيانات المنظمة المحدثة لملف القضية — لا تفترض القيم الفارغة ولا تستنتج المرحلة الإجرائية]:\n${JSON.stringify(caseContextForPrompt, null, 2)}`
+          ? `[البيانات المنظمة المحدثة لملف القضية — لا تفترض القيم الفارغة ولا تستنتج المرحلة الإجرائية]:\\n${JSON.stringify(caseContextForPrompt, null, 2)}`
           : '',
-      ].filter(Boolean).join('\n\n');
+      ].filter(Boolean).join('\\n\\n');
+      const executionPacketForPrompt = isDeconstructionExecution && formData.executionPacket ? {
+        ...formData.executionPacket,
+        documentType: String(formData.customJudicialWorkType || formData.judicialWorkType || formData.briefType || formData.executionPacket.documentType || '').trim(),
+        facts: formData.facts,
+        defenses: formData.defenses,
+        requests: formData.requests,
+        caseMetadata: {
+          ...formData.executionPacket.caseMetadata,
+          courtType: formData.courtType,
+          circuit: formData.circuit,
+          caseNumber: formData.caseNumber,
+          clientName: formData.clientName,
+          clientRole: formData.clientRole,
+          opponentName: formData.opponentName,
+          sessionDate: formData.sessionDate,
+        },
+      } : undefined;
 
       const aiText = await draftCounterBrief({
         ...formData,
+        caseContext: isDeconstructionExecution ? undefined : formData.caseContext,
+        draftingMode: isDeconstructionExecution ? 'deconstruction_execution' : 'free',
+        executionPacket: executionPacketForPrompt,
         caseAnalysisContext: caseAnalysisContextForPrompt,
         judicialWorkType: formData.judicialWorkType === '__custom__' ? '' : formData.judicialWorkType,
         customJudicialWorkType: formData.customJudicialWorkType,
@@ -714,6 +747,32 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
           </button>
         </div>
       </div>
+
+      {formData.draftingMode === 'deconstruction_execution' && (
+        <div className="mb-4 rounded-xl border border-emerald-500/40 bg-emerald-950/30 p-3 text-right">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-sm font-bold text-emerald-200">وضع تنفيذ تكليف التفنيد</div>
+              <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
+                الصياغة ستنفذ حزمة التفنيد فقط، دون إعادة فتح ملف القضية أو إعادة التحليل. يمكنك العودة إلى الصياغة الحرة المستقلة في أي وقت.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setFormData((prev) => ({
+                ...prev,
+                draftingMode: 'free',
+                executionPacket: undefined,
+                customInstructions: '',
+                caseAnalysisContext: '',
+              }))}
+              className="rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-xs font-bold text-slate-200 hover:bg-slate-800"
+            >
+              التحويل إلى الصياغة الحرة
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">
         {/* Input Panel (5 cols) */}
