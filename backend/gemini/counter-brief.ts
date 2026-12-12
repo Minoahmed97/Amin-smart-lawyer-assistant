@@ -460,7 +460,7 @@ export default async function handler(req: any, res: any) {
     // Pack long inputs locally; avoid duplicate raw payloads and extra Gemini calls.
     const draftingFactsContext = isDeconstructionExecution ? executionPacketText : legalDossier;
     const draftingPriorAnalysisContext = '';
-    const draftingVaultContext = '';
+    const draftingVaultContext = isDeconstructionExecution && typeof vaultContext === 'string' ? vaultContext : '';
     const draftingDefensesContext = '';
     const draftingRequestsContext = '';
     const draftingInstructionsContext = '';
@@ -553,6 +553,10 @@ ${finalWorkType}
 [حزمة التنفيذ الوحيدة]
 ${executionPacketText}
 
+${draftingVaultContext ? `[خزانة المحامي — الأسلوب والبنية فقط]
+${draftingVaultContext}
+استخلص بصمة المحامي وطريقة ترتيب المستند وصياغته فقط. لا تنقل أي واقعة أو اسم أو تاريخ أو رقم أو دفع أو طلب من النموذج.` : ''}
+
 [الطلبات — قيد حاسم]
 ${executionRequestsRule}
 الطلبات التي يجوز تنفيذها:
@@ -577,6 +581,7 @@ ${criminalOralInstruction}
     const continuationContext = isDeconstructionExecution ? [
       '[سياق استكمال حزمة التفنيد — لا تفتح الملف ولا تعِد التحليل]',
       executionPacketText,
+      draftingVaultContext ? `[بصمة أسلوب المحامي — أسلوب وبنية فقط]\n${draftingVaultContext}` : '',
       `نوع المستند: ${finalWorkType}`,
       executionRequestsRule,
       `الطلبات المسموح بها فقط: ${executionRequests || 'لا توجد طلبات مدونة؛ لا تضف طلباً.'}`,

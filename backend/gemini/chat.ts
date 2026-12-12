@@ -49,16 +49,24 @@ export default async function handler(req: any, res: any) {
     limitBodyString(originalContext, 100000, 'سياق القضية');
     limitBodyString(result, 120000, 'النتيجة الأصلية');
 
-    const lastMessage = messages[messages.length - 1];
-
-    if (
-      !lastMessage ||
-      lastMessage.role !== 'user' ||
-      typeof lastMessage.content !== 'string'
-    ) {
-      return res.status(400).json({
-        error: 'يجب أن تنتهي المحادثة بسؤال من المستخدم.'
-      });
+    const contextMessages = messages.slice(-9);
+    let conversationCharacters = 0;
+    for (let index = 0; index < contextMessages.length; index += 1) {
+      const message = contextMessages[index];
+      if (!message || !['user', 'assistant'].includes(message.role) || typeof message.content !== 'string') {
+        return res.status(400).json({ error: 'تتضمن المحادثة رسالة غير صالحة.' });
+      }
+      limitBodyString(message.content, index === contextMessages.length - 1 ? 10000 : 4000, 'رسالة المحادثة');
+      conversationCharacters += message.content.length;
+    }
+    if (conversationCharacters > 35000) {
+      const error: any = new Error('سجل المحادثة أطول من الحد الآمن للمتابعة. اختصر الرسائل السابقة ثم أعد المحاولة.');
+      error.statusCode = 413;
+      throw error;
+    }
+    const lastMessage = contextMessages[contextMessages.length - 1];
+    if (!lastMessage || lastMessage.role !== 'user') {
+      return res.status(400).json({ error: 'يجب أن تنتهي المحادثة بسؤال من المستخدم.' });
     }
 
     limitBodyString(lastMessage.content, 10000, 'رسالة المحادثة');
@@ -240,7 +248,7 @@ ${result}
         [
           ...(typeof originalContext === 'string' && originalContext.trim() ? [{ label: 'السياق الأصلي للقضية', text: originalContext }] : []),
           { label: 'النتيجة الحالية للمستند', text: result },
-          { label: 'سجل رسائل المحادثة السابقة', text: messages.slice(0, -1).map((message: any) => `${message.role}: ${message.content}`).join('\n\n') },
+          { label: 'سجل رسائل المحادثة السابقة', text: contextMessages.slice(0, -1).map((message: any) => `${message.role}: ${message.content}`).join('\n\n') },
         ],
       );
       const prompt = `أنت أمين، مساعد قانوني مصري شاطر وتفهم العامية المصرية بطلاقة. هذه متابعة لمهمة (${taskLabel}). أجب على طلب أو سؤال المحامي التالي في الشات مباشرة. إذا طلب عرض المذكرة أو جزء منها في الشات، اعرض المطلوب في الشات. لا تقم بتعديل المستند الأساسي. [تقرير العقل القانوني المنظم للسياق والنتيجة والمحادثة السابقة — مرجع شامل للمهمة الحالية]\n${legalChatContext}\n[طلب أو سؤال المحامي الحالي]\n${latestUserMessage}`;

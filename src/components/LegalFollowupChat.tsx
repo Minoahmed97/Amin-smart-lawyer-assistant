@@ -3,14 +3,15 @@ import { getSessionToken } from '../services/authService.ts';
 import { VoiceDictateButton } from './VoiceDictateButton.tsx';
 
 interface ChatMessage { role: 'user' | 'assistant'; content: string }
-interface Props { taskType: 'deconstruct' | 'qualify' | 'draft'; userId?: string | null; originalContext: string; result: string; onResultChange?: (nextResult: string) => void }
+interface Props { taskType: 'deconstruct' | 'qualify' | 'draft'; userId?: string | null; caseId?: string; originalContext: string; result: string; onResultChange?: (nextResult: string) => void }
 
-export const LegalFollowupChat: React.FC<Props> = ({ taskType, userId, originalContext, result, onResultChange }) => {
+export const LegalFollowupChat: React.FC<Props> = ({ taskType, userId, caseId, originalContext, result, onResultChange }) => {
   // A context-specific key preserves a conversation on refresh but isolates different cases.
+  const contextIdentity = `${String(caseId || '')}\n${originalContext}`;
   const contextFingerprint = (() => {
     let hash = 2166136261;
-    for (let i = 0; i < originalContext.length; i += 1) {
-      hash ^= originalContext.charCodeAt(i);
+    for (let i = 0; i < contextIdentity.length; i += 1) {
+      hash ^= contextIdentity.charCodeAt(i);
       hash = Math.imul(hash, 16777619);
     }
     return (hash >>> 0).toString(36);
@@ -132,6 +133,17 @@ export const LegalFollowupChat: React.FC<Props> = ({ taskType, userId, originalC
     event.preventDefault();
     const question = (recoveredQuestion ?? draft).trim();
     if (!question || loading || !result.trim()) return;
+    const savedTurns = messages.filter((message) =>
+      message && (message.role === 'user' || message.role === 'assistant') && typeof message.content === 'string'
+    );
+    const lastSavedTurn = savedTurns[savedTurns.length - 1];
+    const turnsBeforeQuestion = lastSavedTurn?.role === 'user' && lastSavedTurn.content === question
+      ? savedTurns.slice(0, -1)
+      : savedTurns;
+    const outboundMessages: ChatMessage[] = [
+      ...turnsBeforeQuestion.slice(-8),
+      { role: 'user', content: question },
+    ];
     const sessionToken = getSessionToken();
     if (!sessionToken) {
       setError('تعذر العثور على رمز جلسة الحساب في هذا المتصفح. حدّث الصفحة، وإذا استمرت المشكلة سجّل الدخول مرة أخرى.');
@@ -205,13 +217,13 @@ export const LegalFollowupChat: React.FC<Props> = ({ taskType, userId, originalC
             body: JSON.stringify({
               taskType: 'legal-chat',
               jobId,
-              // Send only the current request to the AI. Keep the full transcript
-              // in local UI state, but do not resend old chat turns or duplicate case context.
+              // Send the latest eight saved turns plus the current question.
+              // The original case context and generated result remain separate fields.
               payload: {
               taskType,
               originalContext: requestOriginalContext,
               result: requestResult,
-              messages: [{ role: 'user', content: question }],
+              messages: outboundMessages,
             },
             }),
           });
