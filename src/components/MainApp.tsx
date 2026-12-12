@@ -634,7 +634,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
           <>
             <div style={{ display: activeTab === 'deconstruct' && (aiWorkMode === 'deconstruct' || aiWorkMode === 'reply') ? 'block' : 'none' }}>
               <DeconstructView
-                key={aiWorkMode}
+                key={`${aiWorkMode}:${draftingData.caseContext?.caseId || 'unassigned'}`}
                 userId={userId}
                 taskMode={aiWorkMode === 'reply' ? 'reply' : 'deconstruct'}
                 caseContext={draftingData.caseContext}

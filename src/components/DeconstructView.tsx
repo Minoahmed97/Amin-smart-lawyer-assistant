@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { deconstructBrief, resumeSavedAiTask } from '../services/aiService.ts';
+import { deconstructBrief, getSavedAiTaskJobKey, resumeSavedAiTask } from '../services/aiService.ts';
 import { FileUploadZone } from './FileUploadZone.tsx';
 import { StyleTemplateSelector } from './StyleTemplateSelector.tsx';
 import { VoiceDictateButton } from './VoiceDictateButton.tsx';
@@ -53,37 +53,41 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
   onTransferToDrafting,
   onSaveCaseResult,
 }) => {
+  const caseStorageScope = caseContext?.caseId
+    ? `case_${String(caseContext.caseId).replace(/[^a-zA-Z0-9_-]/g, '_')}`
+    : undefined;
+  const scopedStorageKey = (key: string) => caseStorageScope ? `${key}_${caseStorageScope}` : key;
   const [opponentBriefText, setOpponentBriefText] = useState<string>(() => {
-    return persistentStorage.getItem('judicial_deconstruct_brief', '');
+    return persistentStorage.getItem(scopedStorageKey('judicial_deconstruct_brief'), '');
   });
   const [courtType, setCourtType] = useState<string>(() => {
-    return persistentStorage.getItem('judicial_deconstruct_court', '');
+    return persistentStorage.getItem(scopedStorageKey('judicial_deconstruct_court'), '');
   });
   const [caseNature, setCaseNature] = useState<string>(() => {
-    return persistentStorage.getItem('judicial_deconstruct_nature', '');
+    return persistentStorage.getItem(scopedStorageKey('judicial_deconstruct_nature'), '');
   });
   const [responseWorkType, setResponseWorkType] = useState<string>(() => {
-    return persistentStorage.getItem('judicial_deconstruct_response_work_type', '__smart__') || '__smart__';
+    return persistentStorage.getItem(scopedStorageKey('judicial_deconstruct_response_work_type'), '__smart__') || '__smart__';
   });
   const [ourPosition, setOurPosition] = useState<string>(() => {
-    return persistentStorage.getItem('judicial_deconstruct_position', '');
+    return persistentStorage.getItem(scopedStorageKey('judicial_deconstruct_position'), '');
   });
   const [additionalFacts, setAdditionalFacts] = useState<string>(() => {
-    return persistentStorage.getItem('judicial_deconstruct_addfacts', '');
+    return persistentStorage.getItem(scopedStorageKey('judicial_deconstruct_addfacts'), '');
   });
   const [requestedRequests, setRequestedRequests] = useState<string>(() => {
     return caseContext?.caseId
       ? caseContext.requests || ''
-      : persistentStorage.getItem('judicial_deconstruct_requested_requests', '');
+      : persistentStorage.getItem(scopedStorageKey('judicial_deconstruct_requested_requests'), '');
   });
   const requestedRequestsCaseIdRef = useRef(caseContext?.caseId || '');
-  const resultStorageKey = taskMode === 'reply' ? 'judicial_reply_result' : 'judicial_deconstruct_result';
-  const completionStorageKey = `${resultStorageKey}_complete`;
+  const resultStorageKey = scopedStorageKey(taskMode === 'reply' ? 'judicial_reply_result' : 'judicial_deconstruct_result');
+  const completionStorageKey = scopedStorageKey(`${taskMode === 'reply' ? 'judicial_reply_result' : 'judicial_deconstruct_result'}_complete`);
   const [analysisResult, setAnalysisResult] = useState<string>(() => {
     return persistentStorage.getItem(resultStorageKey, '');
   });
   const [uploadedDocName, setUploadedDocName] = useState<string>(() => {
-    return persistentStorage.getItem('judicial_deconstruct_docname', '');
+    return persistentStorage.getItem(scopedStorageKey('judicial_deconstruct_docname'), '');
   });
   const [selectedTemplate, setSelectedTemplate] = useState<StyleTemplate>(DEFAULT_STYLE_TEMPLATES[0]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -99,7 +103,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
   const [fontFamily, setFontFamily] = useState<'traditional' | 'amiri'>('traditional');
   const [fontSizePt, setFontSizePt] = useState<number>(18);
   const [isLiveEditing, setIsLiveEditing] = useState<boolean>(false);
-  const resultCaseIdRef = useRef<string | null>(null);
+  const resultCaseIdRef = useRef<string | null>(caseContext?.caseId || null);
   const caseResultIdRef = useRef<string | null>(null);
   const resultOperationRef = useRef(0);
   const clearPersistenceRef = useRef(false);
@@ -134,22 +138,22 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
 
 
   useEffect(() => {
-    if (clearPersistenceRef.current) persistentStorage.removeItem('judicial_deconstruct_brief'); else persistentStorage.setItem('judicial_deconstruct_brief', opponentBriefText);
+    if (clearPersistenceRef.current) persistentStorage.removeItem(scopedStorageKey('judicial_deconstruct_brief')); else persistentStorage.setItem(scopedStorageKey('judicial_deconstruct_brief'), opponentBriefText);
   }, [opponentBriefText]);
   useEffect(() => {
-    if (clearPersistenceRef.current) persistentStorage.removeItem('judicial_deconstruct_court'); else persistentStorage.setItem('judicial_deconstruct_court', courtType);
+    if (clearPersistenceRef.current) persistentStorage.removeItem(scopedStorageKey('judicial_deconstruct_court')); else persistentStorage.setItem(scopedStorageKey('judicial_deconstruct_court'), courtType);
   }, [courtType]);
   useEffect(() => {
-    if (clearPersistenceRef.current) persistentStorage.removeItem('judicial_deconstruct_nature'); else persistentStorage.setItem('judicial_deconstruct_nature', caseNature);
+    if (clearPersistenceRef.current) persistentStorage.removeItem(scopedStorageKey('judicial_deconstruct_nature')); else persistentStorage.setItem(scopedStorageKey('judicial_deconstruct_nature'), caseNature);
   }, [caseNature]);
   useEffect(() => {
-    if (clearPersistenceRef.current) persistentStorage.removeItem('judicial_deconstruct_response_work_type'); else persistentStorage.setItem('judicial_deconstruct_response_work_type', responseWorkType);
+    if (clearPersistenceRef.current) persistentStorage.removeItem(scopedStorageKey('judicial_deconstruct_response_work_type')); else persistentStorage.setItem(scopedStorageKey('judicial_deconstruct_response_work_type'), responseWorkType);
   }, [responseWorkType]);
   useEffect(() => {
-    if (clearPersistenceRef.current) persistentStorage.removeItem('judicial_deconstruct_position'); else persistentStorage.setItem('judicial_deconstruct_position', ourPosition);
+    if (clearPersistenceRef.current) persistentStorage.removeItem(scopedStorageKey('judicial_deconstruct_position')); else persistentStorage.setItem(scopedStorageKey('judicial_deconstruct_position'), ourPosition);
   }, [ourPosition]);
   useEffect(() => {
-    if (clearPersistenceRef.current) persistentStorage.removeItem('judicial_deconstruct_addfacts'); else persistentStorage.setItem('judicial_deconstruct_addfacts', additionalFacts);
+    if (clearPersistenceRef.current) persistentStorage.removeItem(scopedStorageKey('judicial_deconstruct_addfacts')); else persistentStorage.setItem(scopedStorageKey('judicial_deconstruct_addfacts'), additionalFacts);
   }, [additionalFacts]);
   useEffect(() => {
     const nextCaseId = caseContext?.caseId || '';
@@ -160,7 +164,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
   }, [caseContext?.caseId]);
 
   useEffect(() => {
-    if (clearPersistenceRef.current) persistentStorage.removeItem('judicial_deconstruct_requested_requests'); else persistentStorage.setItem('judicial_deconstruct_requested_requests', requestedRequests);
+    if (clearPersistenceRef.current) persistentStorage.removeItem(scopedStorageKey('judicial_deconstruct_requested_requests')); else persistentStorage.setItem(scopedStorageKey('judicial_deconstruct_requested_requests'), requestedRequests);
   }, [requestedRequests]);
   useEffect(() => {
     if (clearPersistenceRef.current) persistentStorage.removeItem(resultStorageKey); else persistentStorage.setItem(resultStorageKey, analysisResult);
@@ -169,7 +173,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
     persistentStorage.setItem(completionStorageKey, isDocumentComplete ? 'true' : 'false');
   }, [completionStorageKey, isDocumentComplete]);
   useEffect(() => {
-    if (clearPersistenceRef.current) persistentStorage.removeItem('judicial_deconstruct_docname'); else persistentStorage.setItem('judicial_deconstruct_docname', uploadedDocName);
+    if (clearPersistenceRef.current) persistentStorage.removeItem(scopedStorageKey('judicial_deconstruct_docname')); else persistentStorage.setItem(scopedStorageKey('judicial_deconstruct_docname'), uploadedDocName);
   }, [uploadedDocName]);
 
   useEffect(() => { clearPersistenceRef.current = false; });
@@ -188,21 +192,22 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
     setOurPosition('');
     setAdditionalFacts('');
     setRequestedRequests('');
-    persistentStorage.removeItem('judicial_deconstruct_requested_requests');
+    persistentStorage.removeItem(scopedStorageKey('judicial_deconstruct_requested_requests'));
     setAnalysisResult('');
     setUploadedDocName('');
-    persistentStorage.removeItem('judicial_deconstruct_brief');
-    persistentStorage.removeItem('judicial_deconstruct_worktype');
-    persistentStorage.removeItem('judicial_deconstruct_court');
-    persistentStorage.removeItem('judicial_deconstruct_nature');
-    persistentStorage.removeItem('judicial_deconstruct_response_work_type');
-    persistentStorage.removeItem('judicial_deconstruct_position');
-    persistentStorage.removeItem('judicial_deconstruct_addfacts');
-    persistentStorage.removeItem('judicial_deconstruct_result');
-    persistentStorage.removeItem('judicial_reply_result');
-    persistentStorage.removeItem('judicial_deconstruct_docname');
-    try { localStorage.removeItem(`amin_ai_job_deconstruct_${String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`); localStorage.removeItem(`amin_ai_job_reply_${String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`); } catch {}
-    try { const prefix = `amin_legal_followup_deconstruct_` + (String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')) + '_'; for (let i = localStorage.length - 1; i >= 0; i -= 1) { const key = localStorage.key(i); if (key && key.startsWith(prefix)) { localStorage.removeItem(key); localStorage.removeItem(`${key}_pending_job`); } } } catch {}
+    persistentStorage.removeItem(scopedStorageKey('judicial_deconstruct_brief'));
+    persistentStorage.removeItem(scopedStorageKey('judicial_deconstruct_worktype'));
+    persistentStorage.removeItem(scopedStorageKey('judicial_deconstruct_court'));
+    persistentStorage.removeItem(scopedStorageKey('judicial_deconstruct_nature'));
+    persistentStorage.removeItem(scopedStorageKey('judicial_deconstruct_response_work_type'));
+    persistentStorage.removeItem(scopedStorageKey('judicial_deconstruct_position'));
+    persistentStorage.removeItem(scopedStorageKey('judicial_deconstruct_addfacts'));
+    persistentStorage.removeItem(resultStorageKey);
+    persistentStorage.removeItem(completionStorageKey);
+    try {
+      localStorage.removeItem(getSavedAiTaskJobKey('deconstruct', userId, caseStorageScope));
+      localStorage.removeItem(getSavedAiTaskJobKey('reply', userId, caseStorageScope));
+    } catch {}
   };
 
   const [deconstructError, setDeconstructError] = useState<string>('');
@@ -214,7 +219,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
     let jobId = '';
     try {
       const taskJobType = taskMode === 'reply' ? 'reply' : 'deconstruct';
-      jobId = localStorage.getItem(`amin_ai_job_${taskJobType}_${String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`) || '';
+      jobId = localStorage.getItem(getSavedAiTaskJobKey(taskJobType, userId, caseStorageScope)) || '';
     } catch {}
     if (!jobId) return () => { active = false; };
     setIsLoading(true);
@@ -228,7 +233,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
         persistentStorage.setItem(resultStorageKey, next);
         return next;
       });
-    }, userId, (stage) => { if (active && operationId === resultOperationRef.current) setGenerationStage(stage === 'reviewing' ? 'reviewing' : 'drafting'); }).then((result) => {
+    }, userId, (stage) => { if (active && operationId === resultOperationRef.current) setGenerationStage(stage === 'reviewing' ? 'reviewing' : 'drafting'); }, caseStorageScope).then((result) => {
       if (!active || operationId !== resultOperationRef.current) return;
       setAnalysisResult(result);
       persistentStorage.setItem(resultStorageKey, result);
@@ -242,7 +247,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
       if (active && operationId === resultOperationRef.current) setIsLoading(false);
     });
     return () => { active = false; };
-  }, [userId, taskMode]);
+  }, [userId, taskMode, caseStorageScope]);
 
   const handleDeconstruct = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -272,6 +277,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
         requests: requestedRequests.trim(),
         caseContext,
         userId,
+        storageScope: caseStorageScope,
       }, (chunk) => {
         if (operationId === resultOperationRef.current) setAnalysisResult((current) => {
           const next = current + chunk;
@@ -515,12 +521,12 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
               if (!trimmed) return;
               setOpponentBriefText((prev) => {
                 const updated = prev ? `${prev}\n\n========================================\n[مستند: ${fileName}]:\n${trimmed}` : trimmed;
-                persistentStorage.setItem('judicial_deconstruct_brief', updated);
+                persistentStorage.setItem(scopedStorageKey('judicial_deconstruct_brief'), updated);
                 return updated;
               });
               setUploadedDocName((prev) => {
                 const updatedDoc = prev ? `${prev} | ${fileName}` : fileName;
-                persistentStorage.setItem('judicial_deconstruct_docname', updatedDoc);
+                persistentStorage.setItem(scopedStorageKey('judicial_deconstruct_docname'), updatedDoc);
                 return updatedDoc;
               });
             }}
@@ -536,8 +542,8 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
                 onClick={() => {
                   setUploadedDocName('');
                   setOpponentBriefText('');
-                  persistentStorage.removeItem('judicial_deconstruct_brief');
-                  persistentStorage.removeItem('judicial_deconstruct_docname');
+                  persistentStorage.removeItem(scopedStorageKey('judicial_deconstruct_brief'));
+                  persistentStorage.removeItem(scopedStorageKey('judicial_deconstruct_docname'));
                 }}
                 className="text-rose-400 hover:text-rose-300 text-[11px] font-bold underline cursor-pointer ml-2 flex-shrink-0"
               >
@@ -557,7 +563,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
                     onTranscript={(text) => {
                       setOpponentBriefText((prev) => {
                         const updated = prev ? `${prev} ${text}` : text;
-                        persistentStorage.setItem('judicial_deconstruct_brief', updated);
+                        persistentStorage.setItem(scopedStorageKey('judicial_deconstruct_brief'), updated);
                         return updated;
                       });
                     }}
@@ -1014,7 +1020,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
         generatedText={analysisReport}
         isComplete={isDocumentComplete}
       />}
-      {analysisResult && <LegalFollowupChat taskType="deconstruct" userId={userId} originalContext={`${opponentBriefText}\nالمحكمة: ${courtType}\nطبيعة النزاع: ${caseNature}\nموقفنا: ${ourPosition}\nوقائع إضافية: ${additionalFacts}`} result={analysisReport} onResultChange={(nextResult) => { const updated = combineLegalStrategyOutput(legalStrategyRecommendation, nextResult); setAnalysisResult(updated); persistentStorage.setItem(resultStorageKey, updated); }} />}
+      {analysisResult && <LegalFollowupChat taskType="deconstruct" userId={userId} caseId={caseContext?.caseId} originalContext={`${opponentBriefText}\nالمحكمة: ${courtType}\nطبيعة النزاع: ${caseNature}\nموقفنا: ${ourPosition}\nوقائع إضافية: ${additionalFacts}`} result={analysisReport} onResultChange={(nextResult) => { const updated = combineLegalStrategyOutput(legalStrategyRecommendation, nextResult); setAnalysisResult(updated); persistentStorage.setItem(resultStorageKey, updated); }} />}
     </div>
   );
 };

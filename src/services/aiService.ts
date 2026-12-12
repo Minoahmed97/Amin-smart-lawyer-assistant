@@ -210,6 +210,7 @@ function jobStorageKey(type: SavedJobType, userId?: string, storageScope?: strin
   const user = sanitizeStoragePart(userId || 'default');
   if (type === 'counter-brief') return `amin_judicial_draft_job_id_${user}`;
   if (type === 'ocr' && storageScope) return `amin_ai_job_ocr_${sanitizeStoragePart(storageScope)}_${user}`;
+  if (storageScope) return `amin_ai_job_${type}_${sanitizeStoragePart(storageScope)}_${user}`;
   return `amin_ai_job_${type}_${user}`;
 }
 
@@ -218,11 +219,11 @@ function draftJobPayloadKey(userId: string | undefined, fingerprint: string, job
 }
 function savedTaskPayloadKey(type: SavedJobType, userId?: string, scope?: string): string {
   const base = `amin_ai_job_payload_${sanitizeStoragePart(type)}_${sanitizeStoragePart(userId || 'default')}`;
-  return type === 'counter-brief' && scope ? `${base}_${sanitizeStoragePart(scope)}` : base;
+  return scope ? `${base}_${sanitizeStoragePart(scope)}` : base;
 }
 function savedTaskPartialKey(type: SavedJobType, userId?: string, scope?: string): string {
   const base = `amin_ai_job_partial_${sanitizeStoragePart(type)}_${sanitizeStoragePart(userId || 'default')}`;
-  return type === 'counter-brief' && scope ? `${base}_${sanitizeStoragePart(scope)}` : base;
+  return scope ? `${base}_${sanitizeStoragePart(scope)}` : base;
 }
 function saveTaskPayload(type: SavedJobType, userId: string | undefined, payload: Record<string, any>, scope?: string): void {
   try { localStorage.setItem(savedTaskPayloadKey(type, userId, scope), JSON.stringify(payload)); } catch {}
@@ -349,11 +350,12 @@ async function requestSavedJob<T extends Record<string, any>>(
   let jobPayload: T = payload;
   const initialDraftFingerprint = type === 'counter-brief' ? String((jobPayload as any)._draftCaseFingerprint || '') : '';
   const recoveryScopeKey = type === 'counter-brief' ? `${initialDraftFingerprint}_${jobId}` : undefined;
+  const taskRecoveryScope = recoveryScopeKey || (type !== 'counter-brief' ? storageScope : undefined);
   const hasProvidedPayload = Object.values(jobPayload).some((value) => value !== undefined && value !== null && String(value).length > 0);
-  const savedPayload = type === 'counter-brief' && recoveryScopeKey ? readDraftJobPayload(userId, initialDraftFingerprint, jobId) : readTaskPayload(type, userId);
+  const savedPayload = type === 'counter-brief' && recoveryScopeKey ? readDraftJobPayload(userId, initialDraftFingerprint, jobId) : readTaskPayload(type, userId, taskRecoveryScope);
   if (!hasProvidedPayload && savedPayload) jobPayload = savedPayload as T;
   if (Object.values(jobPayload).some((value) => value !== undefined && value !== null && String(value).length > 0)) {
-    saveTaskPayload(type, userId, jobPayload, recoveryScopeKey);
+    saveTaskPayload(type, userId, jobPayload, taskRecoveryScope);
     if (type === 'counter-brief' && recoveryScopeKey) saveDraftJobPayload(userId, initialDraftFingerprint, jobId, jobPayload);
   }
   let storage: Storage | null = null;
@@ -511,18 +513,18 @@ async function requestSavedJob<T extends Record<string, any>>(
         const delta = currentText.slice(lastText.length);
         if (delta && onChunk) onChunk(delta);
         lastText = currentText;
-        saveTaskPartial(type, userId, lastText, recoveryScopeKey);
+        saveTaskPartial(type, userId, lastText, taskRecoveryScope);
       } else if (currentText && !lastText) {
         if (onChunk) onChunk(currentText);
         lastText = currentText;
-        saveTaskPartial(type, userId, lastText, recoveryScopeKey);
+        saveTaskPartial(type, userId, lastText, taskRecoveryScope);
       }
 
       if (data.status === 'completed') {
         const result = String(data.result || lastText);
         if (type === 'ocr' && storageScope) updateSavedOcrJob(storageScope, userId, jobId, 'completed');
         else if (hasLocalJobReference()) storage?.removeItem(key);
-        clearTaskRecovery(type, userId, recoveryScopeKey);
+        clearTaskRecovery(type, userId, taskRecoveryScope);
         if (type === 'counter-brief' && recoveryScopeKey) {
           clearDraftJobPayload(userId, initialDraftFingerprint, jobId);
           clearSavedDraftJobReference(userId, initialDraftFingerprint, jobId);
@@ -549,7 +551,7 @@ async function requestSavedJob<T extends Record<string, any>>(
         const restoreResponse = await fetch('/api/gemini/jobs', {
           method: 'POST',
           headers,
-          body: JSON.stringify({ taskType: type, payload: { ...jobPayload, _resumePartialText: lastText || readTaskPartial(type, userId, recoveryScopeKey) }, jobId }),
+          body: JSON.stringify({ taskType: type, payload: { ...jobPayload, _resumePartialText: lastText || readTaskPartial(type, userId, taskRecoveryScope) }, jobId }),
         }).catch(() => null);
         if (restoreResponse?.ok) {
           consecutiveNotFound = 0;
@@ -616,11 +618,15 @@ export async function resumeDraftCounterBrief(
 }
 
 
-export async function resumeSavedAiTask(type: 'deconstruct' | 'reply' | 'qualify', jobId: string, onChunk?: (text: string) => void, userId?: string, onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void): Promise<string> {
-  const payload = readTaskPayload(type, userId) || {};
-  const partial = readTaskPartial(type, userId, recoveryScopeKey);
+export function getSavedAiTaskJobKey(type: 'deconstruct' | 'reply' | 'qualify', userId?: string, storageScope?: string): string {
+  return jobStorageKey(type, userId, storageScope);
+}
+
+export async function resumeSavedAiTask(type: 'deconstruct' | 'reply' | 'qualify', jobId: string, onChunk?: (text: string) => void, userId?: string, onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void, storageScope?: string): Promise<string> {
+  const payload = readTaskPayload(type, userId, storageScope) || {};
+  const partial = readTaskPartial(type, userId, storageScope);
   if (partial) payload._resumePartialText = partial;
-  return requestSavedJob(type, payload, onChunk, userId, jobId, undefined, undefined, undefined, { onStage });
+  return requestSavedJob(type, payload, onChunk, userId, jobId, storageScope, undefined, undefined, { onStage });
 }
 
 export async function runSavedPdfOcrTask(
@@ -837,7 +843,7 @@ async function callDirectGeminiApi(_prompt: string, _systemInstruction = EGYPTIA
   throw new Error('تعذر الاتصال بالخادم المركزي للذكاء الاصطناعي.');
 }
 
-export async function deconstructBrief( params: { taskMode?: 'deconstruct' | 'reply'; opponentBriefText: string; courtType?: string; caseNature?: string; judicialWorkType?: string; ourPosition?: string; additionalFacts?: string; requests?: string; caseContext?: LegalCaseContext; userId?: string; }, onChunk?: (text: string) => void, onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void ): Promise<string> {
+export async function deconstructBrief( params: { taskMode?: 'deconstruct' | 'reply'; opponentBriefText: string; courtType?: string; caseNature?: string; judicialWorkType?: string; ourPosition?: string; additionalFacts?: string; requests?: string; caseContext?: LegalCaseContext; userId?: string; storageScope?: string; }, onChunk?: (text: string) => void, onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void ): Promise<string> {
   await throttleRequests();
   const payload = {
     taskMode: params.taskMode || 'deconstruct',
@@ -855,7 +861,7 @@ export async function deconstructBrief( params: { taskMode?: 'deconstruct' | 're
 
   try {
     const jobType: SavedJobType = params.taskMode === 'reply' ? 'reply' : 'deconstruct';
-    const result = await requestSavedJob(jobType, payload, onChunk, params.userId, undefined, undefined, undefined, undefined, { onStage });
+    const result = await requestSavedJob(jobType, payload, onChunk, params.userId, undefined, params.storageScope, undefined, undefined, { onStage });
     return cleanDirectResponse(result);
   } catch (err: any) {
     throw new Error(err?.message || 'تعذر إتمام العملية عبر الخادم المركزي.');
@@ -874,7 +880,7 @@ export async function draftCounterBrief(params: { courtType?: string; circuit?: 
           : String((params.draftingMode === 'deconstruction_execution' ? params.executionPacket?.documentType : '') || params.caseContext?.selectedDocumentType || '').trim();
 
   const isDeconstructionExecution = params.draftingMode === 'deconstruction_execution';
-  const lawyerVaultContext = isDeconstructionExecution ? '' : getLawyerStyleContext({
+  const lawyerVaultContext = getLawyerStyleContext({
     courtType: params.courtType,
     briefType: params.briefType,
     judicialWorkType: effectiveWorkType,
@@ -894,7 +900,7 @@ export async function draftCounterBrief(params: { courtType?: string; circuit?: 
       taskMode: 'drafting',
       draftingMode: isDeconstructionExecution ? 'deconstruction_execution' : 'free',
       executionPacket: isDeconstructionExecution ? params.executionPacket : undefined,
-      vaultContext: isDeconstructionExecution ? '' : lawyerVaultContext,
+      vaultContext: lawyerVaultContext,
       caseAnalysisContext: '',
     };
     const existingPayloadLength = Object.entries(requestPayload).reduce(
