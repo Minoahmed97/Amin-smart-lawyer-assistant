@@ -111,6 +111,17 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
   const statuteVerification = splitStatuteVerificationReport(analysisResult);
   // Transfer fields are appended after the AMIN_DOCUMENT wrapper by the backend prompt.
   // Extract them from the full response before splitting the strategy/document sections.
+  const followupOriginalContext = `${opponentBriefText}\nالمحكمة: ${courtType}\nطبيعة النزاع: ${caseNature}\nموقفنا: ${ourPosition}\nوقائع إضافية: ${additionalFacts}`;
+  const followupContextIdentity = `${String(caseContext?.caseId || '')}\n${followupOriginalContext}`;
+  const followupContextFingerprint = (() => {
+    let hash = 2166136261;
+    for (let i = 0; i < followupContextIdentity.length; i += 1) {
+      hash ^= followupContextIdentity.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return (hash >>> 0).toString(36);
+  })();
+  const followupChatStorageKey = `amin_legal_followup_deconstruct_${String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}_${followupContextFingerprint}`;
   const parsedTransferOutput = splitDeconstructionTransferOutput(statuteVerification.document);
   const deconstructOutput = splitLegalStrategyOutput(parsedTransferOutput.report);
   const legalStrategyRecommendation = deconstructOutput.strategy;
@@ -207,6 +218,8 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
     try {
       localStorage.removeItem(getSavedAiTaskJobKey('deconstruct', userId, caseStorageScope));
       localStorage.removeItem(getSavedAiTaskJobKey('reply', userId, caseStorageScope));
+      localStorage.removeItem(followupChatStorageKey);
+      localStorage.removeItem(`${followupChatStorageKey}_pending_job`);
     } catch {}
   };
 
@@ -1020,7 +1033,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
         generatedText={analysisReport}
         isComplete={isDocumentComplete}
       />}
-      {analysisResult && <LegalFollowupChat taskType="deconstruct" userId={userId} caseId={caseContext?.caseId} originalContext={`${opponentBriefText}\nالمحكمة: ${courtType}\nطبيعة النزاع: ${caseNature}\nموقفنا: ${ourPosition}\nوقائع إضافية: ${additionalFacts}`} result={analysisReport} onResultChange={(nextResult) => { const updated = combineLegalStrategyOutput(legalStrategyRecommendation, nextResult); setAnalysisResult(updated); persistentStorage.setItem(resultStorageKey, updated); }} />}
+      {analysisResult && <LegalFollowupChat taskType="deconstruct" userId={userId} caseId={caseContext?.caseId} originalContext={followupOriginalContext} result={analysisReport} onResultChange={(nextResult) => { const updated = combineLegalStrategyOutput(legalStrategyRecommendation, nextResult); setAnalysisResult(updated); persistentStorage.setItem(resultStorageKey, updated); }} />}
     </div>
   );
 };
