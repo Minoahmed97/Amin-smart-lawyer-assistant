@@ -464,7 +464,11 @@ export default async function handler(req: any, res: any) {
     const draftingDefensesContext = '';
     const draftingRequestsContext = '';
     const draftingInstructionsContext = '';
-    const draftingAnalysisDeadline = Date.now() + 270000;
+    const workerDeadlineAt = Number(body?._workerDeadlineAt || 0);
+    const draftingStartedAt = Date.now();
+    const draftingAnalysisDeadline = Number.isFinite(workerDeadlineAt) && workerDeadlineAt > draftingStartedAt
+      ? Math.min(draftingStartedAt + 270000, workerDeadlineAt - 90000)
+      : draftingStartedAt + 270000;
 
     // Drafting is intentionally independent from external legal research.
     // Keep Google Search disabled here so research availability or failure can never gate document generation.

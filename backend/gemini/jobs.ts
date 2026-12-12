@@ -398,13 +398,24 @@ function safePayload(input: any, taskType: string) {
   return payload;
 }
 
-async function patchJob(id: string, userId: string, values: Record<string, unknown>) {
-  const res = await supabase(`${JOB_TABLE}?id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(userId)}&status=not.in.(completed,failed)`, {
+async function patchJob(id: string, userId: string, values: Record<string, unknown>, workerLeaseToken?: string) {
+  const ownershipFilter = workerLeaseToken
+    ? `&status=eq.running&worker_lease_token=eq.${encodeURIComponent(workerLeaseToken)}`
+    : '&status=not.in.(completed,failed)';
+  const res = await supabase(`${JOB_TABLE}?id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(userId)}${ownershipFilter}`, {
     method: 'PATCH',
-    headers: { Prefer: 'return=minimal' },
+    headers: { Prefer: workerLeaseToken ? 'return=representation' : 'return=minimal' },
     body: JSON.stringify({ ...values, updated_at: new Date().toISOString() }),
   });
   if (!res.ok) throw new Error(`تعذر تحديث حالة المهمة (${res.status}).`);
+  if (workerLeaseToken) {
+    const rows = await res.json().catch(() => []);
+    if (!Array.isArray(rows) || !rows.length) {
+      const error: any = new Error('انتهت ملكية عامل المهمة؛ مُنع العامل القديم من اعتماد أي نتيجة أو تحديث.');
+      error.name = 'WorkerLeaseLostError';
+      throw error;
+    }
+  }
 }
 
 // OCR only: atomically claim the terminal transition. The database condition
@@ -412,10 +423,11 @@ async function patchJob(id: string, userId: string, values: Record<string, unkno
 async function finalizeOcrJob(
   id: string,
   userId: string,
+  workerLeaseToken: string,
   values: Record<string, unknown>,
 ): Promise<boolean> {
   const res = await supabase(
-    `${JOB_TABLE}?id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.ocr&status=not.in.(completed,failed)`,
+    `${JOB_TABLE}?id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.ocr&status=eq.running&worker_lease_token=eq.${encodeURIComponent(workerLeaseToken)}`,
     {
       method: 'PATCH',
       headers: { Prefer: 'return=representation' },
@@ -442,12 +454,13 @@ async function isUserCancelledOcrJob(jobId: string, userId: string): Promise<boo
 }
 
 async function claimQueuedJob(jobId: string) {
+  const workerLeaseToken = crypto.randomUUID();
   const response = await supabase(
     `${JOB_TABLE}?id=eq.${encodeURIComponent(jobId)}&status=eq.queued`,
     {
       method: 'PATCH',
       headers: { Prefer: 'return=representation' },
-      body: JSON.stringify({ status: 'running', updated_at: new Date().toISOString() }),
+      body: JSON.stringify({ status: 'running', worker_lease_token: workerLeaseToken, updated_at: new Date().toISOString() }),
     },
   );
   if (!response.ok) throw new Error(`تعذر حجز المهمة من الطابور (${response.status}).`);
@@ -515,6 +528,11 @@ function startClaimedJob(job: any) {
   const userId = String(job?.user_id || '');
   const jobId = String(job?.id || '');
   const storedTaskType = String(job?.task_type || '');
+  const workerLeaseToken = String(job?.worker_lease_token || '');
+  if (!workerLeaseToken) {
+    console.error('Claimed AI job has no worker lease token:', jobId);
+    return;
+  }
   const payload = toPayload(job?.payload);
   delete payload._resumePartialText;
   if (storedTaskType !== 'ocr' && typeof job?.partial_result === 'string' && job.partial_result.trim()) {
@@ -525,7 +543,7 @@ function startClaimedJob(job: any) {
   const taskType = payload._actualTaskType === 'legal-chat' ? 'legal-chat' : storedTaskType;
   delete payload._actualTaskType;
   if (!userId || !jobId || !TASK_HANDLERS[taskType]) {
-    void patchJob(jobId, userId, { status: 'failed', error: 'بيانات المهمة المحفوظة غير صالحة.', payload: {} }).catch(() => undefined);
+    void patchJob(jobId, userId, { status: 'failed', error: 'بيانات المهمة المحفوظة غير صالحة.', payload: {}, worker_lease_token: null }, workerLeaseToken).catch(() => undefined);
     return;
   }
   const token = createSession(userId, 'background-worker', 10 * 60 * 1000);
@@ -540,7 +558,7 @@ function startClaimedJob(job: any) {
     body: payload,
     query: {},
   };
-  scheduleBackground(processJob(jobId, userId, token, taskType, payload, workerReq));
+  scheduleBackground(processJob(jobId, userId, token, taskType, payload, workerReq, workerLeaseToken));
 }
 
 /** Durable Vercel Queue consumer entry: claim and await the existing job pipeline. */
@@ -559,7 +577,7 @@ export async function runDurableQueuedJob(jobId: string): Promise<void> {
       {
         method: 'PATCH',
         headers: { Prefer: 'return=representation' },
-        body: JSON.stringify({ status: 'queued', error: null, updated_at: new Date().toISOString() }),
+        body: JSON.stringify({ status: 'queued', error: null, worker_lease_token: null, updated_at: new Date().toISOString() }),
       },
     );
     if (!requeued.ok) throw new Error(`تعذر استعادة المهمة المتوقفة (${requeued.status}).`);
@@ -571,6 +589,8 @@ export async function runDurableQueuedJob(jobId: string): Promise<void> {
   const claimed = await claimQueuedJob(jobId);
   if (!claimed) return;
   const userId = String(claimed.user_id || '');
+  const workerLeaseToken = String(claimed.worker_lease_token || '');
+  if (!workerLeaseToken) throw new Error('لم يُسجل رمز ملكية عامل المهمة بعد الحجز.');
   const storedTaskType = String(claimed.task_type || '');
   const payload = toPayload(claimed.payload);
   delete payload._resumePartialText;
@@ -580,7 +600,7 @@ export async function runDurableQueuedJob(jobId: string): Promise<void> {
   const taskType = payload._actualTaskType === 'legal-chat' ? 'legal-chat' : storedTaskType;
   delete payload._actualTaskType;
   if (!userId || !TASK_HANDLERS[taskType]) {
-    await patchJob(jobId, userId, { status: 'failed', error: 'بيانات المهمة المحفوظة غير صالحة.', payload: {} });
+    await patchJob(jobId, userId, { status: 'failed', error: 'بيانات المهمة المحفوظة غير صالحة.', payload: {}, worker_lease_token: null }, workerLeaseToken);
     return;
   }
   const token = createSession(userId, 'background-worker', 10 * 60 * 1000);
@@ -595,11 +615,11 @@ export async function runDurableQueuedJob(jobId: string): Promise<void> {
     body: payload,
     query: {},
   };
-  await processJob(jobId, userId, token, taskType, payload, workerReq);
+  await processJob(jobId, userId, token, taskType, payload, workerReq, workerLeaseToken);
 }
 
 async function loadQueueJob(jobId: string) {
-  const response = await supabase(`${JOB_TABLE}?select=id,user_id,task_type,payload,status,updated_at,partial_result&id=eq.${encodeURIComponent(jobId)}&limit=1`);
+  const response = await supabase(`${JOB_TABLE}?select=id,user_id,task_type,payload,status,updated_at,partial_result,worker_lease_token&id=eq.${encodeURIComponent(jobId)}&limit=1`);
   if (!response.ok) throw new Error(`تعذر قراءة المهمة من الطابور (${response.status}).`);
   const rows = await response.json();
   return Array.isArray(rows) ? rows[0] || null : null;
@@ -676,7 +696,7 @@ async function handleWorkerRequest(req: any, res: any) {
   }
 }
 
-async function retryTransientOcrJob(jobId: string, userId: string, payload: Record<string, string>, partialText: string, error: unknown): Promise<boolean> {
+async function retryTransientOcrJob(jobId: string, userId: string, payload: Record<string, string>, partialText: string, error: unknown, workerLeaseToken: string): Promise<boolean> {
   const message = String((error as any)?.message || error || '');
   const status = Number((error as any)?.statusCode || (error as any)?.status || (message.match(/"code"\s*:\s*(\d{3})/) || [])[1] || 0);
   const retryable = [408, 429, 500, 502, 503, 504].includes(status) ||
@@ -690,7 +710,7 @@ async function retryTransientOcrJob(jobId: string, userId: string, payload: Reco
     ...(partialText.trim() ? { _resumePartialText: partialText } : {}),
   };
   const response = await supabase(
-    `${JOB_TABLE}?id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.ocr&status=eq.running`,
+    `${JOB_TABLE}?id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.ocr&status=eq.running&worker_lease_token=eq.${encodeURIComponent(workerLeaseToken)}`,
     {
       method: 'PATCH',
       headers: { Prefer: 'return=representation' },
@@ -698,6 +718,7 @@ async function retryTransientOcrJob(jobId: string, userId: string, payload: Reco
         status: 'queued',
         error: `تعذرت المحاولة مؤقتاً (HTTP ${status || 'غير محدد'}). ستُعاد معالجة الملف تلقائياً دون حذفه.`,
         payload: nextPayload,
+        worker_lease_token: null,
         updated_at: new Date().toISOString(),
       }),
     },
@@ -717,7 +738,7 @@ async function retryTransientOcrJob(jobId: string, userId: string, payload: Reco
 }
 
 async function retryDeadlineDraftingJob(
-  jobId: string, userId: string, payload: Record<string, string>, partialText: string, error: unknown,
+  jobId: string, userId: string, payload: Record<string, string>, partialText: string, error: unknown, workerLeaseToken: string,
 ): Promise<boolean> {
   const message = String((error as any)?.message || error || '');
   const status = Number((error as any)?.statusCode || (error as any)?.status || (message.match(/"(?:code|status)"\s*:\s*(\d{3})/i) || message.match(/(?:HTTP|statusCode|code)[^0-9]{0,8}(425|429|503|504)/i) || [])[1] || 0);
@@ -735,7 +756,7 @@ async function retryDeadlineDraftingJob(
   // the running job payload. The worker's local payload is an older snapshot;
   // rebuilding from it would overwrite the latest checkpoint on retry.
   const currentResponse = await supabase(
-    `${JOB_TABLE}?select=payload&id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.counter-brief&status=eq.running&limit=1`,
+    `${JOB_TABLE}?select=payload&id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.counter-brief&status=eq.running&worker_lease_token=eq.${encodeURIComponent(workerLeaseToken)}&limit=1`,
   );
   if (!currentResponse.ok) {
     throw new Error(`تعذر استرجاع نقطة حفظ الصياغة قبل الاستكمال (${currentResponse.status}).`);
@@ -757,7 +778,7 @@ async function retryDeadlineDraftingJob(
   const nextPayload = { ...mergedPayload, _draftingRetryCount: String(attempts + 1) };
   delete nextPayload._resumePartialText;
   const response = await supabase(
-    `${JOB_TABLE}?id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.counter-brief&status=eq.running`,
+    `${JOB_TABLE}?id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.counter-brief&status=eq.running&worker_lease_token=eq.${encodeURIComponent(workerLeaseToken)}`,
     {
       method: 'PATCH',
       headers: { Prefer: 'return=representation' },
@@ -766,6 +787,7 @@ async function retryDeadlineDraftingJob(
         error: 'توقفت محاولة Gemini مؤقتاً (مهلة تنفيذ أو حصة نموذج)؛ حُفظت الأجزاء المكتملة ونقطة الاستكمال وستُعاد المحاولة تلقائياً.',
         payload: nextPayload,
         partial_result: partialText,
+        worker_lease_token: null,
         updated_at: new Date().toISOString(),
       }),
     },
@@ -787,7 +809,7 @@ async function retryDeadlineDraftingJob(
 }
 
 async function retryTransientDeconstructJob(
-  jobId: string, userId: string, payload: Record<string, string>, partialText: string, error: unknown,
+  jobId: string, userId: string, payload: Record<string, string>, partialText: string, error: unknown, workerLeaseToken: string,
 ): Promise<boolean> {
   const message = String((error as any)?.message || error || '');
   const status = Number(
@@ -807,7 +829,7 @@ async function retryTransientDeconstructJob(
   // Read the latest persisted payload before requeueing; never replace newer job data
   // with the worker's potentially stale in-memory copy.
   const currentResponse = await supabase(
-    `${JOB_TABLE}?select=payload,partial_result&id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.deconstruct&status=eq.running&limit=1`,
+    `${JOB_TABLE}?select=payload,partial_result&id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.deconstruct&status=eq.running&worker_lease_token=eq.${encodeURIComponent(workerLeaseToken)}&limit=1`,
   );
   if (!currentResponse.ok) {
     throw new Error(`تعذر استرجاع بيانات التفنيد قبل الاستكمال (${currentResponse.status}).`);
@@ -833,7 +855,7 @@ async function retryTransientDeconstructJob(
     : String(currentRows[0]?.partial_result || '');
 
   const response = await supabase(
-    `${JOB_TABLE}?id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.deconstruct&status=eq.running`,
+    `${JOB_TABLE}?id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.deconstruct&status=eq.running&worker_lease_token=eq.${encodeURIComponent(workerLeaseToken)}`,
     {
       method: 'PATCH',
       headers: { Prefer: 'return=representation' },
@@ -842,6 +864,7 @@ async function retryTransientDeconstructJob(
         error: 'توقفت محاولة التفنيد مؤقتاً بسبب تعذر خدمة Gemini أو انتهاء مهلة التنفيذ؛ حُفظ النص الجزئي وبيانات المهمة وستُستكمل تلقائياً.',
         payload: nextPayload,
         partial_result: savedPartial,
+        worker_lease_token: null,
         updated_at: new Date().toISOString(),
       }),
     },
@@ -868,9 +891,9 @@ async function retryTransientDeconstructJob(
   return true;
 }
 
-async function requeueDraftingStage(jobId: string, userId: string, partialText: string): Promise<void> {
+async function requeueDraftingStage(jobId: string, userId: string, partialText: string, workerLeaseToken: string): Promise<void> {
   const currentResponse = await supabase(
-    `${JOB_TABLE}?select=payload,partial_result&id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.counter-brief&status=eq.running&limit=1`,
+    `${JOB_TABLE}?select=payload,partial_result&id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.counter-brief&status=eq.running&worker_lease_token=eq.${encodeURIComponent(workerLeaseToken)}&limit=1`,
   );
   if (!currentResponse.ok) throw new Error(`تعذر استرجاع نقطة حفظ مرحلة الصياغة (${currentResponse.status}).`);
   const rows = await currentResponse.json().catch(() => []);
@@ -879,7 +902,7 @@ async function requeueDraftingStage(jobId: string, userId: string, partialText: 
   const savedPayload = toPayload(latest.payload);
   const savedPartial = partialText || String(latest.partial_result || '');
   const updated = await supabase(
-    `${JOB_TABLE}?id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.counter-brief&status=eq.running`,
+    `${JOB_TABLE}?id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.counter-brief&status=eq.running&worker_lease_token=eq.${encodeURIComponent(workerLeaseToken)}`,
     {
       method: 'PATCH',
       headers: { Prefer: 'return=representation' },
@@ -902,7 +925,9 @@ async function requeueDraftingStage(jobId: string, userId: string, partialText: 
   }));
 }
 
-async function processJob(jobId: string, userId: string, token: string, taskType: string, payload: Record<string, string>, originalReq: any) {
+async function processJob(jobId: string, userId: string, token: string, taskType: string, payload: Record<string, string>, originalReq: any, workerLeaseToken: string) {
+  const workerDeadlineAt = Date.now() + 270000;
+  let leaseLost = false;
   let fullText = typeof payload._resumePartialText === 'string' ? payload._resumePartialText : '';
   let persistedLength = fullText.length;
   let pendingWrite = Promise.resolve();
@@ -914,7 +939,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
   let lastGeminiConnection: { key: string; model: string } | null = null;
   
   const heartbeat = setInterval(() => {
-    void patchJob(jobId, userId, {}).catch(() => {});
+    void patchJob(jobId, userId, {}, workerLeaseToken).catch(() => { leaseLost = true; });
   }, 30_000);
 
   const fakeRes: any = {
@@ -947,7 +972,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
             if (taskType === 'ocr' || fullText.length - persistedLength >= 800) {
               persistedLength = fullText.length;
               const snapshot = fullText;
-              pendingWrite = pendingWrite.then(() => patchJob(jobId, userId, { partial_result: snapshot })).catch(() => {});
+              pendingWrite = pendingWrite.then(() => leaseLost ? undefined : patchJob(jobId, userId, { partial_result: snapshot }, workerLeaseToken)).catch(() => { leaseLost = true; });
             }
           } else if (event.type === 'error') {
             streamError = String(event.error || 'فشلت المهمة.');
@@ -961,7 +986,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
 
   try {
     phase = 'mark-running';
-    await patchJob(jobId, userId, { status: 'running', error: null });
+    await patchJob(jobId, userId, { status: 'running', error: null }, workerLeaseToken);
     if (taskType === 'ocr' && await isUserCancelledOcrJob(jobId, userId)) return;
     if (taskType === 'ocr' && payload.storagePath) {
       payload.base64Data = await downloadOcrObjectAsBase64(payload.storagePath);
@@ -975,6 +1000,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
         stream: true,
         _jobId: jobId,
         _jobUserId: userId,
+        _workerDeadlineAt: workerDeadlineAt,
         _onGeminiConnection: (key: string, model: string) => {
           if (key && model) lastGeminiConnection = { key, model };
         },
@@ -985,9 +1011,10 @@ async function processJob(jobId: string, userId: string, token: string, taskType
     if (taskType === 'ocr' && await isUserCancelledOcrJob(jobId, userId)) return;
     phase = 'flush-partial-result';
     await pendingWrite;
+    if (leaseLost) return;
     if (stageYielded && taskType === 'counter-brief') {
       phase = 'queue-next-drafting-stage';
-      await requeueDraftingStage(jobId, userId, fullText);
+      await requeueDraftingStage(jobId, userId, fullText, workerLeaseToken);
       return;
     }
     if (taskType === 'ocr' && typeof handlerJson?.text === 'string' && handlerJson.text.trim()) {
@@ -1003,7 +1030,8 @@ async function processJob(jobId: string, userId: string, token: string, taskType
 
     // Review only the proposed court document, never the analytical report.
     // Keep the first-stage report intact and append the reviewed document separately.
-    if (['counter-brief', 'reply'].includes(taskType) && fakeRes.statusCode < 400 && !streamError && fullText.trim()) {
+    const isDeconstructionReply = taskType === 'deconstruct' && payload.taskMode === 'reply';
+    if ((['counter-brief', 'reply'].includes(taskType) || isDeconstructionReply) && fakeRes.statusCode < 400 && !streamError && fullText.trim()) {
       const reviewStartedAt = Date.now();
       const firstStageText = fullText;
       const isDeconstructionReport = taskType === 'deconstruct' && payload.taskMode !== 'reply' && payload.taskMode !== 'drafting';
@@ -1014,17 +1042,18 @@ async function processJob(jobId: string, userId: string, token: string, taskType
         try {
           const vaultContext = String(payload.vaultContext || '');
           const hasLawyerReference = vaultContext.includes('[النموذج المرجعي المختار') && vaultContext.includes('[بصمة أسلوب المحامي — مرجع فعلي');
-          await patchJob(jobId, userId, { error: 'legal-review' });
-          await patchJob(jobId, userId, { partial_result: firstStageText });
+          await patchJob(jobId, userId, { error: 'legal-review' }, workerLeaseToken);
+          await patchJob(jobId, userId, { partial_result: firstStageText }, workerLeaseToken);
           const originalCharacters = proposedDocument.length;
           console.info('[legal-review] started', { jobId, taskType, documentCharacters: originalCharacters, estimatedInputTokens: Math.ceil(originalCharacters / 4), preferredConnectionAvailable: Boolean(lastGeminiConnection), hasLawyerReference });
-          const review = await reviewLegalDocument(proposedDocument, lastGeminiConnection || undefined, hasLawyerReference ? vaultContext : '');
+          const review = await reviewLegalDocument(proposedDocument, lastGeminiConnection || undefined, hasLawyerReference ? vaultContext : '', workerDeadlineAt);
           const reviewedDocument = review.document.trim();
           const strategy = firstStageText.match(/\[\[AMIN_STRATEGY\]\][\s\S]*?\[\[\/AMIN_STRATEGY\]\]/)?.[0] || '';
           fullText = `${strategy ? strategy + '\n\n' : ''}[[AMIN_DOCUMENT]]\n${reviewedDocument}\n[[/AMIN_DOCUMENT]]`;
           console.info('[legal-review] completed', { jobId, taskType, durationMs: Date.now() - reviewStartedAt, originalCharacters, reviewedCharacters: reviewedDocument.length, firstStageCharacters: firstStageText.length });
-          await patchJob(jobId, userId, { error: null });
+          await patchJob(jobId, userId, { error: null }, workerLeaseToken);
         } catch (reviewError: any) {
+          if (reviewError?.name === 'WorkerLeaseLostError') leaseLost = true;
           console.warn('[legal-review] failed', { jobId, taskType, durationMs: Date.now() - reviewStartedAt, error: safeDiagnosticMessage(reviewError?.message || reviewError) });
           reviewFailed = true;
           streamError = 'تعذر إكمال مراجعة المستند وتعديله في الجولة الثانية. احتُفظ بالتقرير والمرحلة الأولى ولم يُعتمد مستند غير مكتمل.';
@@ -1034,21 +1063,22 @@ async function processJob(jobId: string, userId: string, token: string, taskType
         streamError = 'لم يُعثر على متن المستند المحدد بعلامات المرحلة الأولى؛ لم يُرسل التقرير أو النص المختلط إلى المراجعة الثانية.';
       }
     }
+    if (leaseLost) return;
 
     if (fakeRes.statusCode >= 400 || streamError || !fullText.trim()) {
       const error = streamError || `تعذر إكمال المهمة (HTTP ${fakeRes.statusCode}).`;
       phase = 'persist-handler-failure';
-      if (taskType === 'counter-brief' && !reviewFailed && await retryDeadlineDraftingJob(jobId, userId, payload, fullText, error)) return;
-      if (taskType === 'deconstruct' && !reviewFailed && await retryTransientDeconstructJob(jobId, userId, payload, fullText, error)) return;
+      if (taskType === 'counter-brief' && !reviewFailed && await retryDeadlineDraftingJob(jobId, userId, payload, fullText, error, workerLeaseToken)) return;
+      if (taskType === 'deconstruct' && !reviewFailed && await retryTransientDeconstructJob(jobId, userId, payload, fullText, error, workerLeaseToken)) return;
       console.error('AI job handler returned failure:', JSON.stringify({ jobId, taskType, phase, statusCode: fakeRes.statusCode, error: safeDiagnosticMessage(error), hasPartialResult: Boolean(fullText.trim()) }));
       if (taskType === 'ocr') {
-        if (await retryTransientOcrJob(jobId, userId, payload, fullText, error)) return;
-        const finalized = await finalizeOcrJob(jobId, userId, {
-          status: 'failed', error, partial_result: fullText, payload: {}, completed_at: new Date().toISOString(),
+        if (await retryTransientOcrJob(jobId, userId, payload, fullText, error, workerLeaseToken)) return;
+        const finalized = await finalizeOcrJob(jobId, userId, workerLeaseToken, {
+          status: 'failed', error, partial_result: fullText, payload: {}, completed_at: new Date().toISOString(), worker_lease_token: null,
         });
         if (!finalized) return;
       } else {
-        await patchJob(jobId, userId, { status: 'failed', error, partial_result: fullText, payload: taskType === 'counter-brief' ? payload : {} });
+        await patchJob(jobId, userId, { status: 'failed', error, partial_result: fullText, payload: taskType === 'counter-brief' ? payload : {}, worker_lease_token: null }, workerLeaseToken);
       }
       await sendCompletionPush(userId, jobId, taskType, 'failed', payload.fileName || '');
       return;
@@ -1062,31 +1092,33 @@ async function processJob(jobId: string, userId: string, token: string, taskType
       payload: {},
       error: null,
       completed_at: completedAt,
+      worker_lease_token: null,
     };
     if (taskType === 'ocr') {
-      const finalized = await finalizeOcrJob(jobId, userId, completionValues);
+      const finalized = await finalizeOcrJob(jobId, userId, workerLeaseToken, completionValues);
       if (!finalized) return;
     } else {
-      await patchJob(jobId, userId, completionValues);
+      await patchJob(jobId, userId, completionValues, workerLeaseToken);
     }
     await sendCompletionPush(userId, jobId, taskType, 'completed', payload.fileName || '');
   } catch (err: any) {
+    if (leaseLost || err?.name === 'WorkerLeaseLostError') return;
     if (taskType === 'ocr' && await isUserCancelledOcrJob(jobId, userId)) return;
     await pendingWrite.catch(() => {});
     const message = String(err?.message || 'تعذر إكمال العملية.').slice(0, 1000);
     console.error('AI job processing failed:', JSON.stringify({ jobId, taskType, phase, error: safeDiagnosticMessage(message), hasPartialResult: Boolean(fullText.trim()) }));
     try {
       phase = 'persist-caught-failure';
-      if (taskType === 'counter-brief' && await retryDeadlineDraftingJob(jobId, userId, payload, fullText, message)) return;
-      if (taskType === 'deconstruct' && await retryTransientDeconstructJob(jobId, userId, payload, fullText, message)) return;
+      if (taskType === 'counter-brief' && await retryDeadlineDraftingJob(jobId, userId, payload, fullText, message, workerLeaseToken)) return;
+      if (taskType === 'deconstruct' && await retryTransientDeconstructJob(jobId, userId, payload, fullText, message, workerLeaseToken)) return;
       if (taskType === 'ocr') {
-        if (await retryTransientOcrJob(jobId, userId, payload, fullText, message)) return;
-        const finalized = await finalizeOcrJob(jobId, userId, {
-          status: 'failed', error: message, partial_result: fullText, payload: {}, completed_at: new Date().toISOString(),
+        if (await retryTransientOcrJob(jobId, userId, payload, fullText, message, workerLeaseToken)) return;
+        const finalized = await finalizeOcrJob(jobId, userId, workerLeaseToken, {
+          status: 'failed', error: message, partial_result: fullText, payload: {}, completed_at: new Date().toISOString(), worker_lease_token: null,
         });
         if (!finalized) return;
       } else {
-        await patchJob(jobId, userId, { status: 'failed', error: message, partial_result: fullText, payload: taskType === 'counter-brief' ? payload : {} });
+        await patchJob(jobId, userId, { status: 'failed', error: message, partial_result: fullText, payload: taskType === 'counter-brief' ? payload : {}, worker_lease_token: null }, workerLeaseToken);
       }
       await sendCompletionPush(userId, jobId, taskType, 'failed', payload.fileName || '');
     } catch (persistError: any) {
@@ -1397,7 +1429,7 @@ export default async function handler(req: any, res: any) {
             {
               method: 'PATCH',
               headers: { Prefer: 'return=representation' },
-              body: JSON.stringify({ status: 'queued', error: null, updated_at: new Date().toISOString() }),
+              body: JSON.stringify({ status: 'queued', error: null, worker_lease_token: null, updated_at: new Date().toISOString() }),
             },
           );
           const changedRows = requeued.ok ? await requeued.json() : [];
