@@ -76,7 +76,7 @@ export async function reviewLegalDocument(
       resumeGeminiKey: connection.key,
       resumeGeminiModel: connection.model,
       continuationContext: reviewPrompt,
-      legalResearch: true,
+      legalResearch: false,
       deadlineAt: reviewDeadlineAt,
     });
     const reviewedText = String(reviewed || '').trim();
