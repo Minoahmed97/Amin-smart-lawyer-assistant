@@ -925,6 +925,82 @@ async function requeueDraftingStage(jobId: string, userId: string, partialText: 
   }));
 }
 
+async function retryReviewOnlyJob(
+  jobId: string,
+  userId: string,
+  taskType: string,
+  payload: Record<string, string>,
+  firstStageText: string,
+  error: unknown,
+  workerLeaseToken: string,
+): Promise<boolean> {
+  const message = String((error as any)?.message || error || '');
+  const status = Number((error as any)?.statusCode || (error as any)?.status || (error as any)?.response?.status || 0);
+  const modelScopedQuota = status === 429 &&
+    /RESOURCE_EXHAUSTED|GenerateRequestsPerDayPerProjectPerModel|PerProjectPerModel/i.test(message) &&
+    /quotaDimensions[\\s\\S]{0,300}model|model[\\s\\S]{0,100}gemini/i.test(message) &&
+    !/project[- ]wide|quota for (?:the )?(?:entire )?project|spend.?cap|billing.?limit/i.test(message);
+  const incompleteReview = /لم تكتمل مراجعة الجزء|لم تكتمل مراجعة المستند بالكامل|لم تكتمل مراجعة المستند بالكامل/i.test(message);
+  const transientFailure = [408, 425, 500, 503, 504].includes(status) ||
+    /AbortError|operation was aborted|deadline.?exceeded|deadline expired|انتهت مهلة المراجعة|لم يتبق وقت آمن|timed?\\s*out|high demand|service unavailable|temporarily unavailable|fetch failed|econnreset|socket hang up|network error/i.test(message);
+  if (!modelScopedQuota && !incompleteReview && !transientFailure) return false;
+
+  const currentResponse = await supabase(
+    `${JOB_TABLE}?select=payload&id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.${encodeURIComponent(taskType)}&status=eq.running&worker_lease_token=eq.${encodeURIComponent(workerLeaseToken)}&limit=1`,
+  );
+  if (!currentResponse.ok) throw new Error(`تعذر استرجاع بيانات المراجعة قبل إعادة المحاولة (${currentResponse.status}).`);
+  const rows = await currentResponse.json().catch(() => []);
+  if (!Array.isArray(rows) || !rows.length) return false;
+
+  const latestPayload = toPayload(rows[0]?.payload);
+  const nextPayload: Record<string, string> = { ...payload, ...latestPayload };
+  const attempts = Math.max(0, Number(nextPayload._reviewRetryCount || 0));
+  const maxRetries = 2;
+  if (attempts >= maxRetries) return false;
+
+  nextPayload._reviewOnly = 'true';
+  nextPayload._reviewRetryCount = String(attempts + 1);
+  delete nextPayload._resumePartialText;
+
+  const response = await supabase(
+    `${JOB_TABLE}?id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.${encodeURIComponent(taskType)}&status=eq.running&worker_lease_token=eq.${encodeURIComponent(workerLeaseToken)}`,
+    {
+      method: 'PATCH',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({
+        status: 'queued',
+        error: 'تعثرت المراجعة النهائية مؤقتاً؛ حُفظ المستند الأولي وستُعاد المراجعة وحدها دون إعادة التوليد.',
+        payload: nextPayload,
+        partial_result: firstStageText,
+        worker_lease_token: null,
+        updated_at: new Date().toISOString(),
+      }),
+    },
+  );
+  if (!response.ok) throw new Error(`تعذر حفظ نقطة استكمال المراجعة (${response.status}).`);
+  const updatedRows = await response.json().catch(() => []);
+  if (!Array.isArray(updatedRows) || !updatedRows.length) return false;
+
+  const delayMs = Math.min(12000, 3000 * (attempts + 1));
+  scheduleBackground((async () => {
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    try {
+      await enqueueDurableAiJob(jobId);
+    } catch (queueError: any) {
+      scheduleBackground(dispatchQueuedJob(jobId));
+      console.warn('Legal review retry delivery deferred:', safeDiagnosticMessage(queueError?.message || queueError));
+    }
+  })());
+  console.warn('[legal-review] retry queued without regenerating first stage', {
+    jobId, taskType, retryCount: attempts + 1, maxRetries, delayMs,
+    preservedCharacters: firstStageText.length,
+    status: status || null,
+    incompleteReview,
+    modelScopedQuota,
+  });
+  return true;
+}
+
 async function processJob(jobId: string, userId: string, token: string, taskType: string, payload: Record<string, string>, originalReq: any, workerLeaseToken: string) {
   const workerDeadlineAt = Date.now() + 270000;
   let leaseLost = false;
@@ -1006,8 +1082,14 @@ async function processJob(jobId: string, userId: string, token: string, taskType
         },
       },
     };
-    phase = 'run-handler';
-    await TASK_HANDLERS[taskType](fakeReq, fakeRes);
+    if (payload._reviewOnly !== 'true') {
+      phase = 'run-handler';
+      await TASK_HANDLERS[taskType](fakeReq, fakeRes);
+    } else {
+      phase = 'resume-legal-review-only';
+      if (!fullText.trim()) throw new Error('تعذر استرجاع المستند الأولي لإعادة المراجعة؛ لم يُعاد توليده تلقائياً.');
+      console.info('[legal-review] resuming review-only retry', { jobId, taskType, preservedCharacters: fullText.length, retryCount: Number(payload._reviewRetryCount || 0) });
+    }
     if (taskType === 'ocr' && await isUserCancelledOcrJob(jobId, userId)) return;
     phase = 'flush-partial-result';
     await pendingWrite;
@@ -1054,9 +1136,17 @@ async function processJob(jobId: string, userId: string, token: string, taskType
           await patchJob(jobId, userId, { error: null }, workerLeaseToken);
         } catch (reviewError: any) {
           if (reviewError?.name === 'WorkerLeaseLostError') leaseLost = true;
-          console.warn('[legal-review] failed', { jobId, taskType, durationMs: Date.now() - reviewStartedAt, error: safeDiagnosticMessage(reviewError?.message || reviewError) });
+          const reviewStatus = Number(reviewError?.statusCode || reviewError?.status || reviewError?.response?.status || 0);
+          console.warn('[legal-review] failed', {
+            jobId, taskType, durationMs: Date.now() - reviewStartedAt,
+            status: reviewStatus || null,
+            errorName: String(reviewError?.name || 'Error'),
+            error: safeDiagnosticMessage(reviewError?.message || reviewError),
+          });
+          if (leaseLost) return;
+          if (await retryReviewOnlyJob(jobId, userId, taskType, payload, firstStageText, reviewError, workerLeaseToken)) return;
           reviewFailed = true;
-          streamError = 'تعذر إكمال مراجعة المستند وتعديله في الجولة الثانية. احتُفظ بالتقرير والمرحلة الأولى ولم يُعتمد مستند غير مكتمل.';
+          streamError = 'تعذر إكمال مراجعة المستند وتعديله في الجولة الثانية بعد استنفاد محاولات الاستكمال المحدودة. احتُفظ بالتقرير والمرحلة الأولى ولم يُعتمد مستند غير مكتمل.';
         }
       } else if (!isDeconstructionReport) {
         reviewFailed = true;
