@@ -942,7 +942,7 @@ async function retryReviewOnlyJob(
     !/project[- ]wide|quota for (?:the )?(?:entire )?project|spend.?cap|billing.?limit/i.test(message);
   const incompleteReview = /لم تكتمل مراجعة الجزء|لم تكتمل مراجعة المستند بالكامل/i.test(message);
   const transientFailure = [408, 425, 500, 503, 504].includes(status) ||
-    /AbortError|operation was aborted|deadline.?exceeded|deadline expired|انتهت مهلة المراجعة|لم يتبق وقت آمن|timed?\\s*out|high demand|service unavailable|temporarily unavailable|fetch failed|econnreset|socket hang up|network error/i.test(message);
+    /AbortError|operation was aborted|deadline.?exceeded|deadline expired|انتهت مهلة المراجعة|لم يتبق وقت آمن|timed?\s*out|high demand|service unavailable|temporarily unavailable|fetch failed|econnreset|socket hang up|network error/i.test(message);
   if (!modelScopedQuota && !incompleteReview && !transientFailure) return false;
 
   const currentResponse = await supabase(
