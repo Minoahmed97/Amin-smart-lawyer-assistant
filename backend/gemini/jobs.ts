@@ -1113,10 +1113,10 @@ async function processJob(jobId: string, userId: string, token: string, taskType
     // Review only the proposed court document, never the analytical report.
     // Keep the first-stage report intact and append the reviewed document separately.
     const isDeconstructionReply = taskType === 'deconstruct' && payload.taskMode === 'reply';
-    if ((['counter-brief', 'reply'].includes(taskType) || isDeconstructionReply) && fakeRes.statusCode < 400 && !streamError && fullText.trim()) {
+    const isDeconstructionReport = taskType === 'deconstruct' && payload.taskMode !== 'reply' && payload.taskMode !== 'drafting';
+    if ((['counter-brief', 'reply'].includes(taskType) || isDeconstructionReply || isDeconstructionReport) && fakeRes.statusCode < 400 && !streamError && fullText.trim()) {
       const reviewStartedAt = Date.now();
       const firstStageText = fullText;
-      const isDeconstructionReport = taskType === 'deconstruct' && payload.taskMode !== 'reply' && payload.taskMode !== 'drafting';
       const proposedDocument = isDeconstructionReport
         ? firstStageText.match(/\[\[AMIN_PROPOSED_DOCUMENT\]\]([\s\S]*?)\[\[\/AMIN_PROPOSED_DOCUMENT\]\]/)?.[1]?.trim() || ''
         : firstStageText.match(/\[\[AMIN_DOCUMENT\]\]([\s\S]*?)\[\[\/AMIN_DOCUMENT\]\]/)?.[1]?.trim() || '';
