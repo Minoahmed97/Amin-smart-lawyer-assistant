@@ -1,5 +1,5 @@
 import { defineHandler } from "nitro";
-import { fromNodeHandler, getQuery, readBody } from "nitro/h3";
+import { fromNodeHandler, getQuery } from "nitro/h3";
 import centralApiHandler from "../../../backend/centralApi.ts";
 
 const dispatch = fromNodeHandler(async (req: any, res: any) => {
@@ -34,7 +34,7 @@ export default defineHandler(async (event) => {
   }
 
   // Existing backend handlers expect parsed req.body and req.query properties.
-  node.req.body = await readBody(event);
+  node.req.body = await event.req.json();
   node.req.query = getQuery(event);
 
   return dispatch(event);
