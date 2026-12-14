@@ -1,69 +1,114 @@
 import { defineHandler } from "nitro";
-import { fromNodeHandler } from "nitro/h3";
 import centralApiHandler from "../../../backend/centralApi.ts";
 
-const dispatch = fromNodeHandler(async (req: any, res: any) => {
-  // Nitro v3 uses a Web Request runtime on Vercel. fromNodeHandler provides
-  // the Node-compatible request/response facade needed by legacy handlers.
-  if (typeof res.status !== "function") {
-    res.status = function (statusCode: number) {
+export default defineHandler(async (event) => {
+  const request = event.req;
+  const method = request.method.toUpperCase();
+  let body: any = {};
+
+  if (method !== "GET" && method !== "HEAD") {
+    const rawBody = await request.text();
+    if (rawBody.trim()) {
+      try {
+        body = JSON.parse(rawBody);
+      } catch {
+        return Response.json({ error: "Invalid JSON request body." }, { status: 400 });
+      }
+    }
+  }
+
+  const query: Record<string, string | string[]> = {};
+  for (const [key, value] of event.url.searchParams) {
+    const current = query[key];
+    query[key] = current === undefined ? value : Array.isArray(current) ? [...current, value] : [current, value];
+  }
+
+  const req: any = {
+    method,
+    url: event.url.pathname + event.url.search,
+    originalUrl: event.url.pathname + event.url.search,
+    headers: Object.fromEntries(request.headers.entries()),
+    body,
+    query,
+  };
+
+  let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+  let closed = false;
+  let statusCode = 200;
+  const headers = new Headers({
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+  });
+
+  const responseStream = new ReadableStream<Uint8Array>({
+    start(streamController) {
+      controller = streamController;
+    },
+    cancel() {
+      closed = true;
+    },
+  });
+
+  const res: any = {
+    statusCode,
+    headersSent: false,
+    writableEnded: false,
+    setHeader(name: string, value: string | number) {
+      headers.set(name, String(value));
+      return this;
+    },
+    getHeader(name: string) {
+      return headers.get(name);
+    },
+    status(code: number) {
+      statusCode = Number(code) || 200;
       this.statusCode = statusCode;
       return this;
-    };
-  }
-
-  if (typeof res.json !== "function") {
-    res.json = function (value: unknown) {
+    },
+    flushHeaders() {
+      this.headersSent = true;
+      return this;
+    },
+    write(value: string | Uint8Array) {
+      if (closed || this.writableEnded) return false;
+      this.headersSent = true;
+      const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
+      controller?.enqueue(bytes);
+      return true;
+    },
+    end(value?: string | Uint8Array) {
+      if (closed || this.writableEnded) return this;
+      if (value !== undefined) this.write(value);
+      this.writableEnded = true;
+      this.headersSent = true;
+      closed = true;
+      controller?.close();
+      return this;
+    },
+    json(value: unknown) {
       if (this.writableEnded) return this;
-      if (!this.headersSent && !this.getHeader?.("content-type")) {
-        this.setHeader("Content-Type", "application/json; charset=utf-8");
-      }
+      if (!headers.has("content-type")) headers.set("Content-Type", "application/json; charset=utf-8");
       this.end(JSON.stringify(value));
       return this;
-    };
-  }
+    },
+  };
 
-  // Populate the Express-style parsed body expected by the existing API
-  // handlers without requiring event.runtime.node to exist on Vercel's web
-  // entry runtime.
-  const method = String(req.method || "GET").toUpperCase();
-  if (method === "GET" || method === "HEAD") {
-    req.body = {};
-  } else if (req.body === undefined) {
-    const chunks: Uint8Array[] = [];
-    for await (const chunk of req) {
-      chunks.push(typeof chunk === "string" ? new TextEncoder().encode(chunk) : chunk);
-    }
-    const size = chunks.reduce((total, chunk) => total + chunk.byteLength, 0);
-    if (size > 50 * 1024 * 1024) {
-      return res.status(413).json({ error: "حجم الطلب أكبر من الحد المسموح." });
-    }
-    const merged = new Uint8Array(size);
-    let offset = 0;
-    for (const chunk of chunks) {
-      merged.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
-    const rawBody = new TextDecoder().decode(merged);
-    if (!rawBody.trim()) {
-      req.body = {};
+  try {
+    await centralApiHandler(req, res);
+    if (!res.writableEnded) res.end();
+  } catch (error: any) {
+    console.error("Nitro API dispatcher failed", method, event.url.pathname, String(error?.message || error));
+    if (!res.headersSent) {
+      statusCode = Number(error?.statusCode) || 500;
+      res.status(statusCode).json({
+        error: statusCode < 500 ? String(error?.message || "تعذر تنفيذ الطلب.") : "حدث خطأ داخلي في الخادم.",
+      });
     } else {
-      try {
-        req.body = JSON.parse(rawBody);
-      } catch {
-        return res.status(400).json({ error: "Invalid JSON request body." });
-      }
+      res.end();
     }
   }
 
-  const url = new URL(String(req.url || "/"), "http://localhost");
-  req.query = {};
-  for (const [key, value] of url.searchParams) {
-    const current = req.query[key];
-    req.query[key] = current === undefined ? value : Array.isArray(current) ? [...current, value] : [current, value];
-  }
-
-  return await centralApiHandler(req, res);
+  return new Response(responseStream, { status: statusCode, headers });
 });
-
-export default defineHandler((event) => dispatch(event));
