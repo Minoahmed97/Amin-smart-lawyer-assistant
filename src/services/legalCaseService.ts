@@ -1,6 +1,11 @@
 import { LegalCaseContext } from '../types.ts';
-import { getSessionToken } from './authService.ts';
 import { persistentStorage } from '../utils/persistentStorage.ts';
+import {
+  deleteLocalLegalCaseRecord,
+  listLocalLegalCaseRecords,
+  saveLocalLegalCaseRecord,
+  type LocalLegalCaseRecord,
+} from '../utils/legalCaseStorage.ts';
 
 export interface LegalCaseRecord {
   case_id: string;
@@ -10,105 +15,94 @@ export interface LegalCaseRecord {
 }
 
 const safeUserKey = (userId: string) => String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_');
-const tombstoneKey = (userId: string) => `amin_deleted_legal_cases_${safeUserKey(userId)}`;
+const legacyCasesKey = (userId: string) => `amin_legal_case_files_${safeUserKey(userId)}`;
+const legacyTombstoneKey = (userId: string) => `amin_deleted_legal_cases_${safeUserKey(userId)}`;
+const migrations = new Map<string, Promise<void>>();
 
-function readDeletedCaseIds(userId: string): string[] {
-  const ids = persistentStorage.getJSON<string[]>(tombstoneKey(userId), []);
-  return Array.isArray(ids) ? ids.filter((id) => typeof id === 'string' && id.length > 0) : [];
+function validCaseRecord(row: any): row is LegalCaseRecord {
+  return Boolean(row?.case_id && row?.case_data?.caseId === row.case_id);
 }
 
-function writeDeletedCaseIds(userId: string, ids: string[]) {
-  persistentStorage.setJSON(tombstoneKey(userId), [...new Set(ids)]);
+async function migrateLegacyCases(userId: string): Promise<void> {
+  if (!userId) return;
+  const existingMigration = migrations.get(userId);
+  if (existingMigration) return existingMigration;
+
+  const migration = (async () => {
+    const oldRows = persistentStorage.getJSON<LegalCaseRecord[]>(legacyCasesKey(userId), []);
+    const deletedIds = persistentStorage.getJSON<string[]>(legacyTombstoneKey(userId), []);
+    const deleted = new Set(Array.isArray(deletedIds) ? deletedIds : []);
+    if (!Array.isArray(oldRows) || oldRows.length === 0) {
+      persistentStorage.removeItem(legacyTombstoneKey(userId));
+      return;
+    }
+
+    const currentRows = await listLocalLegalCaseRecords(userId);
+    const currentById = new Map(currentRows.map((row) => [row.case_id, row]));
+    for (const oldRow of oldRows) {
+      if (!validCaseRecord(oldRow) || deleted.has(oldRow.case_id)) continue;
+      const current = currentById.get(oldRow.case_id);
+      const oldTime = Date.parse(oldRow.updated_at || '') || 0;
+      const currentTime = Date.parse(current?.updated_at || '') || 0;
+      if (!current || oldTime > currentTime) {
+        const migrated: LocalLegalCaseRecord = {
+          userId,
+          case_id: oldRow.case_id,
+          case_data: oldRow.case_data,
+          created_at: oldRow.created_at,
+          updated_at: oldRow.updated_at || new Date().toISOString(),
+        };
+        await saveLocalLegalCaseRecord(migrated);
+      }
+    }
+
+    // Remove the old copy only after every valid record has been committed to IndexedDB.
+    persistentStorage.removeItem(legacyCasesKey(userId));
+    persistentStorage.removeItem(legacyTombstoneKey(userId));
+  })();
+
+  migrations.set(userId, migration);
+  try {
+    await migration;
+  } finally {
+    migrations.delete(userId);
+  }
 }
 
-const localKey = (userId: string) => `amin_legal_case_files_${safeUserKey(userId)}`;
-
-function readLocalCases(userId: string): LegalCaseRecord[] {
-  const rows = persistentStorage.getJSON<LegalCaseRecord[]>(localKey(userId), []);
-  return Array.isArray(rows) ? rows.filter((row) => row?.case_id && row?.case_data?.caseId === row.case_id) : [];
+export async function listLegalCases(userId: string): Promise<{ cases: LegalCaseRecord[]; localAvailable: boolean }> {
+  await migrateLegacyCases(userId);
+  const rows = await listLocalLegalCaseRecords(userId);
+  return {
+    cases: rows.map(({ case_id, case_data, created_at, updated_at }) => ({ case_id, case_data, created_at, updated_at })),
+    localAvailable: true,
+  };
 }
 
-function writeLocalCase(userId: string, context: LegalCaseContext): LegalCaseRecord[] {
-  const rows = readLocalCases(userId);
+export async function saveLegalCase(userId: string, context: LegalCaseContext): Promise<{ cases: LegalCaseRecord[]; localSaved: boolean }> {
+  if (!context?.caseId) throw new Error('معرّف ملف القضية غير موجود.');
+  await migrateLegacyCases(userId);
+  const existing = (await listLocalLegalCaseRecords(userId)).find((row) => row.case_id === context.caseId);
   const now = new Date().toISOString();
-  const next: LegalCaseRecord = {
+  await saveLocalLegalCaseRecord({
+    userId,
     case_id: context.caseId,
     case_data: context,
-    created_at: rows.find((row) => row.case_id === context.caseId)?.created_at || now,
+    created_at: existing?.created_at || now,
     updated_at: now,
-  };
-  const updated = [next, ...rows.filter((row) => row.case_id !== context.caseId)].slice(0, 100);
-  persistentStorage.setJSON(localKey(userId), updated);
-  return updated;
-}
-
-async function request(path: string, init: RequestInit = {}) {
-  const token = getSessionToken();
-  if (!token) throw new Error('جلسة الحساب غير متاحة؛ يرجى تسجيل الدخول من جديد.');
-  const headers = new Headers(init.headers || {});
-  headers.set('Authorization', `Bearer ${token}`);
-  if (init.body) headers.set('Content-Type', 'application/json');
-  const response = await fetch(path, { ...init, headers });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data?.error || 'تعذر الاتصال بتخزين ملفات القضايا.');
-  return data;
-}
-
-export async function listLegalCases(userId: string): Promise<{ cases: LegalCaseRecord[]; cloudAvailable: boolean }> {
-  const localCases = readLocalCases(userId);
-  let deletedIds = readDeletedCaseIds(userId);
-  try {
-    // Retry cloud deletions that were queued while the user was offline.
-    for (const deletedId of deletedIds) {
-      try {
-        await request(`/api/cases?caseId=${encodeURIComponent(deletedId)}`, { method: 'DELETE' });
-        deletedIds = deletedIds.filter((id) => id !== deletedId);
-        writeDeletedCaseIds(userId, deletedIds);
-      } catch {}
-    }
-    const data = await request('/api/cases');
-    const cloudCases = Array.isArray(data?.cases) ? data.cases as LegalCaseRecord[] : [];
-    const merged = new Map<string, LegalCaseRecord>();
-    for (const row of localCases) merged.set(row.case_id, row);
-    for (const row of cloudCases) {
-      const local = merged.get(row.case_id);
-      if (!local || Date.parse(row.updated_at || '') >= Date.parse(local.updated_at || '')) merged.set(row.case_id, row);
-    }
-    const cases = [...merged.values()].filter((row) => !deletedIds.includes(row.case_id))
-      .sort((a, b) => Date.parse(b.updated_at || '') - Date.parse(a.updated_at || ''));
-    return { cases, cloudAvailable: true };
-  } catch {
-    return { cases: localCases.filter((row) => !deletedIds.includes(row.case_id)), cloudAvailable: false };
-  }
-}
-
-export async function saveLegalCase(userId: string, context: LegalCaseContext): Promise<{ cases: LegalCaseRecord[]; cloudSaved: boolean }> {
-  const localCases = writeLocalCase(userId, context);
-  try {
-    await request('/api/cases', {
-      method: 'POST',
-      body: JSON.stringify({ caseId: context.caseId, caseData: context }),
-    });
-    const { cases } = await listLegalCases(userId);
-    return { cases, cloudSaved: true };
-  } catch {
-    return { cases: localCases, cloudSaved: false };
-  }
-}
-
-export async function deleteLegalCase(userId: string, caseId: string): Promise<{ cases: LegalCaseRecord[]; cloudDeleted: boolean }> {
-  writeDeletedCaseIds(userId, [...readDeletedCaseIds(userId), caseId]);
-  persistentStorage.setJSON(localKey(userId), readLocalCases(userId).filter((row) => row.case_id !== caseId));
-  let cloudDeleted = false;
-  try {
-    await request(`/api/cases?caseId=${encodeURIComponent(caseId)}`, { method: 'DELETE' });
-    writeDeletedCaseIds(userId, readDeletedCaseIds(userId).filter((id) => id !== caseId));
-    cloudDeleted = true;
-  } catch {}
+  });
   const { cases } = await listLegalCases(userId);
-  return { cases, cloudDeleted };
+  return { cases, localSaved: true };
 }
 
-export function getLocalLegalCases(userId: string): LegalCaseRecord[] {
-  return readLocalCases(userId);
+export async function deleteLegalCase(userId: string, caseId: string): Promise<{ cases: LegalCaseRecord[]; localDeleted: boolean }> {
+  await migrateLegacyCases(userId);
+  await deleteLocalLegalCaseRecord(userId, caseId);
+  const { cases } = await listLegalCases(userId);
+  return { cases, localDeleted: true };
+}
+
+export async function getLocalLegalCases(userId: string): Promise<LegalCaseRecord[]> {
+  await migrateLegacyCases(userId);
+  const rows = await listLocalLegalCaseRecords(userId);
+  return rows.map(({ case_id, case_data, created_at, updated_at }) => ({ case_id, case_data, created_at, updated_at }));
 }
