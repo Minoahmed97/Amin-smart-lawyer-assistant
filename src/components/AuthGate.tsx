@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { LogIn, ShieldCheck } from 'lucide-react';
 import { getDeviceFingerprint } from '../utils/deviceFingerprint.ts';
-import { getSessionToken, clearSession, loginAccount, PlatformUser } from '../services/authService.ts';
+import { getSessionToken, clearSession, getCachedAccount, loginAccount, PlatformUser } from '../services/authService.ts';
 
 interface Props { onAuthenticated: (user: PlatformUser) => void; }
 
@@ -48,8 +48,15 @@ export const AuthGate: React.FC<Props> = ({ onAuthenticated }) => {
         if (attempts < 4) {
           retryTimer = setTimeout(checkSession, 1200 * attempts);
         } else {
-          setSessionCheckError('تعذر التحقق من الحساب بسبب مشكلة اتصال مؤقتة. بيانات الدخول ما زالت محفوظة؛ تحقق من الاتصال ثم أعد تحميل التطبيق.');
-          setCheckingSession(false);
+          const cachedUser = getCachedAccount();
+          if (cachedUser) {
+            // Reopen the locally stored app profile; online AI requests still
+            // require the signed owner token to be accepted by the server.
+            onAuthenticated(cachedUser);
+          } else {
+            setSessionCheckError('تعذر التحقق من الحساب بسبب مشكلة اتصال مؤقتة. بيانات الدخول ما زالت محفوظة؛ تحقق من الاتصال ثم أعد تحميل التطبيق.');
+            setCheckingSession(false);
+          }
         }
       }
     };
