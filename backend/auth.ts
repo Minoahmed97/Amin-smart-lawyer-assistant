@@ -90,8 +90,8 @@ export async function requireActiveSession(req: any) {
 /**
  * Additive persistent protection against switching between AI endpoints to
  * evade aggregate usage limits. Existing per-endpoint rateLimit calls,
- * session checks, credit checks and operation accounting remain in place.
- * The configured account bypasses these NEW aggregate limits only.
+ * session checks and operation accounting remain in place. Counters are held
+ * in process memory only; no durable database rate-limit records are written.
  */
 const localRateWindows = new Map<string, number[]>();
 async function consumePersistentRateLimit(scope: string, identity: string, limit: number, windowMs: number, req?: any) {
@@ -124,7 +124,7 @@ function isAiRateLimitExempt(session: { userId: string; username?: string }): bo
  * The old 30-second cooldown stays disabled. Existing per-endpoint limits and
  * all original account/credit checks remain intact; only aggregate limits are added.
  */
-export async function enforceAiCooldown(req: any, validatedSession?: { userId: string }) {
+export async function enforceAiCooldown(req: any, validatedSession?: { userId: string; username?: string }) {
   const session = validatedSession || (await requireActiveSession(req)).session;
   if (!isAiRateLimitExempt(session)) {
     await consumePersistentRateLimit('ai-global-10m', session.userId, 5, 10 * 60 * 1000, req);
