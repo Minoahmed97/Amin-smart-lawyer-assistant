@@ -101,7 +101,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
   const [legalCases, setLegalCases] = useState<LegalCaseRecord[]>([]);
   const [activeCaseId, setActiveCaseId] = useState<string>(() => persistentStorage.getItem(`amin_active_legal_case_${String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`, ''));
   const [caseSelectionRevision, setCaseSelectionRevision] = useState(0);
-  const [caseStorageStatus, setCaseStorageStatus] = useState<'loading' | 'cloud' | 'local' | 'error'>('loading');
+  const [caseStorageStatus, setCaseStorageStatus] = useState<'loading' | 'local' | 'error'>('loading');
 
   const restoreCaseIntoDrafting = (context: LegalCaseContext) => {
     const preferredFacts = [...(context.materials || [])].reverse().find((item) => item.kind === 'drafting_snapshot')
@@ -133,10 +133,10 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
   useEffect(() => {
     let active = true;
     setCaseStorageStatus('loading');
-    void listLegalCases(userId).then(({ cases, cloudAvailable }) => {
+    void listLegalCases(userId).then(({ cases, localAvailable }) => {
       if (!active) return;
       setLegalCases(cases);
-      setCaseStorageStatus(cloudAvailable ? 'cloud' : 'local');
+      setCaseStorageStatus(localAvailable ? 'local' : 'error');
       const storedActiveId = persistentStorage.getItem(`amin_active_legal_case_${String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`, '');
       const selected = cases.find((row) => row.case_id === storedActiveId) || null;
       if (selected) {
@@ -156,10 +156,10 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
     if (!context?.caseId) return;
     let active = true;
     const timer = window.setTimeout(() => {
-      void saveLegalCase(userId, context).then(({ cases, cloudSaved }) => {
+      void saveLegalCase(userId, context).then(({ cases, localSaved }) => {
         if (!active) return;
         setLegalCases(cases);
-        setCaseStorageStatus(cloudSaved ? 'cloud' : 'local');
+        setCaseStorageStatus(localSaved ? 'local' : 'error');
         setActiveCaseId(context.caseId);
         persistentStorage.setItem(`amin_active_legal_case_${String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`, context.caseId);
       });
@@ -215,14 +215,14 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
     setDraftingData((previous) => previous.caseContext?.caseId === updatedContext.caseId
       ? { ...previous, caseTitle, caseContext: updatedContext }
       : previous);
-    const { cases, cloudSaved } = await saveLegalCase(userId, updatedContext);
+    const { cases, localSaved } = await saveLegalCase(userId, updatedContext);
     setLegalCases(cases);
-    setCaseStorageStatus(cloudSaved ? 'cloud' : 'local');
+    setCaseStorageStatus(localSaved ? 'local' : 'error');
     setActiveCaseId(updatedContext.caseId);
     persistentStorage.setItem(`amin_active_legal_case_${String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`, updatedContext.caseId);
-    window.alert(cloudSaved
-      ? 'تم حفظ القضية والنتائج والمستندات المرتبطة بها في التخزين السحابي.'
-      : 'تم حفظ القضية والنتائج والمستندات على هذا الجهاز مؤقتًا؛ تعذر الاتصال بالتخزين السحابي.');
+    window.alert(localSaved
+      ? 'تم حفظ القضية والنتائج والمستندات محليًا على هذا الجهاز بنجاح.'
+      : 'تعذر تأكيد حفظ ملف القضية محليًا. لا تغلق الصفحة قبل إعادة المحاولة.');
   };
 
   const handleDeleteCurrentCase = async () => {
@@ -230,18 +230,18 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
     const caseName = String(selectedLegalCase.case_data.caseTitle || 'القضية المحددة').trim();
     if (!window.confirm(`هل تريد حذف "${caseName}"؟ سيُحذف ملف القضية وما يتضمنه من نتائج ومستندات محفوظة.`)) return;
     const deletedCaseId = activeCaseId;
-    const { cases, cloudDeleted } = await deleteLegalCase(userId, deletedCaseId);
+    const { cases, localDeleted } = await deleteLegalCase(userId, deletedCaseId);
     setLegalCases(cases);
-    setCaseStorageStatus(cloudDeleted ? 'cloud' : 'local');
+    setCaseStorageStatus(localDeleted ? 'local' : 'error');
     setActiveCaseId('');
     persistentStorage.removeItem(`amin_active_legal_case_${String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`);
     setDraftingData((previous) => previous.caseContext?.caseId === deletedCaseId
       ? { ...previous, caseTitle: '', caseContext: undefined }
       : previous);
     setCaseSelectionRevision((value) => value + 1);
-    window.alert(cloudDeleted
-      ? 'تم حذف ملف القضية المحفوظ.'
-      : 'تم إخفاء القضية وحذف نسختها المحلية. سيُعاد محاولة حذف النسخة السحابية عند توفر الاتصال.');
+    window.alert(localDeleted
+      ? 'تم حذف ملف القضية من التخزين المحلي على هذا الجهاز.'
+      : 'تعذر تأكيد حذف ملف القضية محليًا.');
   };
 
   const createCaseId = () => `case-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -261,9 +261,9 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
     persistentStorage.setItem('amin_active_legal_case_' + String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_'), caseId);
     setDraftingData({ caseTitle: context.caseTitle, caseContext: context, facts: '', defenses: '', requests: '', caseAnalysisContext: '' });
     setCaseSelectionRevision((value) => value + 1);
-    void saveLegalCase(userId, context).then(({ cases, cloudSaved }) => {
+    void saveLegalCase(userId, context).then(({ cases, localSaved }) => {
       setLegalCases(cases);
-      setCaseStorageStatus(cloudSaved ? 'cloud' : 'local');
+      setCaseStorageStatus(localSaved ? 'local' : 'error');
     });
   };
 
@@ -557,7 +557,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
               ))}
             </select>
             <span className="text-xs text-slate-400">
-              {caseStorageStatus === 'cloud' ? 'محفوظ سحابيًا' : caseStorageStatus === 'local' ? 'حفظ محلي مؤقت' : caseStorageStatus === 'loading' ? 'جارٍ تحميل الملفات…' : 'تعذر تحميل التخزين'}
+              {caseStorageStatus === 'local' ? 'محفوظ محليًا على هذا الجهاز' : caseStorageStatus === 'loading' ? 'جارٍ تحميل الملفات…' : 'تعذر تحميل التخزين المحلي'}
             </span>
             <span className="w-full text-[11px] text-slate-400">أنشئ أو اختر ملف قضية قبل إجراء التفنيد أو الصياغة أو التكييف؛ النتائج تُحفظ تلقائيًا بعد اكتمالها، ويمكنك الضغط على زر الحفظ لحفظ القضية والنتائج والمستندات فورًا.</span>
           </div>
