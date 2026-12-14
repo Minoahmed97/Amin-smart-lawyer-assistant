@@ -3,6 +3,11 @@ const BACKUP_VERSION = 3;
 const APP_DATABASE_NAMES = ['amin-file-batch-storage', 'amin-legal-vault-original-files', 'amin-legal-data'] as const;
 const PBKDF2_ITERATIONS = 310_000;
 const EXCLUDED_STORAGE_KEY = /(^amin_(?:platform|admin)_session$|^admin_owner_logged_in$|(^|[_-])(token|password|secret|api[_-]?key|authorization)([_-]|$)|supabase)/i;
+const APP_STORAGE_KEY_PREFIXES = ['amin_', 'judicial_', '_judicial_', '_egyptian_'];
+
+function isAppStorageKey(key: string): boolean {
+  return APP_STORAGE_KEY_PREFIXES.some((prefix) => key.startsWith(prefix));
+}
 
 type EncodedValue = any;
 type StoreSnapshot = { name: string; keyPath: IDBObjectStoreParameters['keyPath']; autoIncrement: boolean; indexes: Array<{name:string; keyPath: string | string[]; unique:boolean; multiEntry:boolean}>; records: EncodedValue[]; keys?: EncodedValue[] };
@@ -320,7 +325,7 @@ export async function createEncryptedLocalBackup(passphrase: string): Promise<vo
   const local: Record<string,string> = {};
   for (let i = 0; i < localStorage.length; i++) {
     const key = localStorage.key(i);
-    if (key && !EXCLUDED_STORAGE_KEY.test(key)) {
+    if (key && isAppStorageKey(key) && !EXCLUDED_STORAGE_KEY.test(key)) {
       const value = localStorage.getItem(key);
       if (value !== null) local[key] = value;
     }
@@ -429,14 +434,14 @@ export async function restoreEncryptedLocalBackup(file: File, passphrase: string
   }
   for (let i = localStorage.length - 1; i >= 0; i--) {
     const keyName = localStorage.key(i);
-    if (keyName && !EXCLUDED_STORAGE_KEY.test(keyName)) localStorage.removeItem(keyName);
+    if (keyName && isAppStorageKey(keyName) && !EXCLUDED_STORAGE_KEY.test(keyName)) localStorage.removeItem(keyName);
   }
   for (const [keyName, value] of Object.entries(payload.localStorage)) {
-    if (!EXCLUDED_STORAGE_KEY.test(keyName)) localStorage.setItem(keyName, value);
+    if (isAppStorageKey(keyName) && !EXCLUDED_STORAGE_KEY.test(keyName)) localStorage.setItem(keyName, value);
   }
   for (let i = sessionStorage.length - 1; i >= 0; i--) {
     const keyName = sessionStorage.key(i);
-    if (keyName && !EXCLUDED_STORAGE_KEY.test(keyName)) sessionStorage.removeItem(keyName);
+    if (keyName && isAppStorageKey(keyName) && !EXCLUDED_STORAGE_KEY.test(keyName)) sessionStorage.removeItem(keyName);
   }
   for (const [keyName, value] of Object.entries(payload.sessionStorage)) {
     if (!EXCLUDED_STORAGE_KEY.test(keyName)) sessionStorage.setItem(keyName, value);
