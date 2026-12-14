@@ -262,10 +262,6 @@ function clearTaskRecovery(type: SavedJobType, userId?: string, scope?: string):
     localStorage.removeItem(savedTaskStageKey(type, userId, scope));
   } catch {}
 }
-function saveDraftJobPayload(userId: string | undefined, fingerprint: string, jobId: string, payload: Record<string, any>): void {
-  try { localStorage.setItem(draftJobPayloadKey(userId, fingerprint, jobId), JSON.stringify(payload)); }
-  catch (error) { console.warn('Draft recovery payload could not be persisted locally:', error); }
-}
 function readDraftJobPayload(userId: string | undefined, fingerprint: string, jobId: string): Record<string, any> | null {
   try {
     const raw = localStorage.getItem(draftJobPayloadKey(userId, fingerprint, jobId));
