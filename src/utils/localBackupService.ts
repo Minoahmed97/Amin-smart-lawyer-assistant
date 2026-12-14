@@ -193,6 +193,15 @@ export async function restoreEncryptedLocalBackup(file: File, passphrase: string
     try {
       for (const store of database.stores) {
         if (!db.objectStoreNames.contains(store.name)) throw new Error(`قاعدة البيانات المحلية تغيرت: ${database.name}/${store.name}. حدّث التطبيق قبل الاستعادة.`);
+        const currentStore = db.transaction(store.name, 'readonly').objectStore(store.name);
+        if (JSON.stringify(currentStore.keyPath) !== JSON.stringify(store.keyPath) || currentStore.autoIncrement !== store.autoIncrement) {
+          throw new Error(`تخطيط مخزن البيانات تغير: ${database.name}/${store.name}. لم يتم تعديل أي بيانات؛ حدّث التطبيق قبل الاستعادة.`);
+        }
+        for (const index of store.indexes) {
+          if (!currentStore.indexNames.contains(index.name)) {
+            throw new Error(`فهرس محلي غير متاح: ${database.name}/${store.name}/${index.name}. حدّث التطبيق قبل الاستعادة.`);
+          }
+        }
       }
     } finally { db.close(); }
   }
