@@ -162,6 +162,8 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
         setCaseStorageStatus(localSaved ? 'local' : 'error');
         setActiveCaseId(context.caseId);
         persistentStorage.setItem(`amin_active_legal_case_${String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`, context.caseId);
+      }).catch(() => {
+        if (active) setCaseStorageStatus('error');
       });
     }, 650);
     return () => { active = false; window.clearTimeout(timer); };
@@ -215,14 +217,19 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
     setDraftingData((previous) => previous.caseContext?.caseId === updatedContext.caseId
       ? { ...previous, caseTitle, caseContext: updatedContext }
       : previous);
-    const { cases, localSaved } = await saveLegalCase(userId, updatedContext);
-    setLegalCases(cases);
-    setCaseStorageStatus(localSaved ? 'local' : 'error');
-    setActiveCaseId(updatedContext.caseId);
-    persistentStorage.setItem(`amin_active_legal_case_${String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`, updatedContext.caseId);
-    window.alert(localSaved
-      ? 'تم حفظ القضية والنتائج والمستندات محليًا على هذا الجهاز بنجاح.'
-      : 'تعذر تأكيد حفظ ملف القضية محليًا. لا تغلق الصفحة قبل إعادة المحاولة.');
+    try {
+      const { cases, localSaved } = await saveLegalCase(userId, updatedContext);
+      setLegalCases(cases);
+      setCaseStorageStatus(localSaved ? 'local' : 'error');
+      setActiveCaseId(updatedContext.caseId);
+      persistentStorage.setItem(`amin_active_legal_case_${String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`, updatedContext.caseId);
+      window.alert(localSaved
+        ? 'تم حفظ القضية والنتائج والمستندات محليًا على هذا الجهاز بنجاح.'
+        : 'تعذر تأكيد حفظ ملف القضية محليًا. لا تغلق الصفحة قبل إعادة المحاولة.');
+    } catch {
+      setCaseStorageStatus('error');
+      window.alert('تعذر حفظ ملف القضية في التخزين المحلي. تأكد من وجود مساحة متاحة ثم أعد المحاولة.');
+    }
   };
 
   const handleDeleteCurrentCase = async () => {
@@ -230,18 +237,21 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
     const caseName = String(selectedLegalCase.case_data.caseTitle || 'القضية المحددة').trim();
     if (!window.confirm(`هل تريد حذف "${caseName}"؟ سيُحذف ملف القضية وما يتضمنه من نتائج ومستندات محفوظة.`)) return;
     const deletedCaseId = activeCaseId;
-    const { cases, localDeleted } = await deleteLegalCase(userId, deletedCaseId);
-    setLegalCases(cases);
-    setCaseStorageStatus(localDeleted ? 'local' : 'error');
-    setActiveCaseId('');
-    persistentStorage.removeItem(`amin_active_legal_case_${String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`);
-    setDraftingData((previous) => previous.caseContext?.caseId === deletedCaseId
-      ? { ...previous, caseTitle: '', caseContext: undefined }
-      : previous);
-    setCaseSelectionRevision((value) => value + 1);
-    window.alert(localDeleted
-      ? 'تم حذف ملف القضية من التخزين المحلي على هذا الجهاز.'
-      : 'تعذر تأكيد حذف ملف القضية محليًا.');
+    try {
+      const { cases, localDeleted } = await deleteLegalCase(userId, deletedCaseId);
+      setLegalCases(cases);
+      setCaseStorageStatus(localDeleted ? 'local' : 'error');
+      setActiveCaseId('');
+      persistentStorage.removeItem(`amin_active_legal_case_${String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`);
+      setDraftingData((previous) => previous.caseContext?.caseId === deletedCaseId
+        ? { ...previous, caseTitle: '', caseContext: undefined }
+        : previous);
+      setCaseSelectionRevision((value) => value + 1);
+      window.alert('تم حذف ملف القضية من التخزين المحلي على هذا الجهاز.');
+    } catch {
+      setCaseStorageStatus('error');
+      window.alert('تعذر حذف ملف القضية من التخزين المحلي.');
+    }
   };
 
   const createCaseId = () => `case-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -264,7 +274,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
     void saveLegalCase(userId, context).then(({ cases, localSaved }) => {
       setLegalCases(cases);
       setCaseStorageStatus(localSaved ? 'local' : 'error');
-    });
+    }).catch(() => setCaseStorageStatus('error'));
   };
 
 
