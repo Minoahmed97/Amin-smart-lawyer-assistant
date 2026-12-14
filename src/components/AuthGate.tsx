@@ -42,14 +42,13 @@ export const AuthGate: React.FC<Props> = ({ onAuthenticated }) => {
           return;
         }
 
-        // A saved token is a stateless signed owner session. If the server
-        // cannot validate it after the retry window, require a fresh login.
+        // A temporary network/server failure must not erase a persistent owner login.
+        // Keep the saved token; only an explicit authentication rejection above clears it.
         attempts += 1;
         if (attempts < 4) {
           retryTimer = setTimeout(checkSession, 1200 * attempts);
         } else {
-          clearSession();
-          setSessionCheckError('انتهت جلسة الحساب. يرجى تسجيل الدخول من جديد.');
+          setSessionCheckError('تعذر التحقق من الحساب بسبب مشكلة اتصال مؤقتة. بيانات الدخول ما زالت محفوظة؛ تحقق من الاتصال ثم أعد تحميل التطبيق.');
           setCheckingSession(false);
         }
       }
