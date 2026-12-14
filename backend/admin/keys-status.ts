@@ -10,8 +10,7 @@ export default async function handler(req: any, res: any) {
     requireAdmin(req);
     const status = getKeysStatus();
 
-    // The primary key list must remain readable even when optional runtime-status
-    // columns have not yet been migrated in Supabase.
+    // The environment key list remains available without any database dependency.
     const cloudKeys = await fetchServerCloudGeminiKeys();
     let runtimeStatuses: Awaited<ReturnType<typeof fetchServerCloudGeminiKeyRuntimeStatuses>> = [];
     try {
@@ -32,7 +31,7 @@ export default async function handler(req: any, res: any) {
       merged.push({
         index: merged.length,
         id: `cloud_${merged.length + 1}`,
-        name: 'مفتاح مركزي من Supabase',
+        name: 'مفتاح بيئة الخادم',
         masked,
         prefix: key.slice(0, 2),
         isActive: true,
