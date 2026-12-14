@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import { MainApp } from './components/MainApp.tsx';
 import { AuthGate } from './components/AuthGate.tsx';
+import { LocalBackupPanel } from './components/LocalBackupPanel.tsx';
 import { clearSession, PlatformUser } from './services/authService.ts';
 
 export default function App() {
@@ -15,9 +16,12 @@ export default function App() {
     setCurrentUser(null);
   }, []);
 
-  if (!currentUser) {
-    return <AuthGate onAuthenticated={handleAuthenticated} />;
-  }
-
-  return <MainApp user={currentUser} onLogout={handleLogout} />;
+  return (
+    <>
+      <LocalBackupPanel />
+      {!currentUser
+        ? <AuthGate onAuthenticated={handleAuthenticated} />
+        : <MainApp user={currentUser} onLogout={handleLogout} />}
+    </>
+  );
 }
