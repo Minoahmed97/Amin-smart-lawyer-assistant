@@ -237,7 +237,8 @@ function readTaskStage(type: SavedJobType, userId?: string, scope?: string): str
   try { return localStorage.getItem(savedTaskStageKey(type, userId, scope)) || 'drafting'; } catch { return 'drafting'; }
 }
 function saveTaskPayload(type: SavedJobType, userId: string | undefined, payload: Record<string, any>, scope?: string): void {
-  try { localStorage.setItem(savedTaskPayloadKey(type, userId, scope), JSON.stringify(payload)); } catch {}
+  try { localStorage.setItem(savedTaskPayloadKey(type, userId, scope), JSON.stringify(payload)); }
+  catch { throw new Error('مساحة التخزين المحلي لا تكفي لحفظ مدخلات المهمة واستكمالها. قلّل حجم المستندات المرفقة أو أنشئ نسخة احتياطية ثم أعد المحاولة.'); }
 }
 function readTaskPayload(type: SavedJobType, userId?: string, scope?: string): Record<string, any> | null {
   try {
