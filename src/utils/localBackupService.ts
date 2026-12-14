@@ -110,6 +110,9 @@ async function deriveKey(passphrase: string, salt: Uint8Array): Promise<CryptoKe
 export async function createEncryptedLocalBackup(passphrase: string): Promise<void> {
   if (!passphrase || passphrase.length < 8) throw new Error('كلمة مرور النسخة الاحتياطية يجب ألا تقل عن 8 أحرف.');
   if (!indexedDB.databases) throw new Error('هذا المتصفح لا يدعم حصر قواعد البيانات المحلية اللازمة للنسخ الاحتياطي. استخدم متصفحًا حديثًا.');
+  if (typeof indexedDB.databases !== 'function') {
+    throw new Error('المتصفح لا يتيح حصر قواعد البيانات المحلية بأمان. حدّث Chrome على الجهاز ثم أعد إنشاء النسخة الاحتياطية.');
+  }
   const databaseInfos = await indexedDB.databases();
   const databases: DatabaseSnapshot[] = [];
   for (const info of databaseInfos) {
