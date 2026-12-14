@@ -1,6 +1,6 @@
 import { requireAdmin } from '../auth.ts';
 import { getVercelGeminiKeys, testGeminiKey } from '../keyRotation.ts';
-import { fetchServerCloudGeminiKeys } from '../supabaseSync.ts';
+import { fetchServerCloudGeminiKeys } from '../serverCredentialConfig.ts';
 
 function shortError(value: unknown): string {
   return String(value || 'سبب غير معروف').replace(/\s+/g, ' ').slice(0, 240);
