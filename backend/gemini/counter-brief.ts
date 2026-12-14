@@ -650,7 +650,7 @@ ${criminalOralInstruction}
     const usage = await consumeOperation(req, 'gemini-operation');
     return res.json({ result: resultText, remainingCredits: usage.remainingCredits, trialRemaining: usage.trialRemaining });
   } catch (err: any) {
-    console.error('Error in /api/gemini/counter-brief:', err);
+    console.error('Error in /api/gemini/counter-brief:', String(err?.message || 'unknown error').slice(0, 500));
     const statusCode = Number(err?.statusCode);
     const status = Number.isInteger(statusCode) && statusCode >= 400 && statusCode < 600
       ? statusCode
