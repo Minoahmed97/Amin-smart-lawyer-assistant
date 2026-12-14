@@ -1,5 +1,5 @@
 import { getKeysStatus, getVercelGeminiKeys, getFileStoredKeys, removeStoredKey } from '../../keyRotation.ts';
-import { deleteServerCloudGeminiKey, fetchServerCloudGeminiKeys } from '../../supabaseSync.ts';
+import { deleteServerCloudGeminiKey, fetchServerCloudGeminiKeys } from '../../serverCredentialConfig.ts';
 import { requireAdmin } from '../../auth.ts';
 
 export default async function handler(req: any, res: any) {
