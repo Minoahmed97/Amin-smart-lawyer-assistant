@@ -1,10 +1,11 @@
 const BACKUP_FORMAT = 'amin-local-backup';
-const BACKUP_VERSION = 1;
+const BACKUP_VERSION = 2;
+const APP_DATABASE_NAMES = ['amin-file-batch-storage', 'amin-legal-vault-original-files', 'amin-legal-data'] as const;
 const PBKDF2_ITERATIONS = 310_000;
 const EXCLUDED_STORAGE_KEY = /(^amin_(?:platform|admin)_session$|^admin_owner_logged_in$|(^|[_-])(token|password|secret|api[_-]?key|authorization)([_-]|$)|supabase)/i;
 
 type EncodedValue = any;
-type StoreSnapshot = { name: string; keyPath: IDBObjectStoreParameters['keyPath']; autoIncrement: boolean; indexes: Array<{name:string; keyPath: string | string[]; unique:boolean; multiEntry:boolean}>; records: EncodedValue[] };
+type StoreSnapshot = { name: string; keyPath: IDBObjectStoreParameters['keyPath']; autoIncrement: boolean; indexes: Array<{name:string; keyPath: string | string[]; unique:boolean; multiEntry:boolean}>; records: EncodedValue[]; keys?: EncodedValue[] };
 type DatabaseSnapshot = { name: string; version: number; stores: StoreSnapshot[] };
 type BackupPayload = { format: string; version: number; createdAt: string; databases: DatabaseSnapshot[]; localStorage: Record<string,string>; sessionStorage: Record<string,string> };
 
@@ -109,27 +110,30 @@ async function deriveKey(passphrase: string, salt: Uint8Array): Promise<CryptoKe
 
 export async function createEncryptedLocalBackup(passphrase: string): Promise<void> {
   if (!passphrase || passphrase.length < 8) throw new Error('كلمة مرور النسخة الاحتياطية يجب ألا تقل عن 8 أحرف.');
-  if (!indexedDB.databases) throw new Error('هذا المتصفح لا يدعم حصر قواعد البيانات المحلية اللازمة للنسخ الاحتياطي. استخدم متصفحًا حديثًا.');
   if (typeof indexedDB.databases !== 'function') {
-    throw new Error('المتصفح لا يتيح حصر قواعد البيانات المحلية بأمان. حدّث Chrome على الجهاز ثم أعد إنشاء النسخة الاحتياطية.');
+    throw new Error('لا يمكن التأكد من قواعد بيانات التطبيق الموجودة في هذا المتصفح. حدّث Chrome ثم أعد إنشاء النسخة الاحتياطية؛ لم يتم إنشاء نسخة ناقصة.');
   }
   const databaseInfos = await indexedDB.databases();
+  const existingNames = new Set(databaseInfos.map((info) => info.name).filter((name): name is string => Boolean(name)));
   const databases: DatabaseSnapshot[] = [];
-  for (const info of databaseInfos) {
-    if (!info.name) continue;
-    const db = await openExistingDatabase(info.name);
+  for (const databaseName of APP_DATABASE_NAMES) {
+    if (!existingNames.has(databaseName)) continue;
+    const db = await openExistingDatabase(databaseName);
     try {
       const stores: StoreSnapshot[] = [];
       for (const storeName of Array.from(db.objectStoreNames)) {
         const tx = db.transaction(storeName, 'readonly');
         const store = tx.objectStore(storeName);
-        const records = await requestResult(store.getAll());
+        const keysRequest = store.getAllKeys();
+        const recordsRequest = store.getAll();
+        const [keys, records] = await Promise.all([requestResult(keysRequest), requestResult(recordsRequest)]);
         stores.push({
           name: storeName, keyPath: store.keyPath, autoIncrement: store.autoIncrement,
           indexes: Array.from(store.indexNames).map((name) => {
             const index = store.index(name);
             return { name, keyPath: index.keyPath as string | string[], unique: index.unique, multiEntry: index.multiEntry };
           }),
+          keys: await Promise.all(keys.map(encodeValue)),
           records: await Promise.all(records.map(encodeValue)),
         });
       }
@@ -171,7 +175,7 @@ export async function createEncryptedLocalBackup(passphrase: string): Promise<vo
 export async function restoreEncryptedLocalBackup(file: File, passphrase: string): Promise<{ databases: number; records: number; localKeys: number }> {
   if (!passphrase) throw new Error('أدخل كلمة مرور النسخة الاحتياطية.');
   const envelope = JSON.parse(await file.text());
-  if (envelope?.format !== BACKUP_FORMAT || envelope?.version !== BACKUP_VERSION || envelope?.kdf !== 'PBKDF2-SHA256') {
+  if (envelope?.format !== BACKUP_FORMAT || ![1, BACKUP_VERSION].includes(envelope?.version) || envelope?.kdf !== 'PBKDF2-SHA256') {
     throw new Error('ملف النسخة الاحتياطية غير معروف أو إصداره غير مدعوم.');
   }
   const key = await deriveKey(passphrase, base64ToBytes(envelope.salt));
@@ -182,15 +186,29 @@ export async function restoreEncryptedLocalBackup(file: File, passphrase: string
     throw new Error('كلمة المرور غير صحيحة أو ملف النسخة الاحتياطية تالف.');
   }
   const payload = JSON.parse(new TextDecoder().decode(plaintext)) as BackupPayload;
-  if (payload?.format !== BACKUP_FORMAT || payload?.version !== BACKUP_VERSION || !Array.isArray(payload.databases) || !payload.localStorage || typeof payload.localStorage !== 'object' || !payload.sessionStorage || typeof payload.sessionStorage !== 'object') {
+  if (payload?.format !== BACKUP_FORMAT || ![1, BACKUP_VERSION].includes(payload?.version) || !Array.isArray(payload.databases) || !payload.localStorage || typeof payload.localStorage !== 'object' || !payload.sessionStorage || typeof payload.sessionStorage !== 'object') {
     throw new Error('محتوى النسخة الاحتياطية غير مكتمل.');
+  }
+  if (payload.databases.some((database) => !APP_DATABASE_NAMES.includes(database.name as any))) {
+    throw new Error('تحتوي النسخة على قاعدة بيانات غير معروفة لهذا التطبيق؛ أوقفت الاستعادة لحماية بيانات المتصفح الأخرى.');
   }
   let records = 0;
   // Validate and decode all records before changing any local data.
   const decoded = payload.databases.map((database) => ({
     ...database,
-    stores: database.stores.map((store) => ({ ...store, records: store.records.map(decodeValue) })),
+    stores: database.stores.map((store) => ({
+      ...store,
+      records: store.records.map(decodeValue),
+      keys: Array.isArray(store.keys) ? store.keys.map(decodeValue) : undefined,
+    })),
   }));
+  for (const database of decoded) {
+    for (const store of database.stores) {
+      if (store.keyPath === null && (!Array.isArray(store.keys) || store.keys.length !== store.records.length)) {
+        throw new Error('هذه النسخة لا تحتوي مفاتيح أحد مخازن البيانات؛ لا يمكن استعادتها بأمان. لم يتم تعديل البيانات.');
+      }
+    }
+  }
   for (const database of decoded) {
     const db = await openDatabaseForRestore(database);
     try {
@@ -219,7 +237,11 @@ export async function restoreEncryptedLocalBackup(file: File, passphrase: string
       for (const store of database.stores) {
         const objectStore = tx.objectStore(store.name);
         objectStore.clear();
-        for (const record of store.records) objectStore.put(record);
+        for (let index = 0; index < store.records.length; index++) {
+          const record = store.records[index];
+          if (store.keyPath === null) objectStore.put(record, store.keys![index] as IDBValidKey);
+          else objectStore.put(record);
+        }
       }
       await transactionDone(tx);
       records += database.stores.reduce((total, store) => total + store.records.length, 0);
