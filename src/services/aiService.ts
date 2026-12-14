@@ -225,6 +225,17 @@ function savedTaskPartialKey(type: SavedJobType, userId?: string, scope?: string
   const base = `amin_ai_job_partial_${sanitizeStoragePart(type)}_${sanitizeStoragePart(userId || 'default')}`;
   return scope ? `${base}_${sanitizeStoragePart(scope)}` : base;
 }
+
+function savedTaskStageKey(type: SavedJobType, userId?: string, scope?: string): string {
+  const base = `amin_ai_job_stage_${sanitizeStoragePart(type)}_${sanitizeStoragePart(userId || 'default')}`;
+  return scope ? `${base}_${sanitizeStoragePart(scope)}` : base;
+}
+function saveTaskStage(type: SavedJobType, userId: string | undefined, stage: string, scope?: string): void {
+  try { localStorage.setItem(savedTaskStageKey(type, userId, scope), stage); } catch {}
+}
+function readTaskStage(type: SavedJobType, userId?: string, scope?: string): string {
+  try { return localStorage.getItem(savedTaskStageKey(type, userId, scope)) || 'drafting'; } catch { return 'drafting'; }
+}
 function saveTaskPayload(type: SavedJobType, userId: string | undefined, payload: Record<string, any>, scope?: string): void {
   try { localStorage.setItem(savedTaskPayloadKey(type, userId, scope), JSON.stringify(payload)); } catch {}
 }
@@ -245,6 +256,7 @@ function clearTaskRecovery(type: SavedJobType, userId?: string, scope?: string):
   try {
     localStorage.removeItem(savedTaskPayloadKey(type, userId, scope));
     localStorage.removeItem(savedTaskPartialKey(type, userId, scope));
+    localStorage.removeItem(savedTaskStageKey(type, userId, scope));
   } catch {}
 }
 function saveDraftJobPayload(userId: string | undefined, fingerprint: string, jobId: string, payload: Record<string, any>): void {
@@ -339,10 +351,12 @@ async function requestSavedJob<T extends Record<string, any>>(
   const partial = resumeId
     ? (readTaskPartial(type, userId, taskRecoveryScope) || String(jobPayload._resumePartialText || ''))
     : String(jobPayload._resumePartialText || '');
+  const resumeStage = resumeId ? readTaskStage(type, userId, taskRecoveryScope) : 'drafting';
   const requestPayload: Record<string, any> = {
     ...jobPayload,
     ...(!isOcr ? { taskType: routeTaskType, stream: true } : {}),
     ...(partial ? { _resumePartialText: partial } : {}),
+    ...(!isOcr && resumeId ? { _resumeStage: resumeStage } : {}),
   };
   delete requestPayload._routeTaskType;
   await reportOcrStatus('processing');
@@ -389,6 +403,7 @@ async function requestSavedJob<T extends Record<string, any>>(
         if (event.type === 'checkpoint' && typeof event.text === 'string' && event.text) {
           fullText = event.text;
           saveTaskPartial(type, userId, fullText, taskRecoveryScope);
+          if (typeof event.stage === 'string') saveTaskStage(type, userId, event.stage, taskRecoveryScope);
         } else if (event.type === 'chunk' && typeof event.text === 'string' && event.text) {
           fullText = event.text;
           onChunk?.(event.text);
