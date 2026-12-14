@@ -1,42 +1,33 @@
 /**
- * دالة واجهة برمجة التطبيقات المركزية لـ Vercel
+ * موزّع واجهة برمجة التطبيقات المركزي المشترك بين Nitro والتطوير المحلي
  * 
- * يتم توجيه جميع مسارات واجهة برمجة التطبيقات للتطبيق من خلال هذه الدالة الواحدة.
- * المعالجات الفردية موجودة تحت /backend وليست دوال Vercel مستقلة.
+ * يحافظ هذا الملف على جدول المسارات وسلوك المعالجات القديمة دون إعادة كتابة منطقها.
  */
-import reviewsHandler from '../backend/reviews.ts';
-import broadcastHandler from '../backend/broadcast.ts';
-import adminAnalyticsHandler from '../backend/admin/analytics.ts';
-import addKeyHandler from '../backend/admin/keys/add.ts';
-import deleteKeyHandler from '../backend/admin/keys/delete.ts';
-import testKeyHandler from '../backend/admin/keys/test.ts';
-import keysStatusHandler from '../backend/admin/keys-status.ts';
-import ocrKeysHandler from '../backend/admin/ocr-keys.ts';
-import ocrFallbackHandler from '../backend/admin/ocr-fallback.ts';
-import aiHealthHandler from '../backend/admin/ai-health.ts';
-import packagesHandler from '../backend/admin/packages.ts';
-import heartbeatHandler from '../backend/analytics/heartbeat.ts';
-import eventHandler from '../backend/analytics/event.ts';
-import deconstructHandler from '../backend/gemini/deconstruct.ts';
-import counterBriefHandler from '../backend/gemini/counter-brief.ts';
-import aiGenerationJobsHandler from '../backend/gemini/jobs.ts';
-import localAiTaskHandler from '../backend/gemini/localTask.ts';
-import qualifyHandler from '../backend/gemini/qualify.ts';
-import refineHandler from '../backend/gemini/refine.ts';
-import chatHandler from '../backend/gemini/chat.ts';
-import geminiOcrHandler from '../backend/gemini/ocr.ts';
-import ocrHandler from '../backend/ocr.ts';
-import authHandler from '../backend/auth-api.ts';
-import legalCasesHandler from '../backend/legalCases.ts';
-import legalFactsAuditHandler from '../backend/legalFactsAudit.ts';
-
-export const config = {
-  api: {
-    bodyParser: {
-      sizeLimit: '50mb',
-    },
-  },
-};
+import reviewsHandler from './reviews.ts';
+import broadcastHandler from './broadcast.ts';
+import adminAnalyticsHandler from './admin/analytics.ts';
+import addKeyHandler from './admin/keys/add.ts';
+import deleteKeyHandler from './admin/keys/delete.ts';
+import testKeyHandler from './admin/keys/test.ts';
+import keysStatusHandler from './admin/keys-status.ts';
+import ocrKeysHandler from './admin/ocr-keys.ts';
+import ocrFallbackHandler from './admin/ocr-fallback.ts';
+import aiHealthHandler from './admin/ai-health.ts';
+import packagesHandler from './admin/packages.ts';
+import heartbeatHandler from './analytics/heartbeat.ts';
+import eventHandler from './analytics/event.ts';
+import deconstructHandler from './gemini/deconstruct.ts';
+import counterBriefHandler from './gemini/counter-brief.ts';
+import aiGenerationJobsHandler from './gemini/jobs.ts';
+import localAiTaskHandler from './gemini/localTask.ts';
+import qualifyHandler from './gemini/qualify.ts';
+import refineHandler from './gemini/refine.ts';
+import chatHandler from './gemini/chat.ts';
+import geminiOcrHandler from './gemini/ocr.ts';
+import ocrHandler from './ocr.ts';
+import authHandler from './auth-api.ts';
+import legalCasesHandler from './legalCases.ts';
+import legalFactsAuditHandler from './legalFactsAudit.ts';
 
 type Handler = (req: any, res: any) => any;
 
@@ -93,11 +84,11 @@ function normalizeRoute(value: unknown): string {
 }
 
 function getRoute(req: any): string {
-  // إعادة توجيه Vercel: /api/:path* -> /api/index?route=:path*
+  // يدعم المسارات المباشرة القادمة من Nitro أو خادم Express المحلي.
   const queryRoute = req?.query?.route;
   if (queryRoute) return normalizeRoute(queryRoute);
 
-  // دعم الاستدعاء المباشر والتطوير المحلي عبر Express أيضاً.
+  // يدعم أيضاً الاستدعاء المحلي عبر Express.
   const url = String(req?.url || '').split('?')[0];
   return normalizeRoute(url);
 }

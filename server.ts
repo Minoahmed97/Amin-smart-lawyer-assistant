@@ -2,7 +2,7 @@ import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
-import centralApiHandler from './api/index.ts';
+import centralApiHandler from './backend/centralApi.ts';
 
 dotenv.config();
 
