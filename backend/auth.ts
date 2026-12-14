@@ -15,9 +15,10 @@ function getPersonalOwnerUsername(): string {
 }
 
 function getPersonalOwnerUserId(): string {
-  const userId = (process.env.PERSONAL_OWNER_USER_ID || '').trim();
+  const configured = (process.env.PERSONAL_OWNER_USER_ID || '').trim();
+  const userId = configured || '00000000-0000-4000-8000-000000000001';
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId)) {
-    const err: any = new Error('إعداد PERSONAL_OWNER_USER_ID غير مضبوط بصورة صحيحة على الخادم.');
+    const err: any = new Error('إعداد PERSONAL_OWNER_USER_ID غير صالح.');
     err.statusCode = 503;
     throw err;
   }
@@ -98,12 +99,15 @@ export function requireSession(req: any) {
 
 export async function requireActiveSession(req: any) {
   const session = requireSession(req);
-  const res = await supabase(`platform_users?select=id,account_status&id=eq.${encodeURIComponent(session.userId)}&limit=1`);
-  if (!res.ok) throw new Error('تعذر التحقق من حالة الحساب.');
-  const user = (await res.json())?.[0];
-  if (!user || user.account_status !== 'active') { const err: any = new Error('الحساب غير نشط أو موقوف.'); err.statusCode = 403; throw err; }
-  // Credits, recharge, and trial balances do not control access to services.
-  return { session, user };
+  assertPersonalOwner(session.username, session.userId);
+  return {
+    session,
+    user: {
+      id: session.userId,
+      username: session.username,
+      account_status: 'active',
+    },
+  };
 }
 
 /**
@@ -112,40 +116,24 @@ export async function requireActiveSession(req: any) {
  * session checks, credit checks and operation accounting remain in place.
  * The configured account bypasses these NEW aggregate limits only.
  */
+const localRateWindows = new Map<string, number[]>();
 async function consumePersistentRateLimit(scope: string, identity: string, limit: number, windowMs: number, req?: any) {
-  const safeScope = String(scope || '').slice(0, 120);
-  const windowSeconds = Math.max(1, Math.ceil(windowMs / 1000));
-  const subjectHash = crypto.createHmac('sha256', sessionSecret()).update(`${safeScope}|${identity}`).digest('hex');
-  const response = await supabase('rpc/consume_platform_rate_limit', {
-    method: 'POST',
-    body: JSON.stringify({
-      p_scope: safeScope,
-      p_subject_hash: subjectHash,
-      p_limit: Math.max(1, Math.floor(limit)),
-      p_window_seconds: windowSeconds,
-    }),
-  });
-
-  if (!response.ok) {
-    const details = await response.text().catch(() => '');
-    // If the migration has not been installed, keep the existing local limiter
-    // rather than blocking all existing service calls during rollout.
-    if (/PGRST202|Could not find the function|schema cache|consume_platform_rate_limit/i.test(details)) {
-      // Existing endpoint/admin rate limits remain active at their original call sites.
-      return;
-    }
-    const error: any = new Error('تعذر التحقق من حدود الاستخدام الآمنة. حاول مرة أخرى لاحقاً.');
-    error.statusCode = 503;
-    throw error;
-  }
-
-  const decision = await response.json();
-  if (decision?.allowed === false) {
-    const retryAfter = Math.max(1, Number(decision?.retryAfter || 1));
+  const key = `${String(scope || '').slice(0, 120)}|${identity}`;
+  const now = Date.now();
+  const active = (localRateWindows.get(key) || []).filter((stamp) => now - stamp < windowMs);
+  if (active.length >= limit) {
+    const retryAfter = Math.max(1, Math.ceil((windowMs - (now - active[0])) / 1000));
     const error: any = new Error('وصل الحساب إلى حد الاستخدام المؤقت لخدمات الذكاء الاصطناعي. يرجى الانتظار ثم المحاولة مجدداً.');
     error.statusCode = 429;
     error.retryAfter = retryAfter;
     throw error;
+  }
+  active.push(now);
+  localRateWindows.set(key, active);
+  if (localRateWindows.size > 5000) {
+    for (const [entry, stamps] of localRateWindows) {
+      if (!stamps.length || now - stamps[stamps.length - 1] > 24 * 60 * 60 * 1000) localRateWindows.delete(entry);
+    }
   }
 }
 
@@ -206,20 +194,8 @@ export async function loginAdmin(pin: string, req?: any) {
   return { token: createAdminSession() };
 }
 
-async function supabase(path: string, init: RequestInit = {}) {
-  const { url, key } = getSupabaseConfig();
-  // Supabase's new `sb_secret_*` API keys are not JWTs and must not be
-  // sent as `Authorization: Bearer ...`. Legacy service_role keys are JWTs,
-  // so keep the Authorization header for those.
-  const headers: Record<string, string> = {
-    apikey: key,
-    'Content-Type': 'application/json',
-    ...(init.headers || {}),
-  };
-  if (!key.startsWith('sb_')) {
-    headers.Authorization = `Bearer ${key}`;
-  }
-  return fetch(`${url}/rest/v1/${path}`, { ...init, headers });
+async function supabase(_path: string, _init: RequestInit = {}): Promise<Response> {
+  throw new Error('تم تعطيل قاعدة بيانات الحسابات. هذا المسار القديم غير متاح في وضع التخزين المحلي.');
 }
 
 async function findUser(username: string) {
@@ -321,46 +297,39 @@ export async function registerAccount(username: string, password: string, displa
   };
 }
 
-export async function loginAccount(username: string, password: string, deviceFingerprint: string) {
-  const cleanUsername = username.trim().toLowerCase();
-  assertPersonalOwner(cleanUsername);
-  const user = await findUser(cleanUsername);
-  // The unique owner username is the login allowlist. Do not reject the same
-  // authenticated account because a deployment UUID setting is stale.
-  if (user) assertPersonalOwner(user.username);
-  if (!user || !verifyPassword(password, user.password_hash)) {
-    throw new Error('اسم المستخدم أو كلمة المرور غير صحيح.');
+export async function loginAccount(username: string, password: string, _deviceFingerprint: string) {
+  const cleanUsername = String(username || '').trim().toLowerCase();
+  const expectedUsername = getPersonalOwnerUsername();
+  const configuredPassword = String(process.env.PERSONAL_OWNER_PASSWORD || '');
+  if (!configuredPassword) {
+    const error: any = new Error('يلزم ضبط PERSONAL_OWNER_PASSWORD في متغيرات بيئة الخادم قبل تسجيل الدخول المحلي.');
+    error.statusCode = 503;
+    throw error;
   }
-  if (user.account_status === 'deleted') {
-    throw new Error('هذا الحساب محذوف ولا يمكن تسجيل الدخول إليه. إذا كان الحذف بالخطأ، يُرجى مراجعة الإدارة لاستعادته.');
+  const usernameOk = constantTimeStringEqual(cleanUsername, expectedUsername);
+  const passwordOk = constantTimeStringEqual(String(password || ''), configuredPassword);
+  if (!usernameOk || !passwordOk) {
+    const error: any = new Error('اسم المستخدم أو كلمة المرور غير صحيح.');
+    error.statusCode = 401;
+    throw error;
   }
-  if (user.account_status !== 'active') {
-    throw new Error('هذا الحساب غير نشط حاليًا. يُرجى مراجعة مسؤول المنصة.');
-  }
+  const userId = getPersonalOwnerUserId();
+  const displayName = String(process.env.PERSONAL_OWNER_DISPLAY_NAME || 'أمين أحمد').trim();
   return {
-    token: createSession(user.id, user.username),
-    user: {
-      id: user.id,
-      username: user.username,
-      name: 'amin 1997',
-      role: 'lawyer',
-      status: user.account_status,
-    },
+    token: createSession(userId, expectedUsername),
+    user: { id: userId, username: expectedUsername, name: displayName, role: 'lawyer', status: 'active' },
   };
 }
 
 export async function getCurrentAccount(req: any) {
   const session = requireSession(req);
-  const res = await supabase(`platform_users?select=id,username,display_name,role,account_status&id=eq.${encodeURIComponent(session.userId)}&limit=1`);
-  if (!res.ok) throw new Error('تعذر قراءة بيانات الحساب.');
-  const user = (await res.json())?.[0];
-  if (!user) throw new Error('الحساب غير موجود.');
+  assertPersonalOwner(session.username, session.userId);
   return {
-    id: user.id,
-    username: user.username,
-    name: user.display_name,
-    role: user.role,
-    status: user.account_status,
+    id: session.userId,
+    username: session.username,
+    name: String(process.env.PERSONAL_OWNER_DISPLAY_NAME || 'أمين أحمد').trim(),
+    role: 'lawyer',
+    status: 'active',
   };
 }
 
