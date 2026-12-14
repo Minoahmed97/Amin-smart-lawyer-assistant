@@ -422,7 +422,7 @@ export async function executeWithDedicatedOCRKeyRotation<T>(
   try {
     keys = await fetchServerCloudOCRGeminiKeys(Math.min(8000, Math.max(1000, deadlineAt - Date.now() - 2000)));
   } catch (error: any) {
-    console.warn('تعذر جلب مفاتيح OCR من Supabase:', error?.message);
+    console.warn('تعذر قراءة مفاتيح OCR من بيئة الخادم:', error?.message);
   }
 
   let lastError: any = null;
