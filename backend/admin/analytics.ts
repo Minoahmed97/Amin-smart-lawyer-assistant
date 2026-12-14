@@ -1,16 +1,4 @@
-import { getAnalyticsSummary } from '../analyticsStore.ts';
-import { requireAdmin } from '../auth.ts';
-
-export default async function handler(req: any, res: any) {
-  if (req.method !== 'GET') {
-    return res.status(405).json({ error: 'Method Not Allowed' });
-  }
-  try {
-    requireAdmin(req);
-    const summary = await getAnalyticsSummary();
-    return res.json(summary);
-  } catch (err: any) {
-    console.error('Error fetching admin analytics:', err);
-    return res.status(err?.statusCode || 500).json({ error: err?.statusCode ? err.message : 'حدث خطأ في النظام.' });
-  }
+/** backend/admin/analytics.ts endpoint disabled in local-only mode; the browser owns local persistence. */
+export default async function handler(_req: any, res: any) {
+  return res.status(410).json({ error: 'هذا المسار السحابي متوقف في وضع التخزين المحلي.', localOnly: true });
 }
