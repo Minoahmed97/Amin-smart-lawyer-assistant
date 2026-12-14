@@ -273,13 +273,6 @@ function clearDraftJobPayload(userId: string | undefined, fingerprint: string, j
   try { localStorage.removeItem(draftJobPayloadKey(userId, fingerprint, jobId)); } catch {}
 }
 
-export async function enableCompletionPushNotifications(): Promise<'enabled' | 'denied' | 'unsupported' | 'failed'> {
-  // Push subscriptions require a remote subscription store; local mode uses in-app status.
-  return typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'denied'
-    ? 'denied'
-    : 'unsupported';
-}
-
 function createOcrAbortError(): Error {
   const error = new Error('تم إلغاء معالجة الملف وحذفه من القائمة.');
   error.name = 'AbortError';
