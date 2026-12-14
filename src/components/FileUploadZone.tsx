@@ -340,7 +340,7 @@ const task = (async () => {
     if (mountedRef.current && activeContextRef.current === taskContextKey) {  
       setWarnings((previous) => [  
         ...previous,  
-        pendingOnServer  
+        pendingLocally  
           ? `الملف ${item.fileName}: المهمة ومدخلاتها محفوظة محلياً، ويمكن استكمالها دون فقد النص السابق.`  
           : `الملف ${item.fileName}: ${failureText}`,  
       ]);  
