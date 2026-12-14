@@ -38,12 +38,15 @@ async function importLegacyCloudCasesOnce(userId: string): Promise<void> {
     });
     if (!response.ok) return;
     const data = await response.json().catch(() => null);
-    const cloudRows = Array.isArray(data?.cases) ? data.cases : [];
+    if (!Array.isArray(data?.cases)) return;
+    const cloudRows = data.cases as LegalCaseRecord[];
+    const deletedIds = persistentStorage.getJSON<string[]>(legacyTombstoneKey(userId), []);
+    const deleted = new Set(Array.isArray(deletedIds) ? deletedIds : []);
     const localRows = await listLocalLegalCaseRecords(userId);
     const localById = new Map(localRows.map((row) => [row.case_id, row]));
 
     for (const cloudRow of cloudRows) {
-      if (!validCaseRecord(cloudRow)) continue;
+      if (!validCaseRecord(cloudRow) || deleted.has(cloudRow.case_id)) continue;
       const local = localById.get(cloudRow.case_id);
       const cloudTime = Date.parse(cloudRow.updated_at || '') || 0;
       const localTime = Date.parse(local?.updated_at || '') || 0;
@@ -60,6 +63,7 @@ async function importLegacyCloudCasesOnce(userId: string): Promise<void> {
     // Keep the remote copy untouched until the owner verifies the local backup.
     // This marker only prevents repeated downloads after a successful import.
     persistentStorage.setItem(cloudImportKey(userId), '1');
+    persistentStorage.removeItem(legacyTombstoneKey(userId));
   } catch {
     // A failed import is retried on a later visit; local records remain available.
   }
@@ -74,10 +78,7 @@ async function migrateLegacyCases(userId: string): Promise<void> {
     const oldRows = persistentStorage.getJSON<LegalCaseRecord[]>(legacyCasesKey(userId), []);
     const deletedIds = persistentStorage.getJSON<string[]>(legacyTombstoneKey(userId), []);
     const deleted = new Set(Array.isArray(deletedIds) ? deletedIds : []);
-    if (!Array.isArray(oldRows) || oldRows.length === 0) {
-      persistentStorage.removeItem(legacyTombstoneKey(userId));
-      return;
-    }
+    if (!Array.isArray(oldRows) || oldRows.length === 0) return;
 
     const currentRows = await listLocalLegalCaseRecords(userId);
     const currentById = new Map(currentRows.map((row) => [row.case_id, row]));
@@ -100,7 +101,6 @@ async function migrateLegacyCases(userId: string): Promise<void> {
 
     // Remove the old copy only after every valid record has been committed to IndexedDB.
     persistentStorage.removeItem(legacyCasesKey(userId));
-    persistentStorage.removeItem(legacyTombstoneKey(userId));
   })();
 
   migrations.set(userId, migration);
