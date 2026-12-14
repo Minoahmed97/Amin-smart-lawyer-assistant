@@ -248,7 +248,9 @@ function readTaskPayload(type: SavedJobType, userId?: string, scope?: string): R
   } catch { return null; }
 }
 function saveTaskPartial(type: SavedJobType, userId: string | undefined, text: string, scope?: string): void {
-  try { if (text) localStorage.setItem(savedTaskPartialKey(type, userId, scope), text); } catch {}
+  if (!text) return;
+  try { localStorage.setItem(savedTaskPartialKey(type, userId, scope), text); }
+  catch { throw new Error('تعذر حفظ نقطة الاستكمال محلياً بسبب امتلاء مساحة المتصفح. أوقف المهمة وأفرغ مساحة أو أنشئ نسخة احتياطية قبل إعادة المحاولة.'); }
 }
 function readTaskPartial(type: SavedJobType, userId?: string, scope?: string): string {
   try { return localStorage.getItem(savedTaskPartialKey(type, userId, scope)) || ''; } catch { return ''; }
