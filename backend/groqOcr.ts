@@ -5,7 +5,7 @@ export const GROQ_OCR_VISION_MODEL = 'qwen/qwen3.8-27b';
 
 function groqErrorMessage(status: number, body: any): string {
   // طباعة الاستجابة الكاملة في وحدة التحكم لتسهيل الـ Debugging
-  console.error('Groq API Error Response Body:', JSON.stringify(body, null, 2));
+  console.error('Groq API Error:', String(body?.error?.message || body?.message || 'unknown error').slice(0, 400));
 
   const apiMessage = body?.error?.message || body?.message || '';
   
