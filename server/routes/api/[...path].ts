@@ -1,9 +1,10 @@
 import { defineHandler } from "nitro";
-import { fromNodeHandler, getQuery } from "nitro/h3";
+import { fromNodeHandler } from "nitro/h3";
 import centralApiHandler from "../../../backend/centralApi.ts";
 
 const dispatch = fromNodeHandler(async (req: any, res: any) => {
-  // Preserve the Express/Vercel response helpers used by the existing handlers.
+  // Nitro v3 uses a Web Request runtime on Vercel. fromNodeHandler provides
+  // the Node-compatible request/response facade needed by legacy handlers.
   if (typeof res.status !== "function") {
     res.status = function (statusCode: number) {
       this.statusCode = statusCode;
@@ -22,48 +23,47 @@ const dispatch = fromNodeHandler(async (req: any, res: any) => {
     };
   }
 
-  return await centralApiHandler(req, res);
-});
-
-export default defineHandler(async (event) => {
-  let diagnosticStage = "route-entry";
-  try {
-  // The Vercel Nitro function is pinned to Node.js, so the native Node
-  // request/response pair remains available for legacy streaming handlers.
-  diagnosticStage = "node-runtime";
-  const node = (event as any).runtime?.node;
-  if (!node?.req || !node?.res) {
-    throw new Error("The API compatibility bridge requires the Node.js runtime.");
-  }
-
-  // Existing backend handlers expect parsed req.body and req.query properties.
-  diagnosticStage = "request-body";
-  const method = String(node.req.method || "GET").toUpperCase();
+  // Populate the Express-style parsed body expected by the existing API
+  // handlers without requiring event.runtime.node to exist on Vercel's web
+  // entry runtime.
+  const method = String(req.method || "GET").toUpperCase();
   if (method === "GET" || method === "HEAD") {
-    node.req.body = {};
-  } else {
-    const rawBody = await event.req.text();
+    req.body = {};
+  } else if (req.body === undefined) {
+    const chunks: Uint8Array[] = [];
+    for await (const chunk of req) {
+      chunks.push(typeof chunk === "string" ? new TextEncoder().encode(chunk) : chunk);
+    }
+    const size = chunks.reduce((total, chunk) => total + chunk.byteLength, 0);
+    if (size > 50 * 1024 * 1024) {
+      return res.status(413).json({ error: "حجم الطلب أكبر من الحد المسموح." });
+    }
+    const merged = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    const rawBody = new TextDecoder().decode(merged);
     if (!rawBody.trim()) {
-      node.req.body = {};
+      req.body = {};
     } else {
       try {
-        node.req.body = JSON.parse(rawBody);
+        req.body = JSON.parse(rawBody);
       } catch {
-        return Response.json({ error: "Invalid JSON request body." }, { status: 400 });
+        return res.status(400).json({ error: "Invalid JSON request body." });
       }
     }
   }
-  diagnosticStage = "query-parse";
-  node.req.query = getQuery(event);
 
-  diagnosticStage = "node-dispatch";
-  return await dispatch(event);
-  } catch (error: any) {
-    console.error("Nitro API compatibility bridge failed", diagnosticStage, String(error?.message || error));
-    return Response.json({
-      error: "Nitro API bridge failed.",
-      stage: diagnosticStage,
-      message: String(error?.message || error || "Unknown error").slice(0, 300),
-    }, { status: 500 });
+  const url = new URL(String(req.url || "/"), "http://localhost");
+  req.query = {};
+  for (const [key, value] of url.searchParams) {
+    const current = req.query[key];
+    req.query[key] = current === undefined ? value : Array.isArray(current) ? [...current, value] : [current, value];
   }
+
+  return await centralApiHandler(req, res);
 });
+
+export default defineHandler((event) => dispatch(event));
