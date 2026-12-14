@@ -211,14 +211,18 @@ export async function restoreEncryptedLocalBackup(file: File, passphrase: string
   for (const database of decoded) {
     const db = await openDatabaseForRestore(database);
     try {
+      const storeNames = database.stores.map((store) => store.name);
+      if (!storeNames.length) continue;
+      // Restore every store in one transaction so a failure cannot leave this
+      // database half-cleared or partially repopulated.
+      const tx = db.transaction(storeNames, 'readwrite');
       for (const store of database.stores) {
-        const tx = db.transaction(store.name, 'readwrite');
         const objectStore = tx.objectStore(store.name);
         objectStore.clear();
         for (const record of store.records) objectStore.put(record);
-        await transactionDone(tx);
-        records += store.records.length;
       }
+      await transactionDone(tx);
+      records += database.stores.reduce((total, store) => total + store.records.length, 0);
     } finally { db.close(); }
   }
   for (let i = localStorage.length - 1; i >= 0; i--) {
