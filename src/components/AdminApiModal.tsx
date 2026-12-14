@@ -357,7 +357,7 @@ export const AdminApiModal: React.FC<AdminApiModalProps> = ({ isOpen, onClose })
         body: JSON.stringify({ apiKey: cleanKey }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.ok) throw new Error(data.error || 'تعذر حفظ المفتاح على الخادم المركزي.');
+      if (!res.ok || !data.ok) throw new Error(data.error || 'تعذر إضافة المفتاح؛ أضفه إلى متغيرات بيئة الخادم.');
 
       setKeyActionMsg({ type: 'success', text: data?.message || 'تم حفظ المفتاح دون فحص؛ ستتحدث حالته بعد أول استخدام فعلي.' });
       setNewApiKeyInput('');
@@ -700,7 +700,7 @@ export const AdminApiModal: React.FC<AdminApiModalProps> = ({ isOpen, onClose })
                         <p className="mt-2 opacity-90">
                           {typeof aiHealthResult.latencyMs === 'number' ? `زمن الفحص: ${aiHealthResult.latencyMs} مللي ثانية` : ''}
                           {typeof aiHealthResult.checkedKeys === 'number' ? ` • المفاتيح التي تم فحصها: ${aiHealthResult.checkedKeys}` : ''}
-                          {typeof aiHealthResult.cloudKeysReadable === 'boolean' ? ` • قراءة المفاتيح السحابية: ${aiHealthResult.cloudKeysReadable ? 'نجحت' : 'تعذرت'}` : ''}
+                          {typeof aiHealthResult.cloudKeysReadable === 'boolean' ? ` • قراءة مفاتيح بيئة الخادم: ${aiHealthResult.cloudKeysReadable ? 'نجحت' : 'تعذرت'}` : ''}
                         </p>
                       </div>
                     )}
@@ -914,7 +914,7 @@ export const AdminApiModal: React.FC<AdminApiModalProps> = ({ isOpen, onClose })
                         <span>مفاتيح الصور والمستندات والخزنة (OCR)</span>
                       </h4>
                       <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">
-                        مجموعة مستقلة حصرياً لاستخراج النص من الصور وملفات PDF، وأي قراءة مستند أو رفع للخزنة يحتاج OCR. تُحفظ المفاتيح على الخادم المركزي، وتُختبر وتُدوّر داخل هذه المجموعة فقط؛ لا رجوع للمفاتيح العامة.
+                        مجموعة مستقلة حصرياً لاستخراج النص من الصور وملفات PDF، وأي قراءة مستند أو رفع للخزنة يحتاج OCR. تُقرأ المفاتيح من متغيرات بيئة الخادم فقط، وتُختبر وتُدوّر داخل هذه المجموعة؛ لا تُحفظ في قاعدة بيانات أو المتصفح.
                       </p>
                     </div>
                     <button type="button" onClick={fetchOCRKeysStatus} disabled={ocrKeyBusy} className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-cyan-200 rounded-lg text-xs font-bold border border-slate-700 flex items-center gap-1.5 disabled:opacity-50">
