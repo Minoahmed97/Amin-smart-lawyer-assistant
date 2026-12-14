@@ -2,7 +2,7 @@ import { GoogleGenAI } from '@google/genai';
 import { sanitizeGeminiKey } from './centralKeys.ts';
 import fs from 'fs';
 import path from 'path';
-import { fetchServerCloudGeminiKeys, fetchServerCloudOCRGeminiKeys, recordServerCloudGeminiKeyAttempt } from './supabaseSync.ts';
+import { fetchServerCloudGeminiKeys, fetchServerCloudOCRGeminiKeys, recordServerCloudGeminiKeyAttempt } from './serverCredentialConfig.ts';
 
 export function isValidGeminiApiKey(key: any): boolean {
   if (!key || typeof key !== 'string') return false;
