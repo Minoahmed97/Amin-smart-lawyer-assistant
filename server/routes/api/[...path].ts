@@ -26,14 +26,18 @@ const dispatch = fromNodeHandler(async (req: any, res: any) => {
 });
 
 export default defineHandler(async (event) => {
+  let diagnosticStage = "route-entry";
+  try {
   // The Vercel Nitro function is pinned to Node.js, so the native Node
   // request/response pair remains available for legacy streaming handlers.
-  const node = (event as any).runtime?.node ?? (event as any).node;
+  diagnosticStage = "node-runtime";
+  const node = (event as any).runtime?.node;
   if (!node?.req || !node?.res) {
     throw new Error("The API compatibility bridge requires the Node.js runtime.");
   }
 
   // Existing backend handlers expect parsed req.body and req.query properties.
+  diagnosticStage = "request-body";
   const method = String(node.req.method || "GET").toUpperCase();
   if (method === "GET" || method === "HEAD") {
     node.req.body = {};
@@ -49,7 +53,17 @@ export default defineHandler(async (event) => {
       }
     }
   }
+  diagnosticStage = "query-parse";
   node.req.query = getQuery(event);
 
-  return dispatch(event);
+  diagnosticStage = "node-dispatch";
+  return await dispatch(event);
+  } catch (error: any) {
+    console.error("Nitro API compatibility bridge failed", diagnosticStage, String(error?.message || error));
+    return Response.json({
+      error: "Nitro API bridge failed.",
+      stage: diagnosticStage,
+      message: String(error?.message || error || "Unknown error").slice(0, 300),
+    }, { status: 500 });
+  }
 });
