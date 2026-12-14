@@ -42,7 +42,7 @@ export const AdminApiModal: React.FC<AdminApiModalProps> = ({ isOpen, onClose })
   const [passwordInput, setPasswordInput] = useState<string>('');
   const [passwordError, setPasswordError] = useState<string>('');
   const [showPassword, setShowPassword] = useState<boolean>(false);
-  const [activeTab, setActiveTab] = useState<'keyStatus' | 'stats' | 'supabase' | 'broadcast'>('keyStatus');
+  const [activeTab, setActiveTab] = useState<'keyStatus' | 'stats' | 'localStorage' | 'broadcast'>('keyStatus');
 
   // Broadcast announcement states
   const [broadcastTitle, setBroadcastTitle] = useState<string>('تحديث قضائي عام 2026');
@@ -575,9 +575,9 @@ export const AdminApiModal: React.FC<AdminApiModalProps> = ({ isOpen, onClose })
 
                 <button
                   type="button"
-                  onClick={() => setActiveTab('supabase')}
+                  onClick={() => setActiveTab('localStorage')}
                   className={`flex items-center justify-center gap-1.5 sm:gap-2 px-2 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer border ${
-                    activeTab === 'supabase'
+                    activeTab === 'localStorage'
                       ? 'bg-gradient-to-r from-emerald-600 to-teal-700 text-white border-emerald-400 shadow-md shadow-emerald-950/40'
                       : 'bg-slate-900/90 text-slate-300 hover:bg-slate-800 hover:text-white border-slate-700/80'
                   }`}
