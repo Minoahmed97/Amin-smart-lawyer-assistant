@@ -200,7 +200,7 @@ function validateBackupPayload(payload: BackupPayload): void {
     for (const store of database.stores) {
       if (!store || typeof store.name !== 'string' || !store.name || storeNames.has(store.name)
         || !(store.keyPath === null || typeof store.keyPath === 'string'
-          || (Array.isArray(store.keyPath) && store.keyPath.length > 0 && store.keyPath.every((part) => typeof part === 'string')))
+          || (Array.isArray(store.keyPath) && store.keyPath.every((part) => typeof part === 'string')))
         || typeof store.autoIncrement !== 'boolean' || !Array.isArray(store.indexes)
         || !Array.isArray(store.records) || (store.keys !== undefined && !Array.isArray(store.keys))
         || (Array.isArray(store.keys) && store.keys.length !== store.records.length)) {
@@ -211,7 +211,7 @@ function validateBackupPayload(payload: BackupPayload): void {
       for (const index of store.indexes) {
         if (!index || typeof index.name !== 'string' || !index.name || indexNames.has(index.name)
           || !(typeof index.keyPath === 'string'
-            || (Array.isArray(index.keyPath) && index.keyPath.length > 0 && index.keyPath.every((part) => typeof part === 'string')))
+            || (Array.isArray(index.keyPath) && index.keyPath.every((part) => typeof part === 'string')))
           || typeof index.unique !== 'boolean' || typeof index.multiEntry !== 'boolean') {
           throw new Error('تعريف أحد فهارس قاعدة البيانات في النسخة الاحتياطية غير سليم أو مكرر.');
         }
