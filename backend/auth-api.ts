@@ -26,7 +26,7 @@ export default async function handler(req: any, res: any) {
       return res.status(403).json({ error: 'إنشاء الحسابات معطل في النسخة الشخصية.' });
     }
     if (req.method === 'POST' && route === 'login') {
-      return res.json(await loginAccount(body?.username || '', body?.password || '', body?.deviceFingerprint || ''));
+      return res.json(await loginAccount(body?.username || '', body?.password || '', body?.deviceFingerprint || '', body?.legacyUserId || ''));
     }
     if (req.method === 'GET' && route === 'me') {
       return res.json({ user: await getCurrentAccount(req) });
