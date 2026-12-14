@@ -52,7 +52,10 @@ function maskKey(key: string): string {
 }
 
 export async function fetchServerCloudGeminiKeys(_timeoutMs?: number, _forceRefresh = false): Promise<string[]> {
-  return readGeminiKeys(['GEMINI_API_KEYS', 'GEMINI_API_KEY'], 'GEMINI_API_KEY');
+  return [
+    ...readGeminiKeys(['GEMINI_API_KEYS', 'GEMINI_API_KEY', 'GOOGLE_GENAI_API_KEY', 'GOOGLE_API_KEY'], 'GEMINI_API_KEY'),
+    ...readNumberedKeys('GEMINI_KEY'),
+  ].filter((key, index, all) => all.indexOf(key) === index);
 }
 
 export async function fetchServerCloudGeminiKeyRuntimeStatuses(): Promise<Array<{
