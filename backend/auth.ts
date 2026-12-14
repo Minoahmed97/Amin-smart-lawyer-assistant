@@ -48,8 +48,8 @@ function sessionSecret() {
   return secret;
 }
 
-// User sessions last 30 minutes by default; the heartbeat refreshes them while active.
-export function createSession(userId: string, username: string, ttlMs = 1000 * 60 * 30) {
+// Local-mode sessions use a 30-day signed expiry; no database heartbeat or server session row is required.
+export function createSession(userId: string, username: string, ttlMs = 1000 * 60 * 60 * 24 * 30) {
   const payload = Buffer.from(JSON.stringify({
     userId,
     username,
