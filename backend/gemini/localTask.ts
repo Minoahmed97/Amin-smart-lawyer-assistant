@@ -93,7 +93,7 @@ export default async function handler(req: any, res: any) {
       body: {
         ...body,
         stream: true,
-        _workerDeadlineAt: Date.now() + 270000,
+        _workerDeadlineAt: Date.now() + 240000,
         _onGeminiConnection: (key: string, model: string) => {
           if (key && model) lastGeminiConnection = { key, model };
         },
@@ -117,7 +117,7 @@ export default async function handler(req: any, res: any) {
         sendEvent({ type: 'stage', stage: 'reviewing' });
         const vaultContext = String(body.vaultContext || '');
         const hasLawyerReference = vaultContext.includes('[النموذج المرجعي المختار') && vaultContext.includes('[بصمة أسلوب المحامي — مرجع فعلي');
-        const review = await reviewLegalDocument(proposedDocument, lastGeminiConnection || undefined, hasLawyerReference ? vaultContext : '', Date.now() + 60000);
+        const review = await reviewLegalDocument(proposedDocument, lastGeminiConnection || undefined, hasLawyerReference ? vaultContext : '', Date.now() + 130000);
         const reviewedDocument = String(review?.document || '').trim();
         if (!reviewedDocument) throw new Error('لم تُرجع مراجعة المستند نصاً صالحاً؛ احتُفظ بالمسودة محلياً ولم يُعتمد مستند غير مكتمل.');
         const strategy = rawText.match(/\[\[AMIN_STRATEGY\]\][\s\S]*?\[\[\/AMIN_STRATEGY\]\]/)?.[0] || '';
