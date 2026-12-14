@@ -1,7 +1,7 @@
 const BACKUP_FORMAT = 'amin-local-backup';
 const BACKUP_VERSION = 1;
 const PBKDF2_ITERATIONS = 310_000;
-const EXCLUDED_STORAGE_KEY = /(token|session|password|secret|api.?key|authorization|supabase)/i;
+const EXCLUDED_STORAGE_KEY = /(^amin_(?:platform|admin)_session$|^admin_owner_logged_in$|(^|[_-])(token|password|secret|api[_-]?key|authorization)([_-]|$)|supabase)/i;
 
 type EncodedValue = any;
 type StoreSnapshot = { name: string; keyPath: IDBObjectStoreParameters['keyPath']; autoIncrement: boolean; indexes: Array<{name:string; keyPath: string | string[]; unique:boolean; multiEntry:boolean}>; records: EncodedValue[] };
@@ -68,8 +68,19 @@ async function openExistingDatabase(name: string): Promise<IDBDatabase> {
   });
 }
 async function openDatabaseForRestore(snapshot: DatabaseSnapshot): Promise<IDBDatabase> {
-  const existing = (await indexedDB.databases()).find((item) => item.name === snapshot.name);
-  const version = Math.max(snapshot.version || 1, existing?.version || 1);
+  let existingVersion = 0;
+  if (typeof indexedDB.databases === 'function') {
+    try {
+      const existing = (await indexedDB.databases()).find((item) => item.name === snapshot.name);
+      existingVersion = Number(existing?.version || 0);
+    } catch {}
+  }
+  if (!existingVersion) {
+    const existingDb = await openExistingDatabase(snapshot.name);
+    existingVersion = existingDb.version;
+    existingDb.close();
+  }
+  const version = Math.max(snapshot.version || 1, existingVersion || 1);
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(snapshot.name, version);
     request.onupgradeneeded = () => {
@@ -154,7 +165,7 @@ export async function createEncryptedLocalBackup(passphrase: string): Promise<vo
   anchor.href = url;
   anchor.download = `amin-legal-backup-${new Date().toISOString().slice(0,10)}.aminbackup`;
   anchor.click();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
 export async function restoreEncryptedLocalBackup(file: File, passphrase: string): Promise<{ databases: number; records: number; localKeys: number }> {
