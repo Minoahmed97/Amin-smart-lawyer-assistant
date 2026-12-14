@@ -40,11 +40,13 @@ function sessionSecret() {
 }
 
 // Local-mode sessions use a 30-day signed expiry; no database heartbeat or server session row is required.
-export function createSession(userId: string, username: string, ttlMs = 1000 * 60 * 60 * 24 * 30) {
+export function createSession(userId: string, username: string, ttlMs: number | null = null) {
   const payload = Buffer.from(JSON.stringify({
     userId,
     username,
-    exp: Date.now() + ttlMs,
+    // Owner sessions persist until the user explicitly logs out. Admin sessions
+    // continue to pass a finite TTL and therefore remain time-limited.
+    exp: ttlMs === null ? null : Date.now() + ttlMs,
   })).toString('base64url');
   const sig = crypto.createHmac('sha256', sessionSecret()).update(payload).digest('base64url');
   return `${payload}.${sig}`;
@@ -58,8 +60,8 @@ export function readSession(token: string | undefined) {
   if (sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
   try {
     const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-    if (!parsed.userId || !parsed.exp || Date.now() > parsed.exp) return null;
-    return parsed as { userId: string; username: string; exp: number };
+    if (!parsed.userId || (parsed.exp !== null && (!Number.isFinite(parsed.exp) || Date.now() > parsed.exp))) return null;
+    return parsed as { userId: string; username: string; exp: number | null };
   } catch {
     return null;
   }
