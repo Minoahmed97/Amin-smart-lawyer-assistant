@@ -41,7 +41,7 @@ export const LocalBackupPanel: React.FC = () => {
           <span>النسخ الاحتياطي المحلي المشفر</span><span>{open ? 'إخفاء' : 'فتح'}</span>
         </button>
         {open && <div className="mt-3 grid gap-3">
-          <p className="text-xs leading-6 text-slate-300">يُنشأ ملف مشفر ببيانات المتصفح وقواعد IndexedDB المحلية المكتشفة. لن تُضمّن مفاتيح الدخول أو كلمات المرور أو مفاتيح API. احتفظ بكلمة المرور؛ لا يمكن استعادة الملف بدونها.</p>
+          <p className="text-xs leading-6 text-slate-300">يُنشأ ملف مشفر ببيانات المتصفح وقواعد IndexedDB المحلية المكتشفة. لن تُضمّن مفاتيح الدخول أو كلمات المرور أو مفاتيح API. احتفظ بكلمة المرور؛ لا يمكن استعادة الملف بدونها. عند النقل إلى جهاز جديد، استعد النسخة من شاشة الدخول قبل تسجيل الدخول للمحافظة على هوية التخزين المحلية.</p>
           <label className="grid gap-1 text-sm">كلمة مرور النسخة الاحتياطية
             <input type="password" autoComplete="new-password" value={passphrase} onChange={(event) => setPassphrase(event.target.value)} className="rounded-lg border border-white/15 bg-black/30 px-3 py-2 text-white" placeholder="8 أحرف على الأقل" />
           </label>
