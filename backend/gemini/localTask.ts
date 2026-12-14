@@ -94,6 +94,10 @@ export default async function handler(req: any, res: any) {
     if (!resumeAtReview) {
       const fakeReq = {
         ...req,
+        // Preserve the original authenticated request headers explicitly.
+        // The spread above is not a reliable way to copy IncomingMessage accessors;
+        // downstream AI handlers re-check the session and consumeOperation(req).
+        headers: req.headers,
         method: 'POST',
         body: {
           ...body,
