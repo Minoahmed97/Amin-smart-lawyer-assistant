@@ -95,7 +95,7 @@ export default async function handler(req: any, res: any) {
           return res.json({ text: mammothResult.value.trim(), remainingCredits: usage.remainingCredits, trialRemaining: usage.trialRemaining });
         }
       } catch (wordErr) {
-        console.warn('Word extraction fallback:', wordErr);
+        console.warn('Word extraction fallback:', String(wordErr?.message || 'unknown error').slice(0, 300));
       }
 
       try {
