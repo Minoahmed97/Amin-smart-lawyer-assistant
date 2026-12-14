@@ -20,7 +20,7 @@ async function testGeminiGeneration() {
     for (const key of await fetchServerCloudGeminiKeys()) if (!keys.includes(key)) keys.push(key);
   } catch (error) {
     cloudKeysReadable = false;
-    if (!keys.length) return { configured: false, ok: false, latencyMs: Date.now() - startedAt, cloudKeysReadable, keysChecked: 0, attempts: 0, message: `تعذر قراءة مفاتيح Gemini من Supabase: ${shortError((error as any)?.message)}` };
+    if (!keys.length) return { configured: false, ok: false, latencyMs: Date.now() - startedAt, cloudKeysReadable, keysChecked: 0, attempts: 0, message: `تعذر قراءة مفاتيح Gemini من متغيرات بيئة الخادم: ${shortError((error as any)?.message)}` };
   }
   if (!keys.length) return { configured: false, ok: false, latencyMs: Date.now() - startedAt, cloudKeysReadable, keysChecked: 0, attempts: 0, message: 'لا توجد مفاتيح Gemini في متغيرات Vercel أو لوحة الإدارة.' };
 
