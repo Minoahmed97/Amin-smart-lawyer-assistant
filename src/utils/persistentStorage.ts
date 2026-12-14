@@ -20,6 +20,9 @@ export const persistentStorage = {
             memoryCache.set(key, fallbackValue);
             return fallbackValue;
           }
+          // Never revive an older localStorage value when its session fallback
+          // marker says that the newer value was stored only in sessionStorage.
+          return memoryCache.get(key) ?? defaultValue;
         }
       }
     } catch {}
