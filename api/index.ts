@@ -20,6 +20,7 @@ import eventHandler from '../backend/analytics/event.ts';
 import deconstructHandler from '../backend/gemini/deconstruct.ts';
 import counterBriefHandler from '../backend/gemini/counter-brief.ts';
 import aiGenerationJobsHandler from '../backend/gemini/jobs.ts';
+import localAiTaskHandler from '../backend/gemini/localTask.ts';
 import qualifyHandler from '../backend/gemini/qualify.ts';
 import refineHandler from '../backend/gemini/refine.ts';
 import chatHandler from '../backend/gemini/chat.ts';
@@ -72,6 +73,7 @@ const ROUTES: Record<string, Handler> = {
   '/gemini/deconstruct': deconstructHandler,
   '/gemini/counter-brief': counterBriefHandler,
   '/gemini/jobs': aiGenerationJobsHandler,
+  '/gemini/local-task': localAiTaskHandler,
   '/gemini/qualify': qualifyHandler,
   '/gemini/refine': refineHandler,
   '/gemini/chat': chatHandler,
