@@ -285,7 +285,7 @@ ${vaultContext || ''}
     const usage = await consumeOperation(req, 'gemini-operation');
     return res.json({ result: resultText, remainingCredits: usage.remainingCredits, trialRemaining: usage.trialRemaining });
   } catch (err: any) {
-    console.error('Error in /api/gemini/deconstruct:', err);
+    console.error('Error in /api/gemini/deconstruct:', String(err?.message || 'unknown error').slice(0, 500));
     const statusCode = Number(err?.statusCode || err?.status);
     const status = Number.isInteger(statusCode) && statusCode >= 400 && statusCode < 600 ? statusCode : 500;
     if (!res.headersSent) return res.status(status).json({ error: err.message || 'فشل التفكيك.' });
