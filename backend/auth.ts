@@ -3,13 +3,6 @@ import { rateLimit, getClientIp, getRegistrationGuardKey } from './security.ts';
 
 type Json = Record<string, any>;
 
-function getSupabaseConfig() {
-  const url = (process.env.SUPABASE_URL || '').trim().replace(/\/$/, '');
-  const key = (process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY || '').trim();
-  if (!url || !key) throw new Error('إعدادات Supabase المركزية غير مكتملة على الخادم.');
-  return { url, key };
-}
-
 function getPersonalOwnerUsername(): string {
   return (process.env.PERSONAL_OWNER_USERNAME || 'amin1997').trim().toLowerCase();
 }
@@ -195,7 +188,7 @@ export async function loginAdmin(pin: string, req?: any) {
 }
 
 async function supabase(_path: string, _init: RequestInit = {}): Promise<Response> {
-  throw new Error('تم تعطيل قاعدة بيانات الحسابات. هذا المسار القديم غير متاح في وضع التخزين المحلي.');
+  throw new Error('قاعدة بيانات الحسابات معطلة في وضع التخزين المحلي.');
 }
 
 async function findUser(username: string) {
