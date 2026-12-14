@@ -4,7 +4,7 @@ import {
   fetchServerCloudOCRGeminiKeys,
   saveServerCloudOCRGeminiKey,
   deleteServerCloudOCRGeminiKey,
-} from '../supabaseSync.ts';
+} from '../serverCredentialConfig.ts';
 import { requireAdmin } from '../auth.ts';
 import { sanitizeGeminiKey, isValidKeyFormat } from '../centralKeys.ts';
 
