@@ -104,9 +104,11 @@ export async function registerAccount(username: string, password: string, displa
 }
 
 export async function loginAccount(username: string, password: string, deviceFingerprint: string) {
+  let legacyUserId = '';
+  try { legacyUserId = localStorage.getItem('judicial_active_user_id') || ''; } catch {}
   const data = await request('/api/auth/login', {
     method: 'POST',
-    body: JSON.stringify({ username, password, deviceFingerprint }),
+    body: JSON.stringify({ username, password, deviceFingerprint, legacyUserId }),
   });
   saveSession(data.token);
   const user = data.user as PlatformUser; cacheUser(user); return user;
