@@ -16,6 +16,7 @@ import {
   Users,
   UserCheck,
   BarChart3,
+  Database,
   Scale,
   AlertTriangle,
   Copy,
