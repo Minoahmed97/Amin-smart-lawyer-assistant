@@ -734,6 +734,9 @@ export const AdminApiModal: React.FC<AdminApiModalProps> = ({ isOpen, onClose })
                     )}
 
                     <div className="bg-[#0f172a] p-4 rounded-xl border border-slate-700 space-y-3">
+                      <div className="rounded-lg border border-amber-700/60 bg-amber-950/30 p-3 text-xs leading-6 text-amber-100">
+                        إضافة مفاتيح Gemini وحذفها يتمان من متغيرات بيئة Vercel فقط. هذه اللوحة تعرض الحالة وتتيح اختبار مفتاح مؤقت دون حفظه.
+                      </div>
                       <div className="flex items-center justify-between">
                         <h5 className="text-xs font-bold text-amber-300 flex items-center gap-2">
                           <Plus className="w-4 h-4 text-amber-400" />
@@ -784,25 +787,7 @@ export const AdminApiModal: React.FC<AdminApiModalProps> = ({ isOpen, onClose })
                           )}
                         </button>
 
-                        <button
-                          type="button"
-                          onClick={handleAddKey}
-                          disabled={keyAddingLoading || !newApiKeyInput.trim()}
-                          className="px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white rounded-lg text-xs font-bold shadow flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-all"
-                        >
-                          {keyAddingLoading ? (
-                            <>
-                              <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                              <span>جارٍ الحفظ...</span>
-                            </>
-                          ) : (
-                            <>
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>حفظ وإضافة للتدوير دون فحص</span>
-                            </>
-                          )}
-                        </button>
-                      </div>
+Gemini save button                      </div>
                     </div>
 
                     <div className="space-y-2 pt-1">
@@ -875,16 +860,7 @@ export const AdminApiModal: React.FC<AdminApiModalProps> = ({ isOpen, onClose })
                                   <ShieldCheck className="w-3.5 h-3.5" />
                                   <span>فحص</span>
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteKey(k.index)}
-                                  disabled={keyAddingLoading}
-                                  className="text-rose-400 hover:text-rose-300 p-1.5 rounded hover:bg-rose-950/50 transition-colors cursor-pointer disabled:opacity-50"
-                                  title="حذف هذا المفتاح"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
+Gemini delete button                              </div>
                             </div>
                           ))}
                         </div>
@@ -929,6 +905,9 @@ export const AdminApiModal: React.FC<AdminApiModalProps> = ({ isOpen, onClose })
                     </div>
                   )}
 
+                  <div className="rounded-lg border border-amber-700/60 bg-amber-950/30 p-3 text-xs leading-6 text-amber-100">
+                    مفاتيح OCR تُضاف أو تُحذف من متغيرات بيئة Vercel فقط. يمكنك اختبار مفتاح جديد مؤقتاً من هنا، لكن لا يتم حفظه داخل الموقع.
+                  </div>
                   <div className="rounded-xl border border-cyan-800/70 bg-slate-950 p-4 space-y-3">
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                       <h5 className="text-sm font-bold text-cyan-200 flex items-center gap-2"><Plus className="w-4 h-4" />إضافة مفتاح OCR جديد</h5>
@@ -942,10 +921,7 @@ export const AdminApiModal: React.FC<AdminApiModalProps> = ({ isOpen, onClose })
                       <button type="button" onClick={() => void handleOCRKeyAction('test')} disabled={ocrKeyBusy || !ocrNewApiKeyInput.trim()} className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-cyan-200 border border-cyan-700/50 rounded-lg text-xs font-bold disabled:opacity-50 flex items-center gap-1.5">
                         <ShieldCheck className="w-3.5 h-3.5" />{ocrKeyBusy ? 'جارٍ الفحص...' : 'فحص المفتاح فقط'}
                       </button>
-                      <button type="button" onClick={() => void handleOCRKeyAction('add')} disabled={ocrKeyBusy || !ocrNewApiKeyInput.trim()} className="px-3 py-2 bg-gradient-to-r from-cyan-700 to-blue-700 hover:from-cyan-600 hover:to-blue-600 text-white rounded-lg text-xs font-bold disabled:opacity-50 flex items-center gap-1.5">
-                        <CheckCircle2 className="w-3.5 h-3.5" />{ocrKeyBusy ? 'جارٍ الحفظ...' : 'فحص وحفظ وإضافة للتدوير'}
-                      </button>
-                    </div>
+OCR save button                    </div>
                   </div>
 
                   <div className="space-y-2">
@@ -958,8 +934,7 @@ export const AdminApiModal: React.FC<AdminApiModalProps> = ({ isOpen, onClose })
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
                           <button type="button" onClick={() => void handleOCRKeyAction('testSaved', key.index)} disabled={ocrKeyBusy} className="px-2 py-1.5 rounded-lg border border-emerald-500/30 bg-emerald-950/20 text-emerald-300 hover:bg-emerald-950/50 disabled:opacity-50 flex items-center gap-1" title="فحص مفتاح OCR المحفوظ"><ShieldCheck className="w-3.5 h-3.5" /><span>فحص</span></button>
-                          <button type="button" onClick={() => void handleOCRKeyAction('delete', key.index)} disabled={ocrKeyBusy} className="text-rose-400 hover:text-rose-300 p-1.5 rounded hover:bg-rose-950/50 disabled:opacity-50" title="حذف مفتاح OCR"><Trash2 className="w-3.5 h-3.5" /></button>
-                        </div>
+OCR delete button                        </div>
                       </div>
                     )) : (
                       <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-300">
@@ -988,6 +963,9 @@ export const AdminApiModal: React.FC<AdminApiModalProps> = ({ isOpen, onClose })
                     </div>
                   )}
 
+                  <div className="rounded-lg border border-amber-700/60 bg-amber-950/30 p-3 text-xs leading-6 text-amber-100">
+                    مفتاح Groq وإعداد تشغيله يُضبطان من متغيرات بيئة Vercel فقط. هذه اللوحة لا تحفظ مفاتيح أو تغيّر إعدادات الخادم.
+                  </div>
                   <div className="rounded-xl border border-violet-800/70 bg-slate-950 p-4 space-y-3">
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                       <h5 className="text-sm font-bold text-violet-200 flex items-center gap-2"><KeyRound className="w-4 h-4" />مفتاح Groq الاحتياطي</h5>
@@ -1002,16 +980,10 @@ export const AdminApiModal: React.FC<AdminApiModalProps> = ({ isOpen, onClose })
                     </div>
                     <div className="flex items-center gap-2 flex-wrap">
                       <button type="button" onClick={() => void handleGroqOCRFallbackAction('test')} disabled={groqOCRBusy || (!groqOCRKeyInput.trim() && !groqOCRFallbackStatus.configured)} className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-violet-200 border border-violet-700/50 rounded-lg text-xs font-bold disabled:opacity-50 flex items-center gap-1.5"><ShieldCheck className="w-3.5 h-3.5" />{groqOCRBusy ? 'جارٍ الاختبار...' : 'اختبار المفتاح'}</button>
-                      <button type="button" onClick={() => void handleGroqOCRFallbackAction('save')} disabled={groqOCRBusy || (!groqOCRKeyInput.trim() && !groqOCRFallbackStatus.configured)} className="px-3 py-2 bg-gradient-to-r from-violet-700 to-indigo-700 hover:from-violet-600 hover:to-indigo-600 text-white rounded-lg text-xs font-bold disabled:opacity-50 flex items-center gap-1.5"><Save className="w-3.5 h-3.5" />{groqOCRBusy ? 'جارٍ الحفظ...' : 'حفظ وتفعيل الاحتياطي'}</button>
-                      <button type="button" onClick={() => void handleGroqOCRFallbackAction('delete')} disabled={groqOCRBusy || !groqOCRFallbackStatus.configured} className="px-3 py-2 bg-rose-950/60 hover:bg-rose-900/60 text-rose-300 border border-rose-800/60 rounded-lg text-xs font-bold disabled:opacity-50 flex items-center gap-1.5"><Trash2 className="w-3.5 h-3.5" />حذف المفتاح</button>
-                    </div>
+Groq save/delete buttons                    </div>
                   </div>
 
-                  <label className="flex items-center gap-3 p-3 rounded-xl border border-slate-700 bg-slate-950 cursor-pointer">
-                    <input type="checkbox" checked={groqOCRFallbackStatus.enabled} onChange={(e) => void handleGroqOCRFallbackAction('toggle', e.target.checked)} disabled={groqOCRBusy || !groqOCRFallbackStatus.configured} className="h-4 w-4 accent-violet-500" />
-                    <span className="text-xs text-slate-200 font-bold">تفعيل Groq تلقائياً عند تجاوز حصة Gemini</span>
-                  </label>
-                  <p className="text-[11px] leading-relaxed text-amber-200/90">ملاحظة: نموذج Groq الاحتياطي المحدد للرؤية يدعم الصور. ملف PDF نفسه لا يتحول تلقائياً إلى صور بهذا المسار؛ عند نفاد Gemini قد يحتاج PDF إلى رفع صفحاته كصور. يظل رصيد المستخدم والتحقق من تسجيل الدخول معمولاً بهما.</p>
+Groq toggle control                  <p className="text-[11px] leading-relaxed text-amber-200/90">ملاحظة: نموذج Groq الاحتياطي المحدد للرؤية يدعم الصور. ملف PDF نفسه لا يتحول تلقائياً إلى صور بهذا المسار؛ عند نفاد Gemini قد يحتاج PDF إلى رفع صفحاته كصور. يظل رصيد المستخدم والتحقق من تسجيل الدخول معمولاً بهما.</p>
                 </div>
                 </>
               )}
