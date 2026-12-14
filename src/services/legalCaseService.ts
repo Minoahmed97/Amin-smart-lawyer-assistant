@@ -1,6 +1,5 @@
 import { LegalCaseContext } from '../types.ts';
 import { persistentStorage } from '../utils/persistentStorage.ts';
-import { getSessionToken } from './authService.ts';
 import {
   deleteLocalLegalCaseRecord,
   listLocalLegalCaseRecords,
@@ -18,55 +17,10 @@ export interface LegalCaseRecord {
 const safeUserKey = (userId: string) => String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_');
 const legacyCasesKey = (userId: string) => `amin_legal_case_files_${safeUserKey(userId)}`;
 const legacyTombstoneKey = (userId: string) => `amin_deleted_legal_cases_${safeUserKey(userId)}`;
-const cloudImportKey = (userId: string) => `amin_cloud_legal_cases_imported_v1_${safeUserKey(userId)}`;
 const migrations = new Map<string, Promise<void>>();
 
 function validCaseRecord(row: any): row is LegalCaseRecord {
   return Boolean(row?.case_id && row?.case_data?.caseId === row.case_id);
-}
-
-async function importLegacyCloudCasesOnce(userId: string): Promise<void> {
-  if (!userId || persistentStorage.getItem(cloudImportKey(userId), '') === '1') return;
-  const token = getSessionToken();
-  if (!token) return;
-
-  try {
-    const response = await fetch('/api/cases', {
-      method: 'GET',
-      headers: { Authorization: `Bearer ${token}` },
-      cache: 'no-store',
-    });
-    if (!response.ok) return;
-    const data = await response.json().catch(() => null);
-    if (!Array.isArray(data?.cases)) return;
-    const cloudRows = data.cases as LegalCaseRecord[];
-    const deletedIds = persistentStorage.getJSON<string[]>(legacyTombstoneKey(userId), []);
-    const deleted = new Set(Array.isArray(deletedIds) ? deletedIds : []);
-    const localRows = await listLocalLegalCaseRecords(userId);
-    const localById = new Map(localRows.map((row) => [row.case_id, row]));
-
-    for (const cloudRow of cloudRows) {
-      if (!validCaseRecord(cloudRow) || deleted.has(cloudRow.case_id)) continue;
-      const local = localById.get(cloudRow.case_id);
-      const cloudTime = Date.parse(cloudRow.updated_at || '') || 0;
-      const localTime = Date.parse(local?.updated_at || '') || 0;
-      if (local && localTime >= cloudTime) continue;
-      await saveLocalLegalCaseRecord({
-        userId,
-        case_id: cloudRow.case_id,
-        case_data: cloudRow.case_data,
-        created_at: cloudRow.created_at || local?.created_at,
-        updated_at: cloudRow.updated_at || new Date().toISOString(),
-      });
-    }
-
-    // Keep the remote copy untouched until the owner verifies the local backup.
-    // This marker only prevents repeated downloads after a successful import.
-    persistentStorage.setItem(cloudImportKey(userId), '1');
-    persistentStorage.removeItem(legacyTombstoneKey(userId));
-  } catch {
-    // A failed import is retried on a later visit; local records remain available.
-  }
 }
 
 async function migrateLegacyCases(userId: string): Promise<void> {
@@ -113,7 +67,6 @@ async function migrateLegacyCases(userId: string): Promise<void> {
 
 export async function listLegalCases(userId: string): Promise<{ cases: LegalCaseRecord[]; localAvailable: boolean }> {
   await migrateLegacyCases(userId);
-  await importLegacyCloudCasesOnce(userId);
   const rows = await listLocalLegalCaseRecords(userId);
   return {
     cases: rows.map(({ case_id, case_data, created_at, updated_at }) => ({ case_id, case_data, created_at, updated_at })),
