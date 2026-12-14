@@ -151,6 +151,79 @@ async function openDatabaseForRestore(snapshot: DatabaseSnapshot): Promise<IDBDa
   });
 }
 
+async function preflightDatabaseLayouts(databases: DatabaseSnapshot[]): Promise<void> {
+  if (typeof indexedDB.databases !== 'function') {
+    throw new Error('لا يمكن فحص قواعد البيانات المحلية كلها قبل الاستعادة في هذا المتصفح؛ حدّث Chrome ثم أعد المحاولة. لم يتم تعديل البيانات.');
+  }
+  const infos = await indexedDB.databases();
+  const existingNames = new Set(infos.map((info) => info.name).filter((name): name is string => Boolean(name)));
+  for (const snapshot of databases) {
+    if (!existingNames.has(snapshot.name)) continue;
+    const db = await openExistingDatabase(snapshot.name);
+    try {
+      for (const savedStore of snapshot.stores) {
+        if (!db.objectStoreNames.contains(savedStore.name)) continue;
+        const tx = db.transaction(savedStore.name, 'readonly');
+        const currentStore = tx.objectStore(savedStore.name);
+        if (JSON.stringify(currentStore.keyPath) !== JSON.stringify(savedStore.keyPath)
+          || currentStore.autoIncrement !== savedStore.autoIncrement) {
+          throw new Error(`تخطيط مخزن البيانات غير متوافق: ${snapshot.name}/${savedStore.name}. أوقفت الاستعادة قبل أي تعديل على قواعد البيانات.`);
+        }
+      }
+    } finally {
+      db.close();
+    }
+  }
+}
+
+function validateBackupPayload(payload: BackupPayload): void {
+  if (!Array.isArray(payload.databases)
+    || !payload.localStorage || Object.getPrototypeOf(payload.localStorage) !== Object.prototype
+    || !payload.sessionStorage || Object.getPrototypeOf(payload.sessionStorage) !== Object.prototype) {
+    throw new Error('محتوى النسخة الاحتياطية غير مكتمل.');
+  }
+  for (const [key, value] of Object.entries(payload.localStorage)) {
+    if (typeof key !== 'string' || typeof value !== 'string') throw new Error('بيانات التخزين المحلي في النسخة غير سليمة.');
+  }
+  for (const [key, value] of Object.entries(payload.sessionStorage)) {
+    if (typeof key !== 'string' || typeof value !== 'string') throw new Error('بيانات جلسة المتصفح في النسخة غير سليمة.');
+  }
+  const databaseNames = new Set<string>();
+  for (const database of payload.databases) {
+    if (!database || typeof database.name !== 'string' || !database.name
+      || !Number.isSafeInteger(database.version) || database.version < 1
+      || !Array.isArray(database.stores) || databaseNames.has(database.name)) {
+      throw new Error('تعريف إحدى قواعد البيانات في النسخة الاحتياطية غير سليم أو مكرر.');
+    }
+    databaseNames.add(database.name);
+    const storeNames = new Set<string>();
+    for (const store of database.stores) {
+      if (!store || typeof store.name !== 'string' || !store.name || storeNames.has(store.name)
+        || !(store.keyPath === null || typeof store.keyPath === 'string'
+          || (Array.isArray(store.keyPath) && store.keyPath.length > 0 && store.keyPath.every((part) => typeof part === 'string')))
+        || typeof store.autoIncrement !== 'boolean' || !Array.isArray(store.indexes)
+        || !Array.isArray(store.records) || (store.keys !== undefined && !Array.isArray(store.keys))
+        || (Array.isArray(store.keys) && store.keys.length !== store.records.length)) {
+        throw new Error('تعريف أحد مخازن البيانات في النسخة الاحتياطية غير سليم أو مكرر.');
+      }
+      storeNames.add(store.name);
+      const indexNames = new Set<string>();
+      for (const index of store.indexes) {
+        if (!index || typeof index.name !== 'string' || !index.name || indexNames.has(index.name)
+          || !(typeof index.keyPath === 'string'
+            || (Array.isArray(index.keyPath) && index.keyPath.length > 0 && index.keyPath.every((part) => typeof part === 'string')))
+          || typeof index.unique !== 'boolean' || typeof index.multiEntry !== 'boolean') {
+          throw new Error('تعريف أحد فهارس قاعدة البيانات في النسخة الاحتياطية غير سليم أو مكرر.');
+        }
+        indexNames.add(index.name);
+      }
+      if (store.keyPath === null && (!Array.isArray(store.keys) || store.keys.length !== store.records.length)) {
+        throw new Error('النسخة لا تحتوي مفاتيح أحد مخازن البيانات؛ لا يمكن استعادتها بأمان.');
+      }
+    }
+  }
+}
+
 async function deriveKey(passphrase: string, salt: Uint8Array): Promise<CryptoKey> {
   const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(passphrase), 'PBKDF2', false, ['deriveKey']);
   return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: PBKDF2_ITERATIONS, hash: 'SHA-256' }, material, { name: 'AES-GCM', length: 256 }, false, ['encrypt','decrypt']);
@@ -234,9 +307,10 @@ export async function restoreEncryptedLocalBackup(file: File, passphrase: string
     throw new Error('كلمة المرور غير صحيحة أو ملف النسخة الاحتياطية تالف.');
   }
   const payload = JSON.parse(new TextDecoder().decode(plaintext)) as BackupPayload;
-  if (payload?.format !== BACKUP_FORMAT || ![1, BACKUP_VERSION].includes(payload?.version) || !Array.isArray(payload.databases) || !payload.localStorage || typeof payload.localStorage !== 'object' || !payload.sessionStorage || typeof payload.sessionStorage !== 'object') {
+  if (payload?.format !== BACKUP_FORMAT || ![1, BACKUP_VERSION].includes(payload?.version)) {
     throw new Error('محتوى النسخة الاحتياطية غير مكتمل.');
   }
+  validateBackupPayload(payload);
   if (payload.databases.some((database) => !APP_DATABASE_NAMES.includes(database.name as any))) {
     throw new Error('تحتوي النسخة على قاعدة بيانات غير معروفة لهذا التطبيق؛ أوقفت الاستعادة لحماية بيانات المتصفح الأخرى.');
   }
@@ -257,6 +331,8 @@ export async function restoreEncryptedLocalBackup(file: File, passphrase: string
       }
     }
   }
+  // Check every existing object-store layout before any schema upgrade can occur.
+  await preflightDatabaseLayouts(decoded);
   for (const database of decoded) {
     const db = await openDatabaseForRestore(database);
     try {
