@@ -1,4 +1,4 @@
-import { fetchServerCloudOCRGroqFallbackConfig } from './supabaseSync.ts';
+import { fetchServerCloudOCRGroqFallbackConfig } from './serverCredentialConfig.ts';
 
 // نموذج الرؤية الحالي المعتمد لاستخراج النصوص عبر Groq.
 export const GROQ_OCR_VISION_MODEL = 'qwen/qwen3.8-27b';
