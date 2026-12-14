@@ -267,8 +267,8 @@ const task = (async () => {
         const isMissingJob = Number(resumeError?.statusCode) === 404 || /لم يتم العثور على المهمة/.test(String(resumeError?.message || ''));  
         if (!isMissingJob) throw resumeError;  
         if (!mountedRef.current || activeContextRef.current !== taskContextKey) return;  
-        // The browser may have refreshed after persisting the job ID but before  
-        // the server accepted the POST. Re-send the same ID; the API is idempotent.  
+        // The browser may have refreshed after saving the local task ID but before
+        // the direct OCR request completed. Rebuild the request from the IndexedDB original.  
         await checkServerOCRReadiness();  
         extracted = await extractTextFromAnyFile(sourceFile, recoveryScope, {  
           userId: effectiveUserId,  
@@ -329,13 +329,13 @@ const task = (async () => {
     }  
   } catch (error: any) {  
     if (isCancelled() || error?.name === 'AbortError') return;
-    const pendingOnServer = Boolean(error?.savedJobPending);  
+    const pendingLocally = Boolean(error?.savedJobPending);  
     const failureText = String(error?.message || 'حدث خطأ أثناء استخراج النص.');  
     await updateRecord(item.id, {  
-      status: pendingOnServer ? 'processing' : 'failed',  
-      stageLabel: pendingOnServer ? 'المهمة ومدخلاتها محفوظة محلياً؛ تنتظر الاستكمال' : 'فشل الاستخراج',  
+      status: pendingLocally ? 'processing' : 'failed',  
+      stageLabel: pendingLocally ? 'المهمة ومدخلاتها محفوظة محلياً؛ تنتظر الاستكمال' : 'فشل الاستخراج',  
       error: failureText,  
-      ...(pendingOnServer && jobId ? { jobId } : {}),  
+      ...(pendingLocally && jobId ? { jobId } : {}),  
     }).catch((storageError) => console.warn('Could not persist file extraction status:', storageError));  
     if (mountedRef.current && activeContextRef.current === taskContextKey) {  
       setWarnings((previous) => [  
