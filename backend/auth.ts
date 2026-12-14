@@ -88,8 +88,11 @@ function getBearer(req: any) {
 export function requireSession(req: any) {
   const session = readSession(getBearer(req));
   if (!session) { const err: any = new Error('انتهت جلسة الحساب. يرجى تسجيل الدخول من جديد.'); err.statusCode = 401; throw err; }
-  // Login is the only place that restricts which account may enter this deployment.
-  // Once authenticated, every service accepts the valid signed session normally.
+
+  // This deployment is dedicated to one owner. Background workers use a
+  // server-signed worker identity but retain the owner's userId.
+  const isBackgroundWorker = session.username?.trim().toLowerCase() === 'background-worker';
+  if (!isBackgroundWorker) assertPersonalOwner(session.username);
   return session;
 }
 
