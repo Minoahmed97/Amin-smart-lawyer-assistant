@@ -5,9 +5,13 @@ function getPersonalOwnerUsername(): string {
   return (process.env.PERSONAL_OWNER_USERNAME || 'amin1997').trim().toLowerCase();
 }
 
-function getPersonalOwnerUserId(): string {
+function getPersonalOwnerUserId(legacyUserId?: string): string {
   const configured = (process.env.PERSONAL_OWNER_USER_ID || '').trim();
-  const userId = configured || '00000000-0000-4000-8000-000000000001';
+  const legacy = String(legacyUserId || '').trim();
+  const fallback = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(legacy)
+    ? legacy
+    : '00000000-0000-4000-8000-000000000001';
+  const userId = configured || fallback;
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId)) {
     const err: any = new Error('إعداد PERSONAL_OWNER_USER_ID غير صالح.');
     err.statusCode = 503;
@@ -20,7 +24,8 @@ function assertPersonalOwner(username: string, userId?: string) {
   if (
     !username ||
     username.trim().toLowerCase() !== getPersonalOwnerUsername() ||
-    (userId !== undefined && (!userId || userId.trim().toLowerCase() !== getPersonalOwnerUserId()))
+    (userId !== undefined && (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId) ||
+      (String(process.env.PERSONAL_OWNER_USER_ID || '').trim() && userId.trim().toLowerCase() !== getPersonalOwnerUserId())))
   ) {
     const err: any = new Error('هذه نسخة شخصية ومخصصة لحساب واحد فقط.');
     err.statusCode = 403;
@@ -179,7 +184,7 @@ export async function registerAccount(
   throw error;
 }
 
-export async function loginAccount(username: string, password: string, _deviceFingerprint: string) {
+export async function loginAccount(username: string, password: string, _deviceFingerprint: string, legacyUserId?: string) {
   const cleanUsername = String(username || '').trim().toLowerCase();
   const expectedUsername = getPersonalOwnerUsername();
   const configuredPassword = String(process.env.PERSONAL_OWNER_PASSWORD || '');
@@ -195,7 +200,7 @@ export async function loginAccount(username: string, password: string, _deviceFi
     error.statusCode = 401;
     throw error;
   }
-  const userId = getPersonalOwnerUserId();
+  const userId = getPersonalOwnerUserId(legacyUserId);
   const displayName = String(process.env.PERSONAL_OWNER_DISPLAY_NAME || 'أمين أحمد').trim();
   return {
     token: createSession(userId, expectedUsername),
