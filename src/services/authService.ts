@@ -68,6 +68,17 @@ function cacheUser(user: PlatformUser) {
   } catch {}
 }
 
+export function getCachedAccount(): PlatformUser | null {
+  try {
+    const raw = localStorage.getItem('amin_account_snapshot');
+    const user = raw ? JSON.parse(raw) : null;
+    if (!user || typeof user.id !== 'string' || typeof user.username !== 'string' ||
+        typeof user.name !== 'string' || user.role !== 'lawyer' ||
+        !['active', 'suspended'].includes(user.status)) return null;
+    return user as PlatformUser;
+  } catch { return null; }
+}
+
 export function clearSession() {
   try {
     localStorage.removeItem(SESSION_KEY);
