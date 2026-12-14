@@ -154,6 +154,44 @@ async function openDatabaseForRestore(snapshot: DatabaseSnapshot): Promise<IDBDa
   });
 }
 
+
+function getIndexValue(record: any, keyPath: string | string[]): any {
+  if (Array.isArray(keyPath)) {
+    const parts = keyPath.map((part) => getIndexValue(record, part));
+    return parts.some((part) => part === undefined) ? undefined : parts;
+  }
+  let value = record;
+  for (const part of keyPath.split('.')) {
+    if (value === null || value === undefined || !Object.prototype.hasOwnProperty.call(Object(value), part)) return undefined;
+    value = value[part];
+  }
+  return value === undefined ? undefined : value;
+}
+
+function assertUniqueIndexValues(records: any[], index: StoreSnapshot['indexes'][number], databaseName: string, storeName: string): void {
+  const entries: Array<{ key: IDBValidKey; recordIndex: number }> = [];
+  records.forEach((record, recordIndex) => {
+    const raw = getIndexValue(record, index.keyPath);
+    const candidates = index.multiEntry && Array.isArray(raw) ? raw : [raw];
+    for (const candidate of candidates) {
+      if (candidate === undefined) continue;
+      try {
+        indexedDB.cmp(candidate as IDBValidKey, candidate as IDBValidKey);
+        entries.push({ key: candidate as IDBValidKey, recordIndex });
+      } catch {
+        // IndexedDB omits records whose index key is not a valid IndexedDB key.
+      }
+    }
+  });
+  entries.sort((left, right) => indexedDB.cmp(left.key, right.key));
+  for (let position = 1; position < entries.length; position += 1) {
+    if (entries[position - 1].recordIndex !== entries[position].recordIndex
+      && indexedDB.cmp(entries[position - 1].key, entries[position].key) === 0) {
+      throw new Error(`تعذر ضمان الفهرس الفريد ${databaseName}/${storeName}/${index.name} بسبب قيم مكررة؛ أوقفت الاستعادة قبل تعديل البيانات.`);
+    }
+  }
+}
+
 async function preflightDatabaseLayouts(databases: DatabaseSnapshot[]): Promise<void> {
   if (typeof indexedDB.databases !== 'function') {
     throw new Error('لا يمكن فحص قواعد البيانات المحلية كلها قبل الاستعادة في هذا المتصفح؛ حدّث Chrome ثم أعد المحاولة. لم يتم تعديل البيانات.');
@@ -161,24 +199,40 @@ async function preflightDatabaseLayouts(databases: DatabaseSnapshot[]): Promise<
   const infos = await indexedDB.databases();
   const existingNames = new Set(infos.map((info) => info.name).filter((name): name is string => Boolean(name)));
   for (const snapshot of databases) {
-    if (!existingNames.has(snapshot.name)) continue;
-    const db = await openExistingDatabase(snapshot.name);
+    const dbExists = existingNames.has(snapshot.name);
+    const db = dbExists ? await openExistingDatabase(snapshot.name) : null;
     try {
       for (const savedStore of snapshot.stores) {
-        if (!db.objectStoreNames.contains(savedStore.name)) continue;
+        const savedRecords = savedStore.records;
+        for (const savedIndex of savedStore.indexes) {
+          if (!savedIndex.unique) continue;
+          // Validate the backup itself before any schema upgrade or data write.
+          assertUniqueIndexValues(savedRecords, savedIndex, snapshot.name, savedStore.name);
+        }
+        if (!db || !db.objectStoreNames.contains(savedStore.name)) continue;
         const tx = db.transaction(savedStore.name, 'readonly');
         const currentStore = tx.objectStore(savedStore.name);
         if (JSON.stringify(currentStore.keyPath) !== JSON.stringify(savedStore.keyPath)
           || currentStore.autoIncrement !== savedStore.autoIncrement) {
           throw new Error(`تخطيط مخزن البيانات غير متوافق: ${snapshot.name}/${savedStore.name}. أوقفت الاستعادة قبل أي تعديل على قواعد البيانات.`);
         }
+        const currentRecords = await requestResult(currentStore.getAll());
+        for (const savedIndex of savedStore.indexes) {
+          if (!savedIndex.unique) continue;
+          const indexAlreadyMatches = currentStore.indexNames.contains(savedIndex.name)
+            && indexMatches(currentStore.index(savedIndex.name), savedIndex);
+          // A matching unique index already enforces uniqueness. If it must be
+          // created or replaced, check existing rows before IndexedDB upgrades.
+          if (!indexAlreadyMatches) {
+            assertUniqueIndexValues(currentRecords, savedIndex, snapshot.name, savedStore.name);
+          }
+        }
       }
     } finally {
-      db.close();
+      db?.close();
     }
   }
 }
-
 function validateBackupPayload(payload: BackupPayload): void {
   if (!Array.isArray(payload.databases)
     || !payload.localStorage || Object.getPrototypeOf(payload.localStorage) !== Object.prototype
@@ -237,8 +291,7 @@ export async function createEncryptedLocalBackup(passphrase: string): Promise<vo
   if (typeof indexedDB.databases !== 'function') {
     throw new Error('لا يمكن التأكد من قواعد بيانات التطبيق الموجودة في هذا المتصفح. حدّث Chrome ثم أعد إنشاء النسخة الاحتياطية؛ لم يتم إنشاء نسخة ناقصة.');
   }
-  const databaseInfos = await indexedDB.databases();
-  const existingNames = new Set(databaseInfos.map((info) => info.name).filter((name): name is string => Boolean(name)));
+  const databaseInfos = await indexedDB.databases();  const existingNames = new Set(databaseInfos.map((info) => info.name).filter((name): name is string => Boolean(name)));
   const databases: DatabaseSnapshot[] = [];
   for (const databaseName of APP_DATABASE_NAMES) {
     if (!existingNames.has(databaseName)) continue;
