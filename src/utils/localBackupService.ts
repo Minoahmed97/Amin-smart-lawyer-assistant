@@ -6,7 +6,7 @@ const EXCLUDED_STORAGE_KEY = /(token|session|password|secret|api.?key|authorizat
 type EncodedValue = any;
 type StoreSnapshot = { name: string; keyPath: IDBObjectStoreParameters['keyPath']; autoIncrement: boolean; indexes: Array<{name:string; keyPath: string | string[]; unique:boolean; multiEntry:boolean}>; records: EncodedValue[] };
 type DatabaseSnapshot = { name: string; version: number; stores: StoreSnapshot[] };
-type BackupPayload = { format: string; version: number; createdAt: string; databases: DatabaseSnapshot[]; localStorage: Record<string,string> };
+type BackupPayload = { format: string; version: number; createdAt: string; databases: DatabaseSnapshot[]; localStorage: Record<string,string>; sessionStorage: Record<string,string> };
 
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = '';
@@ -133,7 +133,15 @@ export async function createEncryptedLocalBackup(passphrase: string): Promise<vo
       if (value !== null) local[key] = value;
     }
   }
-  const payload: BackupPayload = { format: BACKUP_FORMAT, version: BACKUP_VERSION, createdAt: new Date().toISOString(), databases, localStorage: local };
+  const session: Record<string,string> = {};
+  for (let i = 0; i < sessionStorage.length; i++) {
+    const key = sessionStorage.key(i);
+    if (key && !EXCLUDED_STORAGE_KEY.test(key)) {
+      const value = sessionStorage.getItem(key);
+      if (value !== null) session[key] = value;
+    }
+  }
+  const payload: BackupPayload = { format: BACKUP_FORMAT, version: BACKUP_VERSION, createdAt: new Date().toISOString(), databases, localStorage: local, sessionStorage: session };
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const key = await deriveKey(passphrase, salt);
@@ -163,7 +171,7 @@ export async function restoreEncryptedLocalBackup(file: File, passphrase: string
     throw new Error('كلمة المرور غير صحيحة أو ملف النسخة الاحتياطية تالف.');
   }
   const payload = JSON.parse(new TextDecoder().decode(plaintext)) as BackupPayload;
-  if (payload?.format !== BACKUP_FORMAT || payload?.version !== BACKUP_VERSION || !Array.isArray(payload.databases) || !payload.localStorage || typeof payload.localStorage !== 'object') {
+  if (payload?.format !== BACKUP_FORMAT || payload?.version !== BACKUP_VERSION || !Array.isArray(payload.databases) || !payload.localStorage || typeof payload.localStorage !== 'object' || !payload.sessionStorage || typeof payload.sessionStorage !== 'object') {
     throw new Error('محتوى النسخة الاحتياطية غير مكتمل.');
   }
   let records = 0;
@@ -200,5 +208,12 @@ export async function restoreEncryptedLocalBackup(file: File, passphrase: string
   for (const [keyName, value] of Object.entries(payload.localStorage)) {
     if (!EXCLUDED_STORAGE_KEY.test(keyName)) localStorage.setItem(keyName, value);
   }
-  return { databases: decoded.length, records, localKeys: Object.keys(payload.localStorage).length };
+  for (let i = sessionStorage.length - 1; i >= 0; i--) {
+    const keyName = sessionStorage.key(i);
+    if (keyName && !EXCLUDED_STORAGE_KEY.test(keyName)) sessionStorage.removeItem(keyName);
+  }
+  for (const [keyName, value] of Object.entries(payload.sessionStorage)) {
+    if (!EXCLUDED_STORAGE_KEY.test(keyName)) sessionStorage.setItem(keyName, value);
+  }
+  return { databases: decoded.length, records, localKeys: Object.keys(payload.localStorage).length + Object.keys(payload.sessionStorage).length };
 }
