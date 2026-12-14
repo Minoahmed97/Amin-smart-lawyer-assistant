@@ -503,7 +503,7 @@ export function getVercelGeminiKeys(): string[] {
     }
   };
 
-  for (let i = 1; i <= 50; i++) {
+  for (let i = 1; i <= 40; i++) {
     addKey(process.env[`GEMINI_API_KEY_${i}`]);
     addKey(process.env[`GEMINI_KEY_${i}`]);
   }
@@ -522,16 +522,13 @@ async function getAvailableGeminiKeys(
   managedOnly = false,
   forceRefresh = false,
 ): Promise<string[]> {
-  // Legal drafting uses the platform-managed key vault in Supabase as its
-  // single source of truth. Do not silently fall back to Vercel env vars or
-  // local files if the managed-key read fails.
+  // Drafting uses the server environment key list as its authoritative source.
+  // No remote database is queried for credentials in local-only mode.
   if (managedOnly) {
-    // Supabase remains required, while server-side Vercel keys join the same
-    // drafting rotation so configured env keys are not silently ignored.
     const managedKeys = await fetchServerCloudGeminiKeys(timeoutMs, forceRefresh);
     const validManagedKeys = managedKeys.filter(isValidGeminiApiKey);
     if (validManagedKeys.length === 0) {
-      throw new Error('لم يتم العثور على مفاتيح Gemini نشطة في إدارة المنصة على Supabase. تعذر بدء الصياغة دون مفاتيح الإدارة المحفوظة.');
+      throw new Error('لم يتم العثور على مفاتيح Gemini في متغيرات بيئة الخادم. أضف GEMINI_API_KEY أو GEMINI_API_KEYS ثم أعد المحاولة.');
     }
     const serverEnvKeys = getVercelGeminiKeys().filter(isValidGeminiApiKey);
     return [...new Set([...validManagedKeys, ...serverEnvKeys])];
