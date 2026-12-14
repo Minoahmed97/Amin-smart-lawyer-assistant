@@ -220,7 +220,7 @@ export default async function handler(req: any, res: any) {
     }
     throw new Error('فشل استخراج النص.');
   } catch (err: any) {
-    console.error('OCR Error:', err);
+    console.error('OCR Error:', String(err?.message || 'unknown error').slice(0, 500));
     const statusCode = Number(err?.statusCode || err?.status);
     const status = Number.isInteger(statusCode) && statusCode >= 400 && statusCode < 600 ? statusCode : 500;
     return res.status(status).json({ error: err.message || 'حدث خطأ أثناء معالجة المستند.' });
