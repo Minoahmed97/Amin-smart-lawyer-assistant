@@ -1,5 +1,5 @@
 const BACKUP_FORMAT = 'amin-local-backup';
-const BACKUP_VERSION = 2;
+const BACKUP_VERSION = 3;
 const APP_DATABASE_NAMES = ['amin-file-batch-storage', 'amin-legal-vault-original-files', 'amin-legal-data'] as const;
 const PBKDF2_ITERATIONS = 310_000;
 const EXCLUDED_STORAGE_KEY = /(^amin_(?:platform|admin)_session$|^admin_owner_logged_in$|(^|[_-])(token|password|secret|api[_-]?key|authorization)([_-]|$)|supabase)/i;
@@ -60,17 +60,20 @@ async function encodeValue(value: any, ancestors = new Set<object>()): Promise<E
   }
   const entries: Array<[string, EncodedValue]> = [];
   for (const [key, item] of Object.entries(value)) entries.push([key, await encodeValue(item, nextAncestors)]);
-  return Object.fromEntries(entries);
+  return { __aminType: 'Object', entries };
 }
-function decodeValue(value: any): any {
-  if (Array.isArray(value)) return value.map(decodeValue);
+function decodeValue(value: any, version = BACKUP_VERSION): any {
+  if (Array.isArray(value)) return value.map((item) => decodeValue(item, version));
   if (value && typeof value === 'object') {
+    if (version >= 3 && value.__aminType === 'Object' && Array.isArray(value.entries)) {
+      return Object.fromEntries(value.entries.map(([key, item]: [string, EncodedValue]) => [key, decodeValue(item, version)]));
+    }
     if (value.__aminType === 'File') return new File([base64ToBytes(value.data)], value.name || 'file', { type: value.type || '', lastModified: Number(value.lastModified) || 0 });
     if (value.__aminType === 'Blob') return new Blob([base64ToBytes(value.data)], { type: value.type || '' });
     if (value.__aminType === 'Date') return new Date(value.value);
     if (value.__aminType === 'RegExp') { const result = new RegExp(value.source, value.flags); result.lastIndex = Number(value.lastIndex) || 0; return result; }
-    if (value.__aminType === 'Map') return new Map((value.entries || []).map(([key, item]: EncodedValue[]) => [decodeValue(key), decodeValue(item)]));
-    if (value.__aminType === 'Set') return new Set((value.entries || []).map(decodeValue));
+    if (value.__aminType === 'Map') return new Map((value.entries || []).map(([key, item]: EncodedValue[]) => [decodeValue(key, version), decodeValue(item, version)]));
+    if (value.__aminType === 'Set') return new Set((value.entries || []).map((item: EncodedValue) => decodeValue(item, version)));
     if (value.__aminType === 'DataView') { const bytes = base64ToBytes(value.data); return new DataView(bytes.buffer); }
     if (value.__aminType === 'ArrayBuffer') return base64ToBytes(value.data).buffer;
     if (value.__aminType === 'TypedArray') {
@@ -79,7 +82,7 @@ function decodeValue(value: any): any {
       const Ctor = constructors[value.name];
       return Ctor ? new Ctor(bytes.buffer) : bytes;
     }
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, decodeValue(item)]));
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, decodeValue(item, version)]));
   }
   return value;
 }
@@ -296,7 +299,7 @@ export async function createEncryptedLocalBackup(passphrase: string): Promise<vo
 export async function restoreEncryptedLocalBackup(file: File, passphrase: string): Promise<{ databases: number; records: number; localKeys: number }> {
   if (!passphrase) throw new Error('أدخل كلمة مرور النسخة الاحتياطية.');
   const envelope = JSON.parse(await file.text());
-  if (envelope?.format !== BACKUP_FORMAT || ![1, BACKUP_VERSION].includes(envelope?.version) || envelope?.kdf !== 'PBKDF2-SHA256') {
+  if (envelope?.format !== BACKUP_FORMAT || ![1, 2, BACKUP_VERSION].includes(envelope?.version) || envelope?.kdf !== 'PBKDF2-SHA256') {
     throw new Error('ملف النسخة الاحتياطية غير معروف أو إصداره غير مدعوم.');
   }
   const key = await deriveKey(passphrase, base64ToBytes(envelope.salt));
@@ -307,7 +310,7 @@ export async function restoreEncryptedLocalBackup(file: File, passphrase: string
     throw new Error('كلمة المرور غير صحيحة أو ملف النسخة الاحتياطية تالف.');
   }
   const payload = JSON.parse(new TextDecoder().decode(plaintext)) as BackupPayload;
-  if (payload?.format !== BACKUP_FORMAT || ![1, BACKUP_VERSION].includes(payload?.version)) {
+  if (payload?.format !== BACKUP_FORMAT || ![1, 2, BACKUP_VERSION].includes(payload?.version)) {
     throw new Error('محتوى النسخة الاحتياطية غير مكتمل.');
   }
   validateBackupPayload(payload);
@@ -320,8 +323,8 @@ export async function restoreEncryptedLocalBackup(file: File, passphrase: string
     ...database,
     stores: database.stores.map((store) => ({
       ...store,
-      records: store.records.map(decodeValue),
-      keys: Array.isArray(store.keys) ? store.keys.map(decodeValue) : undefined,
+      records: store.records.map((record) => decodeValue(record, payload.version)),
+      keys: Array.isArray(store.keys) ? store.keys.map((keyValue) => decodeValue(keyValue, payload.version)) : undefined,
     })),
   }));
   for (const database of decoded) {
