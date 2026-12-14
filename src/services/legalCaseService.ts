@@ -92,7 +92,6 @@ export async function saveLegalCase(userId: string, context: LegalCaseContext): 
 
 export async function deleteLegalCase(userId: string, caseId: string): Promise<{ cases: LegalCaseRecord[]; localDeleted: boolean }> {
   await migrateLegacyCases(userId);
-  await importLegacyCloudCasesOnce(userId);
   await deleteLocalLegalCaseRecord(userId, caseId);
   const { cases } = await listLegalCases(userId);
   return { cases, localDeleted: true };
