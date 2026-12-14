@@ -68,19 +68,16 @@ async function openExistingDatabase(name: string): Promise<IDBDatabase> {
   });
 }
 async function openDatabaseForRestore(snapshot: DatabaseSnapshot): Promise<IDBDatabase> {
-  let existingVersion = 0;
-  if (typeof indexedDB.databases === 'function') {
-    try {
-      const existing = (await indexedDB.databases()).find((item) => item.name === snapshot.name);
-      existingVersion = Number(existing?.version || 0);
-    } catch {}
-  }
-  if (!existingVersion) {
-    const existingDb = await openExistingDatabase(snapshot.name);
-    existingVersion = existingDb.version;
-    existingDb.close();
-  }
-  const version = Math.max(snapshot.version || 1, existingVersion || 1);
+  const existingDb = await openExistingDatabase(snapshot.name);
+  const existingVersion = existingDb.version;
+  let needsUpgrade = snapshot.stores.some((savedStore) => {
+    if (!existingDb.objectStoreNames.contains(savedStore.name)) return true;
+    const currentStore = existingDb.transaction(savedStore.name, 'readonly').objectStore(savedStore.name);
+    return savedStore.indexes.some((savedIndex) => !currentStore.indexNames.contains(savedIndex.name));
+  });
+  if (!existingDb.objectStoreNames.length && snapshot.stores.length) needsUpgrade = true;
+  existingDb.close();
+  const version = Math.max(snapshot.version || 1, existingVersion + (needsUpgrade ? 1 : 0));
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(snapshot.name, version);
     request.onupgradeneeded = () => {
