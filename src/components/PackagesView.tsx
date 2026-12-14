@@ -8,10 +8,7 @@ import {
   HelpCircle,
   CheckCircle2,
 } from 'lucide-react';
-import {
-  getManagedPackages,
-  fetchRemotePackages,
-} from '../utils/creditsManager.ts';
+import { getManagedPackages } from '../utils/creditsManager.ts';
 import { PlatformPackage } from '../types.ts';
 import { redeemRechargeCode } from '../services/authService.ts';
 
@@ -34,9 +31,7 @@ export const PackagesView: React.FC<PackagesViewProps> = ({
   const [redeemSuccess, setRedeemSuccess] = useState<string>('');
 
   useEffect(() => {
-    fetchRemotePackages().then((pkgs) => {
-      if (pkgs && pkgs.length > 0) setPackages(pkgs);
-    });
+    // Package configuration is local in personal mode; do not request server packages.
     const handlePackagesUpdated = (e: any) => {
       if (e.detail?.packages && Array.isArray(e.detail.packages)) {
         setPackages(e.detail.packages);
