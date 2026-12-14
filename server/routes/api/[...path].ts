@@ -34,7 +34,15 @@ export default defineHandler(async (event) => {
 
   let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
   let closed = false;
+  let committed = false;
   let statusCode = 200;
+  let resolveHeaders!: () => void;
+  const headersReady = new Promise<void>((resolve) => { resolveHeaders = resolve; });
+  const commitHeaders = () => {
+    if (committed) return;
+    committed = true;
+    resolveHeaders();
+  };
   const headers = new Headers({
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
@@ -69,11 +77,13 @@ export default defineHandler(async (event) => {
     },
     flushHeaders() {
       this.headersSent = true;
+      commitHeaders();
       return this;
     },
     write(value: string | Uint8Array) {
       if (closed || this.writableEnded) return false;
       this.headersSent = true;
+      commitHeaders();
       const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
       controller?.enqueue(bytes);
       return true;
@@ -83,6 +93,7 @@ export default defineHandler(async (event) => {
       if (value !== undefined) this.write(value);
       this.writableEnded = true;
       this.headersSent = true;
+      commitHeaders();
       closed = true;
       controller?.close();
       return this;
@@ -95,20 +106,23 @@ export default defineHandler(async (event) => {
     },
   };
 
-  try {
-    await centralApiHandler(req, res);
-    if (!res.writableEnded) res.end();
-  } catch (error: any) {
-    console.error("Nitro API dispatcher failed", method, event.url.pathname, String(error?.message || error));
-    if (!res.headersSent) {
-      statusCode = Number(error?.statusCode) || 500;
-      res.status(statusCode).json({
-        error: statusCode < 500 ? String(error?.message || "تعذر تنفيذ الطلب.") : "حدث خطأ داخلي في الخادم.",
-      });
-    } else {
-      res.end();
+  void (async () => {
+    try {
+      await centralApiHandler(req, res);
+      if (!res.writableEnded) res.end();
+    } catch (error: any) {
+      console.error("Nitro API dispatcher failed", method, event.url.pathname, String(error?.message || error));
+      if (!res.headersSent) {
+        statusCode = Number(error?.statusCode) || 500;
+        res.status(statusCode).json({
+          error: statusCode < 500 ? String(error?.message || "تعذر تنفيذ الطلب.") : "حدث خطأ داخلي في الخادم.",
+        });
+      } else {
+        res.end();
+      }
     }
-  }
+  })();
 
+  await headersReady;
   return new Response(responseStream, { status: statusCode, headers });
 });
