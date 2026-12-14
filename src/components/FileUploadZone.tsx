@@ -503,7 +503,7 @@ if (activeRecords.length) {
         } catch (error: any) {  
           if (!error?.savedJobPending) acknowledgeSavedOcrJob(recoveryScope, effectiveUserId, error?.jobId || job.jobId);  
           if (active && activeContextRef.current === restoringContextKey) setWarnings((previous) => [...previous, error?.savedJobPending  
-            ? `المهمة القديمة الخاصة بالملف ${job.fileName} ما زالت محفوظة على الخادم.`  
+            ? `تعذر استكمال المهمة القديمة للملف ${job.fileName} من بيانات المتصفح الحالية؛ أعد اختيار الملف الأصلي لمعالجته محلياً.`  
             : `تعذر استعادة المهمة القديمة ${job.fileName}: ${error?.message || 'حدث خطأ.'}`]);  
         }  
       }  
