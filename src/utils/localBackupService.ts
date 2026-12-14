@@ -68,13 +68,22 @@ async function openExistingDatabase(name: string): Promise<IDBDatabase> {
     request.onerror = () => reject(request.error || new Error('تعذر فتح قاعدة بيانات محلية.'));
   });
 }
+function indexMatches(index: IDBIndex, savedIndex: StoreSnapshot['indexes'][number]): boolean {
+  return JSON.stringify(index.keyPath) === JSON.stringify(savedIndex.keyPath)
+    && index.unique === savedIndex.unique
+    && index.multiEntry === savedIndex.multiEntry;
+}
+
 async function openDatabaseForRestore(snapshot: DatabaseSnapshot): Promise<IDBDatabase> {
   const existingDb = await openExistingDatabase(snapshot.name);
   const existingVersion = existingDb.version;
   let needsUpgrade = snapshot.stores.some((savedStore) => {
     if (!existingDb.objectStoreNames.contains(savedStore.name)) return true;
     const currentStore = existingDb.transaction(savedStore.name, 'readonly').objectStore(savedStore.name);
-    return savedStore.indexes.some((savedIndex) => !currentStore.indexNames.contains(savedIndex.name));
+    return savedStore.indexes.some((savedIndex) => {
+      if (!currentStore.indexNames.contains(savedIndex.name)) return true;
+      return !indexMatches(currentStore.index(savedIndex.name), savedIndex);
+    });
   });
   if (!existingDb.objectStoreNames.length && snapshot.stores.length) needsUpgrade = true;
   existingDb.close();
@@ -91,6 +100,10 @@ async function openDatabaseForRestore(snapshot: DatabaseSnapshot): Promise<IDBDa
           store = request.transaction!.objectStore(savedStore.name);
         }
         for (const savedIndex of savedStore.indexes) {
+          if (store.indexNames.contains(savedIndex.name)) {
+            const currentIndex = store.index(savedIndex.name);
+            if (!indexMatches(currentIndex, savedIndex)) store.deleteIndex(savedIndex.name);
+          }
           if (!store.indexNames.contains(savedIndex.name)) {
             store.createIndex(savedIndex.name, savedIndex.keyPath, { unique: savedIndex.unique, multiEntry: savedIndex.multiEntry });
           }
@@ -219,8 +232,8 @@ export async function restoreEncryptedLocalBackup(file: File, passphrase: string
           throw new Error(`تخطيط مخزن البيانات تغير: ${database.name}/${store.name}. لم يتم تعديل أي بيانات؛ حدّث التطبيق قبل الاستعادة.`);
         }
         for (const index of store.indexes) {
-          if (!currentStore.indexNames.contains(index.name)) {
-            throw new Error(`فهرس محلي غير متاح: ${database.name}/${store.name}/${index.name}. حدّث التطبيق قبل الاستعادة.`);
+          if (!currentStore.indexNames.contains(index.name) || !indexMatches(currentStore.index(index.name), index)) {
+            throw new Error(`تعريف فهرس محلي غير مطابق: ${database.name}/${store.name}/${index.name}. أوقفت الاستعادة قبل استبدال السجلات.`);
           }
         }
       }
