@@ -27,7 +27,7 @@ export const LocalBackupPanel: React.FC = () => {
     setBusy(true); setMessage('');
     try {
       const result = await restoreEncryptedLocalBackup(file, passphrase);
-      setMessage(`تمت الاستعادة: ${result.databases} مخازن، ${result.records} سجلًا. سيتم تحديث التطبيق الآن.`);
+      setMessage(`تمت الاستعادة: ${result.databases} قواعد بيانات، ${result.records} سجلًا. سيتم تحديث التطبيق الآن.`);
       window.setTimeout(() => window.location.reload(), 1200);
     } catch (error: any) {
       setMessage(error?.message || 'تعذرت استعادة النسخة الاحتياطية.');
