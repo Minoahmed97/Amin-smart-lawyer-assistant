@@ -20,23 +20,58 @@ function base64ToBytes(value: string): Uint8Array {
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   return bytes;
 }
-async function encodeValue(value: any): Promise<EncodedValue> {
+async function encodeValue(value: any, ancestors = new Set<object>()): Promise<EncodedValue> {
+  if (value === null || typeof value !== 'object') return value;
+  if (ancestors.has(value)) throw new Error('تحتوي البيانات المحلية على مرجع دائري لا تدعمه النسخة الاحتياطية؛ لم يتم إنشاء نسخة قد تفقد بيانات.');
+  const nextAncestors = new Set(ancestors);
+  nextAncestors.add(value);
+
+  if (typeof File !== 'undefined' && value instanceof File) {
+    return { __aminType: 'File', name: value.name, lastModified: value.lastModified, type: value.type, data: bytesToBase64(new Uint8Array(await value.arrayBuffer())) };
+  }
   if (value instanceof Blob) return { __aminType: 'Blob', type: value.type, data: bytesToBase64(new Uint8Array(await value.arrayBuffer())) };
   if (value instanceof Date) return { __aminType: 'Date', value: value.toISOString() };
+  if (value instanceof RegExp) return { __aminType: 'RegExp', source: value.source, flags: value.flags, lastIndex: value.lastIndex };
+  if (value instanceof Map) {
+    const entries: EncodedValue[] = [];
+    for (const [mapKey, mapValue] of value.entries()) {
+      entries.push([await encodeValue(mapKey, nextAncestors), await encodeValue(mapValue, nextAncestors)]);
+    }
+    return { __aminType: 'Map', entries };
+  }
+  if (value instanceof Set) {
+    const entries: EncodedValue[] = [];
+    for (const item of value.values()) entries.push(await encodeValue(item, nextAncestors));
+    return { __aminType: 'Set', entries };
+  }
+  if (value instanceof DataView) {
+    return { __aminType: 'DataView', data: bytesToBase64(new Uint8Array(value.buffer, value.byteOffset, value.byteLength)) };
+  }
   if (value instanceof ArrayBuffer) return { __aminType: 'ArrayBuffer', data: bytesToBase64(new Uint8Array(value)) };
   if (ArrayBuffer.isView(value)) return { __aminType: 'TypedArray', name: value.constructor.name, data: bytesToBase64(new Uint8Array(value.buffer, value.byteOffset, value.byteLength)) };
-  if (Array.isArray(value)) return Promise.all(value.map(encodeValue));
-  if (value && typeof value === 'object') {
-    const entries = await Promise.all(Object.entries(value).map(async ([key, item]) => [key, await encodeValue(item)] as const));
-    return Object.fromEntries(entries);
+  if (Array.isArray(value)) {
+    const items: EncodedValue[] = [];
+    for (const item of value) items.push(await encodeValue(item, nextAncestors));
+    return items;
   }
-  return value;
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) {
+    throw new Error(`نوع بيانات محلي غير مدعوم في النسخ الاحتياطي: ${value.constructor?.name || 'unknown'}. لم يتم إنشاء نسخة ناقصة.`);
+  }
+  const entries: Array<[string, EncodedValue]> = [];
+  for (const [key, item] of Object.entries(value)) entries.push([key, await encodeValue(item, nextAncestors)]);
+  return Object.fromEntries(entries);
 }
 function decodeValue(value: any): any {
   if (Array.isArray(value)) return value.map(decodeValue);
   if (value && typeof value === 'object') {
+    if (value.__aminType === 'File') return new File([base64ToBytes(value.data)], value.name || 'file', { type: value.type || '', lastModified: Number(value.lastModified) || 0 });
     if (value.__aminType === 'Blob') return new Blob([base64ToBytes(value.data)], { type: value.type || '' });
     if (value.__aminType === 'Date') return new Date(value.value);
+    if (value.__aminType === 'RegExp') { const result = new RegExp(value.source, value.flags); result.lastIndex = Number(value.lastIndex) || 0; return result; }
+    if (value.__aminType === 'Map') return new Map((value.entries || []).map(([key, item]: EncodedValue[]) => [decodeValue(key), decodeValue(item)]));
+    if (value.__aminType === 'Set') return new Set((value.entries || []).map(decodeValue));
+    if (value.__aminType === 'DataView') { const bytes = base64ToBytes(value.data); return new DataView(bytes.buffer); }
     if (value.__aminType === 'ArrayBuffer') return base64ToBytes(value.data).buffer;
     if (value.__aminType === 'TypedArray') {
       const bytes = base64ToBytes(value.data);
