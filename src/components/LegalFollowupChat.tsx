@@ -31,8 +31,6 @@ export const LegalFollowupChat: React.FC<Props> = ({ taskType, userId, caseId, o
   const [error, setError] = useState('');
   const [copiedMessage, setCopiedMessage] = useState<string | null>(null);
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
-  const recoveryStartedKeyRef = useRef<string | null>(null);
-  const sendRef = useRef<((event: React.FormEvent, recoveredQuestion?: string, isRecovery?: boolean) => Promise<void>) | null>(null);
   const requestSequenceRef = useRef(0);
   const activeRequestRef = useRef<{ requestId: number; question: string; storageKey: string } | null>(null);
   const currentPropsRef = useRef({ storageKey, originalContext, result });
@@ -52,7 +50,6 @@ export const LegalFollowupChat: React.FC<Props> = ({ taskType, userId, caseId, o
     requestSequenceRef.current += 1;
     setLoading(false);
     setError('');
-    recoveryStartedKeyRef.current = null;
     previousResultRef.current = result;
 
     if (interruptedRequest && interruptedRequest.requestId < requestSequenceRef.current) {
@@ -71,7 +68,6 @@ export const LegalFollowupChat: React.FC<Props> = ({ taskType, userId, caseId, o
 
     if (contextChanged) {
       previousStorageKeyRef.current = storageKey;
-      recoveryStartedKeyRef.current = null;
       let savedMessages: ChatMessage[] = [];
       try {
         const saved = localStorage.getItem(storageKey);
@@ -129,9 +125,9 @@ export const LegalFollowupChat: React.FC<Props> = ({ taskType, userId, caseId, o
     try { localStorage.setItem(storageKey, JSON.stringify(messages)); } catch {}
   }, [messages, storageKey]);
 
-  const send = async (event: React.FormEvent, recoveredQuestion?: string, isRecovery = false) => {
+  const send = async (event: React.FormEvent) => {
     event.preventDefault();
-    const question = (recoveredQuestion ?? draft).trim();
+    const question = draft.trim();
     if (!question || loading || !result.trim()) return;
     const savedTurns = messages.filter((message) =>
       message && (message.role === 'user' || message.role === 'assistant') && typeof message.content === 'string'
@@ -160,9 +156,9 @@ export const LegalFollowupChat: React.FC<Props> = ({ taskType, userId, caseId, o
       currentPropsRef.current.originalContext === requestOriginalContext &&
       currentPropsRef.current.result === requestResult;
 
-    if (isRecovery) {
-      // The question may have been saved before refresh, or refresh may have
-      // happened before the message-saving effect ran. Ensure it appears once.
+    if (lastSavedTurn?.role === 'user' && lastSavedTurn.content === question) {
+      // A refresh may interrupt a local request after its question was saved.
+      // Retrying that same question must not duplicate it in the transcript.
       setMessages((current) => {
         const last = current[current.length - 1];
         return last?.role === 'user' && last.content === question
@@ -170,10 +166,9 @@ export const LegalFollowupChat: React.FC<Props> = ({ taskType, userId, caseId, o
           : [...current, { role: 'user', content: question }];
       });
     } else {
-      const nextMessages: ChatMessage[] = [...messages, { role: 'user', content: question }];
-      setMessages(nextMessages);
-      setDraft('');
+      setMessages([...messages, { role: 'user', content: question }]);
     }
+    setDraft('');
     setLoading(true);
     setError('');
     try {
