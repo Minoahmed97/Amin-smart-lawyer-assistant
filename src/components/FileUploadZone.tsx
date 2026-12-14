@@ -237,16 +237,16 @@ const task = (async () => {
   const onJobStatus = async (status: 'queued' | 'processing' | 'completed' | 'failed') => {
     if (isCancelled()) return;  
     const stageLabel = status === 'queued'  
-      ? 'تم إدراج المهمة في طابور OCR'  
+      ? 'تم حفظ مهمة OCR محلياً'  
       : status === 'completed'  
-        ? 'اكتمل OCR على الخادم'  
+        ? 'اكتمل OCR محلياً'  
         : status === 'failed'  
-          ? 'فشلت مهمة OCR على الخادم'  
-          : 'قيد معالجة OCR على الخادم';  
+          ? 'فشلت معالجة OCR المحلية'  
+          : 'قيد معالجة OCR على هذا الجهاز';  
     await updateRecord(item.id, {  
       status: status === 'failed' ? 'failed' : 'processing',  
       stageLabel,  
-      serverJobCreated: true,  
+      serverJobCreated: false,  
     });  
   };  
 
@@ -333,7 +333,7 @@ const task = (async () => {
     const failureText = String(error?.message || 'حدث خطأ أثناء استخراج النص.');  
     await updateRecord(item.id, {  
       status: pendingOnServer ? 'processing' : 'failed',  
-      stageLabel: pendingOnServer ? 'المهمة محفوظة على الخادم؛ تنتظر استعادة النتيجة' : 'فشل الاستخراج',  
+      stageLabel: pendingOnServer ? 'المهمة ومدخلاتها محفوظة محلياً؛ تنتظر الاستكمال' : 'فشل الاستخراج',  
       error: failureText,  
       ...(pendingOnServer && jobId ? { jobId } : {}),  
     }).catch((storageError) => console.warn('Could not persist file extraction status:', storageError));  
@@ -341,7 +341,7 @@ const task = (async () => {
       setWarnings((previous) => [  
         ...previous,  
         pendingOnServer  
-          ? `الملف ${item.fileName}: المهمة ما زالت محفوظة على الخادم، ويمكن متابعة نفس المهمة دون إنشاء طلب OCR جديد.`  
+          ? `الملف ${item.fileName}: المهمة ومدخلاتها محفوظة محلياً، ويمكن استكمالها دون فقد النص السابق.`  
           : `الملف ${item.fileName}: ${failureText}`,  
       ]);  
     }  
@@ -405,106 +405,8 @@ if (needsReadinessCheck) {
   }
 }
 
-// Stage image jobs on the server without starting the queue yet.
-// PDFs deliberately keep their original client-driven extraction path.
-for (const original of eligible) {
-  if (!isCurrent()) return;
-  if (!isImageFile(original) || original.status === 'completed' ||
-      (original.status === 'processing' && original.jobId) ||
-      isFileTaskCancelled(effectiveUserId, recoveryScope, original.id)) continue;
-
-  try {
-    const sourceFile = restoreFileFromBatchItem(original);
-    const jobId = original.jobId || createFileOcrJobId();
-    await updateRecord(original.id, {
-      status: 'preparing',
-      stageLabel: 'تجهيز وإدراج المهمة في الطابور الخلفي',
-      jobId,
-      error: undefined,
-    });
-    const staged = await extractTextFromAnyFile(sourceFile, recoveryScope, {
-      userId: effectiveUserId,
-      jobId,
-      enqueueOnly: true,
-      deferQueue: true,
-      onStage: async () => {
-        await updateRecord(original.id, {
-          status: 'preparing',
-          stageLabel: 'تجهيز الملف وإرساله إلى الطابور الخلفي',
-        });
-      },
-      onJobStatus: async (status) => {
-        if (status === 'queued' || status === 'processing') {
-          await updateRecord(original.id, {
-            status: 'processing',
-            stageLabel: 'تم حفظ مهمة الملف على الخادم',
-            serverJobCreated: true,
-          });
-        }
-      },
-    });
-
-    if (staged.backgroundJobId) {
-      await updateRecord(original.id, {
-        status: 'processing',
-        stageLabel: 'المهمة محفوظة بالخادم؛ في انتظار النتيجة',
-        jobId: staged.backgroundJobId,
-        serverJobCreated: true,
-        error: undefined,
-      });
-    } else if (staged.text?.trim()) {
-      const completed = await updateRecord(original.id, {
-        status: 'completed',
-        stageLabel: 'اكتمل استخراج النص',
-        extractedText: staged.text,
-        error: undefined,
-      });
-      if (mountedRef.current && activeContextRef.current === contextKey) {
-        await deliverCompletedText(completed, staged.text, sourceFile, contextKey);
-      }
-    } else {
-      throw new Error('لم تُنشأ مهمة OCR ولم يُستخرج نص من الملف.');
-    }
-  } catch (error: any) {
-    if (error?.name === 'AbortError') return;
-    await updateRecord(original.id, {
-      status: 'failed',
-      stageLabel: 'تعذر إدراج الملف في طابور OCR',
-      error: String(error?.message || 'تعذر إدراج الملف في طابور OCR.'),
-    }).catch(() => undefined);
-    if (mountedRef.current && activeContextRef.current === contextKey) {
-      setWarnings((previous) => [...previous, `الملف ${original.fileName}: تعذر إدراجه في الطابور الخلفي؛ يمكنك إعادة محاولته.`]);
-    }
-  }
-}
-
-// Read all image job IDs in this batch, including jobs being recovered after a refresh.
-// This closes the small window where the browser could close after staging but before enqueue.
-const stagedRecords = await getFileBatchItems(effectiveUserId, recoveryScope).catch(() => []);
+// All OCR files are processed sequentially by this browser. Their source files and checkpoints stay in IndexedDB/localStorage.
 if (!isCurrent()) return;
-const imageJobIds = eligible
-  .filter((original) => isImageFile(original))
-  .map((original) => stagedRecords.find((record) => record.id === original.id))
-  .filter((record): record is StoredFileBatchItem =>
-    Boolean(record && record.jobId && record.serverJobCreated && record.status === 'processing')
-  )
-  .map((record) => String(record.jobId));
-
-if (imageJobIds.length) {
-  const enqueueResponse = await fetch('/api/gemini/jobs', {
-    method: 'POST',
-    headers: getRequestHeaders(),
-    body: JSON.stringify({ action: 'enqueue-ocr-batch', jobIds: imageJobIds }),
-  });
-  const enqueueData = await enqueueResponse.json().catch(() => ({}));
-  if (!enqueueResponse.ok) {
-    throw new Error(enqueueData?.error || 'تعذر تشغيل طابور الصور المتتابع.');
-  }
-}
-
-if (!isCurrent()) return;
-// Reload the IndexedDB rows after staging so each image resumes its already-created
-// server job instead of accidentally creating a second OCR request.
 const refreshedBeforeProcessing = await getFileBatchItems(effectiveUserId, recoveryScope).catch(() => []);
 if (!isCurrent()) return;
 const processingItems = eligible.map((item) => refreshedBeforeProcessing.find((row) => row.id === item.id) || item);
