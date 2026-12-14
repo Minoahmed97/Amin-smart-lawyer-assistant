@@ -313,13 +313,20 @@ async function requestSavedJob<T extends Record<string, any>>(
     ? readDraftJobPayload(userId, initialDraftFingerprint, jobId)
     : readTaskPayload(type, userId, taskRecoveryScope);
   if (!hasProvidedPayload && savedPayload) jobPayload = savedPayload as T;
+  if (type === 'ocr' && resumeId && !hasProvidedPayload && !savedPayload) {
+    const rebuildError: any = new Error('مصدر OCR الأصلي محفوظ محلياً؛ أعد تجهيز الملف من مخزن الجهاز لاستكمال المهمة.');
+    rebuildError.statusCode = 404;
+    throw rebuildError;
+  }
   if (type === 'ocr' && jobPayload.storagePath && !jobPayload.base64Data && !jobPayload.images) {
     const legacyError: any = new Error('هذه مهمة OCR قديمة كانت تعتمد على ملف مرفوع للخادم. أعد معالجة الملف الأصلي المحفوظ على الجهاز لإتمامها محلياً.');
     legacyError.statusCode = 404;
     throw legacyError;
   }
   if (Object.values(jobPayload).some((value) => value !== undefined && value !== null && String(value).length > 0)) {
-    saveTaskPayload(type, userId, jobPayload, taskRecoveryScope);
+    // OCR source bytes already live in the browser's IndexedDB file record.
+    // Never duplicate large base64 files into localStorage.
+    if (type !== 'ocr') saveTaskPayload(type, userId, jobPayload, taskRecoveryScope);
     if (type === 'counter-brief' && recoveryScopeKey) saveDraftJobPayload(userId, initialDraftFingerprint, jobId, jobPayload);
   }
   try { localStorage.setItem(key, jobId); } catch {}
@@ -348,7 +355,7 @@ async function requestSavedJob<T extends Record<string, any>>(
   const routeTaskType = String(jobPayload._routeTaskType || type);
   const route = type === 'ocr' ? '/api/ocr' : '/api/gemini/local-task';
   const isOcr = type === 'ocr';
-  const partial = resumeId
+  const partial = (resumeId || forcedJobId)
     ? (readTaskPartial(type, userId, taskRecoveryScope) || String(jobPayload._resumePartialText || ''))
     : String(jobPayload._resumePartialText || '');
   const resumeStage = resumeId ? readTaskStage(type, userId, taskRecoveryScope) : 'drafting';
