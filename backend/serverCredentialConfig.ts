@@ -3,8 +3,8 @@ import { sanitizeGeminiKey, isValidKeyFormat } from './centralKeys.ts';
 /**
  * No persistent credential store is used by this application.
  * Gemini credentials are read only from server environment variables. The
- * browser never receives the secret values and Vercel/Supabase is never used
- * as a database for API credentials.
+ * browser never receives the secret values and Supabase is never used
+ * as a database for API credentials. Vercel environment variables hold server secrets only.
  */
 export type GeminiKeyRuntimeStatus = 'not_tested' | 'working' | 'invalid' | 'quota' | 'temporary' | 'error';
 export type OCRGroqFallbackConfig = { enabled: boolean; apiKey: string; model: string };
