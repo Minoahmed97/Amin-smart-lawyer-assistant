@@ -5,7 +5,7 @@ import {
   setDeviceCreditsAbsolute,
 } from './deviceFingerprint.ts';
 import { persistentStorage } from './persistentStorage.ts';
-import { consumeOperation, getAdminSessionToken } from '../services/authService.ts';
+import { consumeOperation } from '../services/authService.ts';
 
 const PACKAGES_STORAGE_KEY = 'judicial_managed_packages_v3';
 const RECHARGE_HISTORY_KEY = 'judicial_recharge_history_v3';
@@ -63,80 +63,7 @@ export function getManagedPackages(): PlatformPackage[] {
 }
 
 /**
- * Synchronizes packages from the centralized server database/file.
- * Updates local cache and notifies all application components.
- */
-export async function fetchRemotePackages(): Promise<PlatformPackage[]> {
-  try {
-    const res = await fetch('/api/admin/packages', { headers: { 'x-admin-session': getAdminSessionToken() } });
-    if (res.ok) {
-      const data = await res.json();
-      if (data && Array.isArray(data.packages) && data.packages.length > 0) {
-        persistentStorage.setJSON(PACKAGES_STORAGE_KEY, data.packages);
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(
-            new CustomEvent('judicial_packages_updated', { detail: { packages: data.packages } })
-          );
-        }
-        return data.packages;
-      }
-    }
-  } catch (err) {
-    console.warn('Could not fetch packages from server, using local copy:', err);
-  }
-  return getManagedPackages();
-}
-
-/**
- * Saves packages globally on the server and synchronizes all local clients.
- */
-export async function saveManagedPackages(packages: PlatformPackage[]): Promise<PlatformPackage[]> {
-  try {
-    const res = await fetch('/api/admin/packages', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-admin-session': getAdminSessionToken() },
-      body: JSON.stringify({ packages }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data?.packages) {
-      throw new Error(data?.error || 'تعذر حفظ الباقات على الخادم المركزي.');
-    }
-    persistentStorage.setJSON(PACKAGES_STORAGE_KEY, data.packages);
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('judicial_packages_updated', { detail: { packages: data.packages } }));
-    }
-    return data.packages;
-  } catch (err: any) {
-    console.warn('Could not sync packages to server:', err);
-    throw err;
-  }
-}
-
-/**
- * Resets packages to factory defaults globally across the entire platform.
- */
-export async function resetPlatformPackagesToDefaults(): Promise<PlatformPackage[]> {
-  try {
-    const res = await fetch('/api/admin/packages/reset', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-admin-session': getAdminSessionToken() },
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data?.packages) {
-      throw new Error(data?.error || 'تعذر استعادة الباقات على الخادم المركزي.');
-    }
-    persistentStorage.setJSON(PACKAGES_STORAGE_KEY, data.packages);
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('judicial_packages_updated', { detail: { packages: data.packages } }));
-    }
-    return data.packages;
-  } catch (err: any) {
-    console.warn('Server reset failed:', err);
-    throw err;
-  }
-}
-
-export async function deductServiceOperation(serviceName: string): Promise<{
+ * Synchronizes paexport async function deductServiceOperation(serviceName: string): Promise<{
   success: boolean;
   remainingCredits: number;
   message: string;
