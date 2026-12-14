@@ -684,7 +684,7 @@ export async function executeWithKeyRotation<T>(
           break;
         }
         try {
-          const ai = withAdaptiveAnswerLength(createGeminiClient(currentKey, Math.min(30000, attemptRemainingMs)));
+          const ai = withAdaptiveAnswerLength(createGeminiClient(currentKey, Math.max(1000, attemptRemainingMs - 1000)));
           const result = await action(ai, currentKey, model);
           if (Date.now() >= deadlineAt) throw timeoutError();
           activeKeyIndex = currentKeyIndex;
@@ -814,7 +814,7 @@ export async function executeWithKeyRotationStream(
         let partialCharacters = 0;
         let emittedAnyChunk = false;
         try {
-          const ai = withAdaptiveAnswerLength(createGeminiClient(currentKey, Math.min(30000, deadlineAt - Date.now())));
+          const ai = withAdaptiveAnswerLength(createGeminiClient(currentKey, Math.max(1000, deadlineAt - Date.now() - 1000)));
           const stream = await action(ai, currentKey, model);
           for await (const chunk of stream) {
             const text = typeof chunk?.text === 'string' ? chunk.text : '';
