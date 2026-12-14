@@ -34,6 +34,14 @@ async function migrateLegacyCases(userId: string): Promise<void> {
     const deleted = new Set(Array.isArray(deletedIds) ? deletedIds : []);
     if (!Array.isArray(oldRows) || oldRows.length === 0) return;
 
+    // Keep the complete legacy payload if any non-deleted row is malformed.
+    // Silently dropping the old key here could permanently discard recoverable case data.
+    const hasUnrecognizedRows = oldRows.some((row) => !validCaseRecord(row) || !deleted.has(row?.case_id) && !row?.case_id);
+    if (hasUnrecognizedRows) {
+      console.warn('Legacy legal-case migration paused: malformed rows were preserved in local storage.');
+      return;
+    }
+
     const currentRows = await listLocalLegalCaseRecords(userId);
     const currentById = new Map(currentRows.map((row) => [row.case_id, row]));
     for (const oldRow of oldRows) {
