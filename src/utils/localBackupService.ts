@@ -67,6 +67,33 @@ async function openExistingDatabase(name: string): Promise<IDBDatabase> {
     request.onerror = () => reject(request.error || new Error('تعذر فتح قاعدة بيانات محلية.'));
   });
 }
+async function openDatabaseForRestore(snapshot: DatabaseSnapshot): Promise<IDBDatabase> {
+  const existing = (await indexedDB.databases()).find((item) => item.name === snapshot.name);
+  const version = Math.max(snapshot.version || 1, existing?.version || 1);
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(snapshot.name, version);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      for (const savedStore of snapshot.stores) {
+        let store: IDBObjectStore;
+        if (!db.objectStoreNames.contains(savedStore.name)) {
+          store = db.createObjectStore(savedStore.name, { keyPath: savedStore.keyPath as string | string[] | null, autoIncrement: savedStore.autoIncrement });
+        } else {
+          store = request.transaction!.objectStore(savedStore.name);
+        }
+        for (const savedIndex of savedStore.indexes) {
+          if (!store.indexNames.contains(savedIndex.name)) {
+            store.createIndex(savedIndex.name, savedIndex.keyPath, { unique: savedIndex.unique, multiEntry: savedIndex.multiEntry });
+          }
+        }
+      }
+    };
+    request.onsuccess = () => { request.result.onversionchange = () => request.result.close(); resolve(request.result); };
+    request.onerror = () => reject(request.error || new Error('تعذر تجهيز مخزن البيانات لاستعادة النسخة.'));
+    request.onblocked = () => reject(new Error('أغلق علامات تبويب التطبيق الأخرى قبل استعادة النسخة.'));
+  });
+}
+
 async function deriveKey(passphrase: string, salt: Uint8Array): Promise<CryptoKey> {
   const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(passphrase), 'PBKDF2', false, ['deriveKey']);
   return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: PBKDF2_ITERATIONS, hash: 'SHA-256' }, material, { name: 'AES-GCM', length: 256 }, false, ['encrypt','decrypt']);
@@ -146,7 +173,7 @@ export async function restoreEncryptedLocalBackup(file: File, passphrase: string
     stores: database.stores.map((store) => ({ ...store, records: store.records.map(decodeValue) })),
   }));
   for (const database of decoded) {
-    const db = await openExistingDatabase(database.name);
+    const db = await openDatabaseForRestore(database);
     try {
       for (const store of database.stores) {
         if (!db.objectStoreNames.contains(store.name)) throw new Error(`قاعدة البيانات المحلية تغيرت: ${database.name}/${store.name}. حدّث التطبيق قبل الاستعادة.`);
@@ -154,7 +181,7 @@ export async function restoreEncryptedLocalBackup(file: File, passphrase: string
     } finally { db.close(); }
   }
   for (const database of decoded) {
-    const db = await openExistingDatabase(database.name);
+    const db = await openDatabaseForRestore(database);
     try {
       for (const store of database.stores) {
         const tx = db.transaction(store.name, 'readwrite');
