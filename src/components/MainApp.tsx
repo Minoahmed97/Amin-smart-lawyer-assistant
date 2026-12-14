@@ -8,6 +8,7 @@ import { LegalVaultView } from './LegalVaultView.tsx';
 import { CommunityWallView } from './CommunityWallView.tsx';
 import { BroadcastBanner } from './BroadcastBanner.tsx';
 import { AdminApiModal } from './AdminApiModal.tsx';
+import { LocalBackupPanel } from './LocalBackupPanel.tsx';
 import { DraftingFormData, LegalCaseContext, LegalCaseResult, DeconstructionDraftingTransfer } from '../types.ts';
 import { listLegalCases, saveLegalCase, deleteLegalCase, LegalCaseRecord } from '../services/legalCaseService.ts';
 import { getAllLawModels } from '../utils/legalVaultService.ts';
@@ -527,6 +528,8 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
         onLogout={onLogout}
         onEnableNotifications={handleEnableNotifications}
       />
+
+      <LocalBackupPanel />
 
       {/* Admin Control Modal */}
       <AdminApiModal
