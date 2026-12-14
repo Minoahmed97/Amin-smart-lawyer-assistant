@@ -333,7 +333,7 @@ export async function createEncryptedLocalBackup(passphrase: string): Promise<vo
   const session: Record<string,string> = {};
   for (let i = 0; i < sessionStorage.length; i++) {
     const key = sessionStorage.key(i);
-    if (key && !EXCLUDED_STORAGE_KEY.test(key)) {
+    if (key && isAppStorageKey(key) && !EXCLUDED_STORAGE_KEY.test(key)) {
       const value = sessionStorage.getItem(key);
       if (value !== null) session[key] = value;
     }
@@ -444,7 +444,7 @@ export async function restoreEncryptedLocalBackup(file: File, passphrase: string
     if (keyName && isAppStorageKey(keyName) && !EXCLUDED_STORAGE_KEY.test(keyName)) sessionStorage.removeItem(keyName);
   }
   for (const [keyName, value] of Object.entries(payload.sessionStorage)) {
-    if (!EXCLUDED_STORAGE_KEY.test(keyName)) sessionStorage.setItem(keyName, value);
+    if (isAppStorageKey(keyName) && !EXCLUDED_STORAGE_KEY.test(keyName)) sessionStorage.setItem(keyName, value);
   }
   return { databases: decoded.length, records, localKeys: Object.keys(payload.localStorage).length + Object.keys(payload.sessionStorage).length };
 }
