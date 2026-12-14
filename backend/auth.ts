@@ -1,7 +1,5 @@
 import crypto from 'node:crypto';
-import { rateLimit, getClientIp, getRegistrationGuardKey } from './security.ts';
-
-type Json = Record<string, any>;
+import { rateLimit, getClientIp } from './security.ts';
 
 function getPersonalOwnerUsername(): string {
   return (process.env.PERSONAL_OWNER_USERNAME || 'amin1997').trim().toLowerCase();
@@ -28,18 +26,6 @@ function assertPersonalOwner(username: string, userId?: string) {
     err.statusCode = 403;
     throw err;
   }
-}
-
-function hashPassword(password: string, salt = crypto.randomBytes(16).toString('hex')) {
-  const hash = crypto.scryptSync(password, salt, 64).toString('hex');
-  return `${salt}:${hash}`;
-}
-
-function verifyPassword(password: string, stored: string) {
-  const [salt, expected] = String(stored || '').split(':');
-  if (!salt || !expected) return false;
-  const actual = crypto.scryptSync(password, salt, 64).toString('hex');
-  return expected.length === actual.length && crypto.timingSafeEqual(Buffer.from(actual, 'hex'), Buffer.from(expected, 'hex'));
 }
 
 function sessionSecret() {
@@ -185,107 +171,12 @@ export async function loginAdmin(pin: string, req?: any) {
   return { token: createAdminSession() };
 }
 
-async function supabase(_path: string, _init: RequestInit = {}): Promise<Response> {
-  throw new Error('قاعدة بيانات الحسابات معطلة في وضع التخزين المحلي.');
-}
-
-async function findUser(username: string) {
-  const res = await supabase(`platform_users?select=*&username=eq.${encodeURIComponent(username)}&limit=1`);
-  if (!res.ok) {
-    const details = (await res.text()).replace(/\b(?:sb_(?:secret|publishable)|eyJ)[A-Za-z0-9._-]+/g, '[REDACTED]').slice(0, 220);
-    throw new Error(`تعذر قراءة الحسابات (${res.status})${details ? `: ${details}` : '.'}`);
-  }
-  const rows = await res.json();
-  return Array.isArray(rows) ? rows[0] : null;
-}
-
-async function findDevice(deviceFingerprint: string) {
-  const res = await supabase(`platform_users?select=id,username&device_fingerprint=eq.${encodeURIComponent(deviceFingerprint)}&limit=1`);
-  if (!res.ok) throw new Error(`تعذر فحص الجهاز (${res.status}).`);
-  const rows = await res.json();
-  return Array.isArray(rows) ? rows[0] : null;
-}
-
-async function claimRegistrationGuard(guardKey: string): Promise<boolean> {
-  const res = await supabase('registration_guards', {
-    method: 'POST',
-    headers: { Prefer: 'return=minimal' },
-    body: JSON.stringify({ guard_key: guardKey }),
-  });
-
-  if (res.status === 409) return false;
-  if (!res.ok) throw new Error(`تعذر تفعيل حماية التسجيل (${res.status}).`);
-  return true;
-}
-
-async function releaseRegistrationGuard(guardKey: string): Promise<void> {
-  try {
-    await supabase(`registration_guards?guard_key=eq.${encodeURIComponent(guardKey)}`, {
-      method: 'DELETE',
-    });
-  } catch {}
-}
-
-export async function registerAccount(username: string, password: string, displayName: string, deviceFingerprint: string, req?: any) {
-  const cleanUsername = username.trim().toLowerCase();
-  const cleanName = displayName.trim() || cleanUsername;
-  if (!/^[a-zA-Z0-9_.-]{4,32}$/.test(cleanUsername)) {
-    throw new Error('اسم المستخدم يجب أن يكون من 4 إلى 32 حرفاً أو رقماً.');
-  }
-  if (password.length < 8) throw new Error('كلمة المرور يجب ألا تقل عن 8 أحرف.');
-  if (!/^EGY-[A-F0-9]+$/i.test(deviceFingerprint)) throw new Error('تعذر التحقق من الجهاز.');
-
-  if (await findUser(cleanUsername)) throw new Error('اسم المستخدم مستخدم بالفعل.');
-  const existingDevice = await findDevice(deviceFingerprint);
-  if (existingDevice) throw new Error('هذا الجهاز مرتبط بحساب بالفعل. لا يمكن إنشاء حساب ثانٍ من نفس الجهاز.');
-
-  // Persistent server-side guard: clearing localStorage or changing the
-  // username must not grant another free trial from the same browser/device.
-  const guardKey = req ? getRegistrationGuardKey(req, deviceFingerprint) : '';
-  if (guardKey && !(await claimRegistrationGuard(guardKey))) {
-    throw new Error('تم استخدام العرض المجاني من هذا الجهاز بالفعل. لا يمكن إنشاء حساب مجاني ثانٍ.');
-  }
-
-  const now = new Date().toISOString();
-  const expires = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString();
-  const row = {
-    username: cleanUsername,
-    display_name: cleanName,
-    password_hash: hashPassword(password),
-    device_fingerprint: deviceFingerprint,
-    role: 'lawyer',
-    credits: 0,
-    trial_operations_total: 20,
-    trial_operations_used: 0,
-    trial_started_at: now,
-    trial_expires_at: expires,
-    account_status: 'active',
-    created_at: now,
-    updated_at: now,
-  };
-
-  const res = await supabase('platform_users', {
-    method: 'POST',
-    headers: { Prefer: 'return=representation' },
-    body: JSON.stringify(row),
-  });
-  if (!res.ok) {
-    if (guardKey) await releaseRegistrationGuard(guardKey);
-    const err = await res.text();
-    throw new Error(`تعذر إنشاء الحساب (${res.status}): ${err.slice(0, 180)}`);
-  }
-  const created = (await res.json())?.[0];
-  if (!created?.id) throw new Error('لم يتم إنشاء الحساب بشكل صحيح.');
-  return {
-    token: createSession(created.id, cleanUsername),
-    user: {
-      id: created.id,
-      username: created.username,
-      name: created.display_name,
-      role: 'lawyer',
-      status: created.account_status,
-    },
-  };
+export async function registerAccount(
+  _username: string, _password: string, _displayName: string, _deviceFingerprint: string, _req?: any,
+): Promise<never> {
+  const error: any = new Error('إنشاء الحسابات متوقف؛ هذه نسخة شخصية بحساب مالك واحد.');
+  error.statusCode = 403;
+  throw error;
 }
 
 export async function loginAccount(username: string, password: string, _deviceFingerprint: string) {
@@ -338,109 +229,37 @@ export async function consumeOperation(req: any, serviceName: string) {
   };
 }
 
-export async function redeemCode(req: any, code: string) {
-  const session = requireSession(req);
-  const clean = code.trim().toUpperCase();
-  if (!clean) throw new Error('يرجى إدخال كود الشحن.');
-  const res = await supabase('rpc/redeem_recharge_code', {
-    method: 'POST',
-    body: JSON.stringify({ p_user_id: session.userId, p_code: clean }),
-  });
-  if (!res.ok) {
-    const msg = await res.text();
-    throw new Error(msg.replace(/^.*?message[":\s]+/i, '').slice(0, 220) || 'تعذر استخدام كود الشحن.');
-  }
-  return await res.json();
+export async function redeemCode(_req: any, _code: string): Promise<never> {
+  const error: any = new Error('الشحن وأكواد الرصيد متوقفة في النسخة المحلية الشخصية.');
+  error.statusCode = 403;
+  throw error;
 }
 
-export async function generateRechargeCode(req: any, credits: number, packageId?: string) {
-  requireAdmin(req);
-  const amount = Math.max(1, Math.floor(Number(credits)));
-  const cleanPackageId = String(packageId || '').trim();
-  const code = `AMIN-${amount}-${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
-  const res = await supabase('recharge_codes', {
-    method: 'POST',
-    headers: { Prefer: 'return=representation' },
-    body: JSON.stringify({ code, credits: amount, package_id: cleanPackageId || null, active: true, created_at: new Date().toISOString() }),
-  });
-  if (!res.ok) throw new Error('تعذر إنشاء كود الشحن على الخادم.');
-  return { code, credits: amount };
+export async function generateRechargeCode(_req: any, _credits: number, _packageId?: string): Promise<never> {
+  const error: any = new Error('إنشاء أكواد الشحن متوقف في النسخة المحلية الشخصية.');
+  error.statusCode = 403;
+  throw error;
 }
 
 export async function listAccounts(req: any) {
   requireAdmin(req);
-  const ownerId = encodeURIComponent(getPersonalOwnerUserId());
-  const res = await supabase(`platform_users?select=id,username,display_name,role,account_status,last_seen_at,created_at,deleted_at&id=eq.${ownerId}&username=eq.${encodeURIComponent(getPersonalOwnerUsername())}&account_status=neq.deleted&order=created_at.desc`);
-  if (!res.ok) throw new Error('تعذر قراءة حسابات المنصة.');
-  return await res.json();
+  return [{
+    id: getPersonalOwnerUserId(),
+    username: getPersonalOwnerUsername(),
+    name: String(process.env.PERSONAL_OWNER_DISPLAY_NAME || 'أمين أحمد').trim(),
+    role: 'lawyer',
+    status: 'active',
+  }];
 }
 
-export async function adjustAccountBalance(req: any, userId: string, amount: number, mode: 'add' | 'set' = 'add') {
-  requireAdmin(req);
-  const cleanId = String(userId || '').trim();
-  if (!cleanId) throw new Error('يجب تحديد الحساب المستهدف.');
-  const ownerCheck = await supabase(`platform_users?select=id,username&id=eq.${encodeURIComponent(cleanId)}&limit=1`);
-  if (!ownerCheck.ok) throw new Error('تعذر التحقق من الحساب المستهدف.');
-  const targetUser = (await ownerCheck.json())?.[0];
-  if (
-    !targetUser ||
-    targetUser.username?.toLowerCase() !== getPersonalOwnerUsername() ||
-    targetUser.id?.toLowerCase() !== getPersonalOwnerUserId()
-  ) {
-    const err: any = new Error('هذه النسخة تسمح بإدارة رصيد الحساب الشخصي فقط.'); err.statusCode = 403; throw err;
-  }
-  const value = Math.floor(Number(amount));
-  if (!Number.isFinite(value) || value < 0) throw new Error('قيمة الرصيد غير صالحة.');
-
-  const rpcRes = await supabase('rpc/admin_adjust_platform_balance', {
-    method: 'POST',
-    body: JSON.stringify({
-      p_user_id: cleanId,
-      p_amount: value,
-      p_mode: mode,
-    }),
-  });
-  if (!rpcRes.ok) {
-    const msg = await rpcRes.text();
-    throw new Error(`تعذر تحديث رصيد الحساب (${rpcRes.status}): ${msg.slice(0, 180)}`);
-  }
-  const result = await rpcRes.json();
-  return {
-    userId: cleanId,
-    newTotal: Number(result?.newTotal || 0),
-    added: mode === 'add' ? value : undefined,
-    accountStatus: result?.accountStatus || 'suspended',
-  };
+export async function adjustAccountBalance(_req: any, _userId: string, _amount: number, _mode: 'add' | 'set' = 'add'): Promise<never> {
+  const error: any = new Error('إدارة الأرصدة متوقفة في النسخة المحلية الشخصية.');
+  error.statusCode = 403;
+  throw error;
 }
 
-export async function deleteAccount(req: any, userId: string) {
-  requireAdmin(req);
-  const cleanId = String(userId || '').trim();
-  if (!cleanId) throw new Error('يجب تحديد الحساب المستهدف.');
-
-  const currentRes = await supabase(`platform_users?select=id,username,device_fingerprint,account_status&id=eq.${encodeURIComponent(cleanId)}&limit=1`);
-  if (!currentRes.ok) throw new Error('تعذر قراءة الحساب المستهدف.');
-  const current = (await currentRes.json())?.[0];
-  if (!current) throw new Error('الحساب المستهدف غير موجود.');
-  if (
-    current.username?.toLowerCase() === getPersonalOwnerUsername() ||
-    current.id?.toLowerCase() === getPersonalOwnerUserId()
-  ) {
-    const err: any = new Error('لا يمكن حذف الحساب الشخصي الأساسي من هذه النسخة.');
-    err.statusCode = 403;
-    throw err;
-  }
-
-  const now = new Date().toISOString();
-  const updateRes = await supabase(`platform_users?id=eq.${encodeURIComponent(cleanId)}`, {
-    method: 'PATCH',
-    headers: { Prefer: 'return=representation' },
-    body: JSON.stringify({ account_status: 'deleted', deleted_at: now, updated_at: now }),
-  });
-  if (!updateRes.ok) {
-    const msg = await updateRes.text();
-    throw new Error(`تعذر حذف الحساب (${updateRes.status}): ${msg.slice(0, 180)}`);
-  }
-
-  return { ok: true, userId: cleanId, username: current.username };
+export async function deleteAccount(_req: any, _userId: string): Promise<never> {
+  const error: any = new Error('حذف الحسابات متوقف في النسخة المحلية الشخصية.');
+  error.statusCode = 403;
+  throw error;
 }
