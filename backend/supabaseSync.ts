@@ -94,7 +94,9 @@ export async function recordServerCloudGeminiKeyAttempt(
 }
 
 function envOnlyError(): Error {
-  return new Error('إدارة المفاتيح من داخل الموقع متوقفة منعاً لحفظ الأسرار في قاعدة بيانات. أضف المفاتيح في متغيرات بيئة الخادم GEMINI_API_KEYS أو GEMINI_API_KEY ثم أعد النشر.');
+  const error: any = new Error('إدارة المفاتيح من داخل الموقع متوقفة منعاً لحفظ الأسرار في قاعدة بيانات. أضف المفاتيح في متغيرات بيئة الخادم GEMINI_API_KEYS أو GEMINI_API_KEY ثم أعد النشر.');
+  error.statusCode = 403;
+  return error;
 }
 
 export async function saveServerCloudGeminiKey(_geminiKey: string): Promise<boolean> {
@@ -125,7 +127,9 @@ export async function fetchServerCloudOCRGroqFallbackConfig(_forceRefresh = fals
   };
 }
 export async function saveServerCloudOCRGroqFallbackConfig(_config: OCRGroqFallbackConfig): Promise<boolean> {
-  throw new Error('إعداد Groq يُقرأ من متغيرات بيئة الخادم فقط (GROQ_API_KEY وOCR_GROQ_ENABLED وOCR_GROQ_MODEL)، ولا يُحفظ داخل الموقع.');
+  const error: any = new Error('إعداد Groq يُقرأ من متغيرات بيئة الخادم فقط (GROQ_API_KEY وOCR_GROQ_ENABLED وOCR_GROQ_MODEL)، ولا يُحفظ داخل الموقع.');
+  error.statusCode = 403;
+  throw error;
 }
 
 export default function handler(req: any, res: any) {
