@@ -313,7 +313,7 @@ async function requestSavedJob<T extends Record<string, any>>(
   let jobPayload: T = payload;
   const hasProvidedPayload = Object.values(jobPayload).some((value) => value !== undefined && value !== null && String(value).length > 0);
   const savedPayload = type === 'counter-brief' && recoveryScopeKey
-    ? readDraftJobPayload(userId, initialDraftFingerprint, jobId)
+    ? (readTaskPayload(type, userId, taskRecoveryScope) || readDraftJobPayload(userId, initialDraftFingerprint, jobId))
     : readTaskPayload(type, userId, taskRecoveryScope);
   if (!hasProvidedPayload && savedPayload) jobPayload = savedPayload as T;
   if (type === 'ocr' && resumeId && !hasProvidedPayload && !savedPayload) {
@@ -470,14 +470,15 @@ export async function resumeDraftCounterBrief(
 ): Promise<string> {
   const reference = getSavedDraftJobReference(userId, expectedCaseFingerprint);
   if (!reference || reference.jobId !== jobId) throw new Error('تم منع استعادة مهمة صياغة لا تخص القضية المفتوحة حالياً.');
-  let payload = readDraftJobPayload(userId, expectedCaseFingerprint, jobId) || fallbackPayload || {};
+  let payload = readTaskPayload('counter-brief', userId, `${expectedCaseFingerprint}_${jobId}`)
+    || readDraftJobPayload(userId, expectedCaseFingerprint, jobId)
+    || fallbackPayload || {};
   if (payload._draftCaseFingerprint !== expectedCaseFingerprint) throw new Error('بيانات استعادة الصياغة لا تخص ملف القضية الحالي. لم نبدأ توليداً جديداً.');
   if (typeof payload.facts === 'string' && payload.facts.trim() && !payload.effectiveWorkType) {
     payload = { ...payload, effectiveWorkType: String(payload.customJudicialWorkType || payload.judicialWorkType || payload.briefType || payload.caseContext?.selectedDocumentType || '').trim() };
   }
   const partial = readTaskPartial('counter-brief', userId, `${expectedCaseFingerprint}_${jobId}`);
   if (partial && !payload._resumePartialText) payload = { ...payload, _resumePartialText: partial };
-  if (typeof payload.facts === 'string' && payload.facts.trim()) saveDraftJobPayload(userId, expectedCaseFingerprint, jobId, payload);
   return requestSavedJob('counter-brief', payload, onChunk, userId, jobId, undefined, undefined, undefined, { onStage });
 }
 
