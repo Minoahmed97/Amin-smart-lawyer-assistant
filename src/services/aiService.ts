@@ -334,14 +334,14 @@ async function requestSavedJob<T extends Record<string, any>>(
   if (lifecycle?.signal?.aborted) throw createOcrAbortError();
 
   const routeTaskType = String(jobPayload._routeTaskType || type);
-  const route = type === 'ocr' ? '/api/ocr' : '/api/gemini/' + (routeTaskType === 'reply' ? 'deconstruct' : routeTaskType);
+  const route = type === 'ocr' ? '/api/ocr' : '/api/gemini/local-task';
   const isOcr = type === 'ocr';
   const partial = resumeId
     ? (readTaskPartial(type, userId, taskRecoveryScope) || String(jobPayload._resumePartialText || ''))
     : String(jobPayload._resumePartialText || '');
   const requestPayload: Record<string, any> = {
     ...jobPayload,
-    ...(isOcr ? {} : { stream: true }),
+    ...(!isOcr ? { taskType: routeTaskType, stream: true } : {}),
     ...(partial ? { _resumePartialText: partial } : {}),
   };
   delete requestPayload._routeTaskType;
@@ -386,8 +386,11 @@ async function requestSavedJob<T extends Record<string, any>>(
         if (!rawPayload || rawPayload === '[DONE]') return;
         let event: any;
         try { event = JSON.parse(rawPayload); } catch { return; }
-        if (event.type === 'chunk' && typeof event.text === 'string' && event.text) {
-          fullText += event.text;
+        if (event.type === 'checkpoint' && typeof event.text === 'string' && event.text) {
+          fullText = event.text;
+          saveTaskPartial(type, userId, fullText, taskRecoveryScope);
+        } else if (event.type === 'chunk' && typeof event.text === 'string' && event.text) {
+          fullText = event.text;
           onChunk?.(event.text);
           saveTaskPartial(type, userId, fullText, taskRecoveryScope);
         } else if (event.type === 'error') {
