@@ -77,7 +77,6 @@ export async function listLegalCases(userId: string): Promise<{ cases: LegalCase
 export async function saveLegalCase(userId: string, context: LegalCaseContext): Promise<{ cases: LegalCaseRecord[]; localSaved: boolean }> {
   if (!context?.caseId) throw new Error('معرّف ملف القضية غير موجود.');
   await migrateLegacyCases(userId);
-  await importLegacyCloudCasesOnce(userId);
   const existing = (await listLocalLegalCaseRecords(userId)).find((row) => row.case_id === context.caseId);
   const now = new Date().toISOString();
   await saveLocalLegalCaseRecord({
