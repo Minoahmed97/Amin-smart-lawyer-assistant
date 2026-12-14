@@ -159,8 +159,6 @@ export const LegalFollowupChat: React.FC<Props> = ({ taskType, userId, caseId, o
       currentPropsRef.current.storageKey === requestStorageKey &&
       currentPropsRef.current.originalContext === requestOriginalContext &&
       currentPropsRef.current.result === requestResult;
-    const pendingKey = `${requestStorageKey}_pending_job`;
-    let jobId = '';
 
     if (isRecovery) {
       // The question may have been saved before refresh, or refresh may have
@@ -179,124 +177,27 @@ export const LegalFollowupChat: React.FC<Props> = ({ taskType, userId, caseId, o
     setLoading(true);
     setError('');
     try {
-      // Route legal chat through the durable background-job worker rather than
-      // holding one browser connection open for the full model response.
-      const fingerprint = (value: string) => {
-        let hash = 2166136261;
-        for (let i = 0; i < value.length; i += 1) {
-          hash ^= value.charCodeAt(i);
-          hash = Math.imul(hash, 16777619);
-        }
-        return (hash >>> 0).toString(36);
-      };
-      try {
-        const pending = JSON.parse(localStorage.getItem(pendingKey) || 'null');
-        if (pending?.question === question && pending?.resultFingerprint === fingerprint(result)) jobId = String(pending.jobId || '');
-      } catch {}
-      if (!/^[0-9a-f-]{36}$/i.test(jobId)) {
-        jobId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-          ? crypto.randomUUID()
-          : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (char) => {
-              const random = Math.random() * 16 | 0;
-              return (char === 'x' ? random : (random & 0x3 | 0x8)).toString(16);
-            });
-        try { localStorage.setItem(pendingKey, JSON.stringify({ jobId, question, resultFingerprint: fingerprint(result) })); } catch {}
-      }
-
       const headers = {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${sessionToken}`,
+        Authorization: 'Bearer ' + sessionToken,
       };
-      let createResponse: Response | null = null;
-      let createError: unknown = null;
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        try {
-          createResponse = await fetch('/api/gemini/jobs', {
-            method: 'POST',
-            headers,
-            body: JSON.stringify({
-              taskType: 'legal-chat',
-              jobId,
-              // Send the latest eight saved turns plus the current question.
-              // The original case context and generated result remain separate fields.
-              payload: {
-              taskType,
-              originalContext: requestOriginalContext,
-              result: requestResult,
-              messages: outboundMessages,
-            },
-            }),
-          });
-          createError = null;
-          break;
-        } catch (error) {
-          createError = error;
-          if (attempt === 0) await new Promise((resolve) => window.setTimeout(resolve, 700));
-        }
-      }
-      if (!createResponse) throw createError instanceof Error ? createError : new Error('تعذر بدء مهمة الدردشة القانونية.');
-      const createData = await createResponse.json().catch(() => ({}));
-      if (!createResponse.ok) {
-        try {
-          const pending = JSON.parse(localStorage.getItem(pendingKey) || 'null');
-          if (pending?.jobId === jobId) localStorage.removeItem(pendingKey);
-        } catch {}
-        const retryAfter = Number(createResponse.headers.get('Retry-After') || createData?.retryAfter || 0);
-        const serverMessage = String(createData?.error || '');
-        const rejected: any = new Error(createResponse.status === 429
-          ? (serverMessage || `تم الوصول إلى مهلة الاستخدام. انتظر ${retryAfter || 30} ثانية ثم أعد الإرسال.`)
-          : (serverMessage || `تعذر حفظ مهمة الدردشة القانونية (${createResponse.status}).`));
-        rejected.statusCode = createResponse.status;
-        rejected.jobCreationRejected = true;
-        throw rejected;
+      const response = await fetch('/api/gemini/chat', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          taskType,
+          originalContext: requestOriginalContext,
+          result: requestResult,
+          messages: outboundMessages,
+        }),
+      });
+      const finalData = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const failure: any = new Error(finalData?.error || ('تعذر تنفيذ رد الدردشة (' + response.status + ').'));
+        failure.statusCode = response.status;
+        throw failure;
       }
       if (!isRequestCurrent()) return;
-
-      const startedAt = Date.now();
-      let transientFailures = 0;
-      let finalData: any = null;
-      while (Date.now() - startedAt < 20 * 60 * 1000) {
-        if (!isRequestCurrent()) return;
-        try {
-          const statusResponse = await fetch(`/api/gemini/jobs?id=${encodeURIComponent(jobId)}`, {
-            method: 'GET', headers, cache: 'no-store',
-          });
-          const statusData = await statusResponse.json().catch(() => ({}));
-          if (!isRequestCurrent()) return;
-          if (!statusResponse.ok) {
-            const failure: any = new Error(statusData?.error || `تعذر استرجاع حالة الدردشة (${statusResponse.status}).`);
-            failure.statusCode = statusResponse.status;
-            throw failure;
-          }
-          transientFailures = 0;
-          if (statusData.status === 'completed') {
-            try {
-              finalData = JSON.parse(String(statusData.result || ''));
-            } catch {
-              const invalidResult: any = new Error('اكتملت المهمة لكن تعذر قراءة نتيجة الدردشة المحفوظة.');
-              invalidResult.terminalJobError = true;
-              throw invalidResult;
-            }
-            break;
-          }
-          if (statusData.status === 'failed') {
-            try { localStorage.removeItem(pendingKey); } catch {}
-            const failedJob: any = new Error(String(statusData.error || 'تعذر إكمال رد الدردشة القانونية.'));
-            failedJob.terminalJobError = true;
-            throw failedJob;
-          }
-        } catch (pollError: any) {
-          if (pollError?.terminalJobError || (pollError?.statusCode >= 400 && pollError.statusCode < 500 && pollError.statusCode !== 408 && pollError.statusCode !== 429)) throw pollError;
-          transientFailures += 1;
-          if (transientFailures >= 15) {
-            throw new Error('انقطع الاتصال مؤقتًا، لكن مهمة الدردشة محفوظة على الخادم. أعد إرسال السؤال نفسه لاستعادة المهمة دون بدء إجابة جديدة.');
-          }
-        }
-        await new Promise((resolve) => window.setTimeout(resolve, 1500));
-      }
-      if (!finalData) throw new Error('ما زالت الدردشة قيد المعالجة على الخادم. أعد إرسال السؤال نفسه لاستعادة النتيجة دون بدء مهمة جديدة.');
-      if (!isRequestCurrent()) return;
-      try { localStorage.removeItem(pendingKey); } catch {}
       const answer = String(finalData?.result || '').replace(/^\s*(?:reply|response|answer)\s*[:：-]?\s*(?:\r?\n)?/i, '').trim();
       if (!answer) throw new Error('لم تصل إجابة صالحة. احتفظ بسؤالك وأعد المحاولة بعد قليل.');
       const updatedResult = typeof finalData?.updatedResult === 'string' ? finalData.updatedResult.replace(/^\s*(?:reply|response|answer)\s*[:：-]?\s*(?:\r?\n)?/i, '').trim() : '';
@@ -304,18 +205,7 @@ export const LegalFollowupChat: React.FC<Props> = ({ taskType, userId, caseId, o
       if (updatedResult && updatedResult !== requestResult.trim()) onResultChange?.(updatedResult);
       setMessages((current) => [...current, { role: 'assistant', content: answer }]);
     } catch (err: any) {
-      const statusCode = Number(err?.statusCode);
-      const terminalFailure = err?.terminalJobError || err?.jobCreationRejected ||
-        (statusCode >= 400 && statusCode < 500 && statusCode !== 408 && statusCode !== 429);
-      if (terminalFailure && jobId) {
-        try {
-          const pending = JSON.parse(localStorage.getItem(pendingKey) || 'null');
-          if (pending?.jobId === jobId) localStorage.removeItem(pendingKey);
-        } catch {}
-      }
       if (!isRequestCurrent()) return;
-      // Remove the failed pending question from the transcript so it is not shown
-      // as if it had been answered; restore it to the input for a deliberate retry.
       setMessages((current) => {
         const last = current[current.length - 1];
         return last?.role === 'user' && last.content === question ? current.slice(0, -1) : current;
@@ -327,42 +217,6 @@ export const LegalFollowupChat: React.FC<Props> = ({ taskType, userId, caseId, o
       if (requestId === requestSequenceRef.current) setLoading(false);
     }
   };
-
-  // Keep a callable reference to the latest handler so a saved background job
-  // can resume polling after a full page refresh without creating a new job.
-  sendRef.current = send;
-
-  useEffect(() => {
-    if (!result.trim() || recoveryStartedKeyRef.current === storageKey) return;
-    const pendingKey = `${storageKey}_pending_job`;
-    const fingerprint = (value: string) => {
-      let hash = 2166136261;
-      for (let i = 0; i < value.length; i += 1) {
-        hash ^= value.charCodeAt(i);
-        hash = Math.imul(hash, 16777619);
-      }
-      return (hash >>> 0).toString(36);
-    };
-
-    try {
-      const pending = JSON.parse(localStorage.getItem(pendingKey) || 'null');
-      if (
-        !pending?.question ||
-        !/^[0-9a-f-]{36}$/i.test(String(pending?.jobId || '')) ||
-        pending.resultFingerprint !== fingerprint(result)
-      ) return;
-
-      recoveryStartedKeyRef.current = storageKey;
-      setError('');
-      void sendRef.current?.(
-        { preventDefault: () => {} } as React.FormEvent,
-        String(pending.question),
-        true,
-      );
-    } catch {
-      // Leave the chat usable for manual retry if saved recovery data is malformed.
-    }
-  }, [storageKey, result]);
 
   if (!result.trim()) return null;
   return <section className="mt-5 rounded-2xl border border-emerald-700/60 bg-slate-950/70 p-4 space-y-3" dir="rtl">
