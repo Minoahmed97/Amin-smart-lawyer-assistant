@@ -1016,7 +1016,7 @@ export const AdminApiModal: React.FC<AdminApiModalProps> = ({ isOpen, onClose })
                 </>
               )}
 
-              {activeTab === 'supabase' && (
+              {activeTab === 'localStorage' && (
                 <div className="space-y-4">
                   <div className="bg-[#1e293b] p-5 rounded-2xl border border-emerald-700/60 space-y-3">
                     <h4 className="text-emerald-300 text-base font-bold flex items-center gap-2">
