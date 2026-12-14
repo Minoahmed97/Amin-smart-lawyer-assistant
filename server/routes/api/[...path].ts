@@ -34,7 +34,21 @@ export default defineHandler(async (event) => {
   }
 
   // Existing backend handlers expect parsed req.body and req.query properties.
-  node.req.body = await event.req.json();
+  const method = String(node.req.method || "GET").toUpperCase();
+  if (method === "GET" || method === "HEAD") {
+    node.req.body = {};
+  } else {
+    const rawBody = await event.req.text();
+    if (!rawBody.trim()) {
+      node.req.body = {};
+    } else {
+      try {
+        node.req.body = JSON.parse(rawBody);
+      } catch {
+        return Response.json({ error: "Invalid JSON request body." }, { status: 400 });
+      }
+    }
+  }
   node.req.query = getQuery(event);
 
   return dispatch(event);
