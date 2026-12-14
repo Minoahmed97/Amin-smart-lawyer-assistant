@@ -330,7 +330,6 @@ async function requestSavedJob<T extends Record<string, any>>(
     // OCR source bytes already live in the browser's IndexedDB file record.
     // Never duplicate large base64 files into localStorage.
     if (type !== 'ocr') saveTaskPayload(type, userId, jobPayload, taskRecoveryScope);
-    if (type === 'counter-brief' && recoveryScopeKey) saveDraftJobPayload(userId, initialDraftFingerprint, jobId, jobPayload);
   }
   try { localStorage.setItem(key, jobId); } catch {}
   if (type === 'counter-brief' && recoveryScopeKey) saveDraftJobReference(userId, jobId, initialDraftFingerprint);
