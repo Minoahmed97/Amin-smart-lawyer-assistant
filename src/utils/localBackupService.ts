@@ -1,0 +1,177 @@
+const BACKUP_FORMAT = 'amin-local-backup';
+const BACKUP_VERSION = 1;
+const PBKDF2_ITERATIONS = 310_000;
+const EXCLUDED_STORAGE_KEY = /(token|session|password|secret|api.?key|authorization|supabase)/i;
+
+type EncodedValue = any;
+type StoreSnapshot = { name: string; keyPath: IDBObjectStoreParameters['keyPath']; autoIncrement: boolean; indexes: Array<{name:string; keyPath: string | string[]; unique:boolean; multiEntry:boolean}>; records: EncodedValue[] };
+type DatabaseSnapshot = { name: string; version: number; stores: StoreSnapshot[] };
+type BackupPayload = { format: string; version: number; createdAt: string; databases: DatabaseSnapshot[]; localStorage: Record<string,string> };
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+function base64ToBytes(value: string): Uint8Array {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+async function encodeValue(value: any): Promise<EncodedValue> {
+  if (value instanceof Blob) return { __aminType: 'Blob', type: value.type, data: bytesToBase64(new Uint8Array(await value.arrayBuffer())) };
+  if (value instanceof Date) return { __aminType: 'Date', value: value.toISOString() };
+  if (value instanceof ArrayBuffer) return { __aminType: 'ArrayBuffer', data: bytesToBase64(new Uint8Array(value)) };
+  if (ArrayBuffer.isView(value)) return { __aminType: 'TypedArray', name: value.constructor.name, data: bytesToBase64(new Uint8Array(value.buffer, value.byteOffset, value.byteLength)) };
+  if (Array.isArray(value)) return Promise.all(value.map(encodeValue));
+  if (value && typeof value === 'object') {
+    const entries = await Promise.all(Object.entries(value).map(async ([key, item]) => [key, await encodeValue(item)] as const));
+    return Object.fromEntries(entries);
+  }
+  return value;
+}
+function decodeValue(value: any): any {
+  if (Array.isArray(value)) return value.map(decodeValue);
+  if (value && typeof value === 'object') {
+    if (value.__aminType === 'Blob') return new Blob([base64ToBytes(value.data)], { type: value.type || '' });
+    if (value.__aminType === 'Date') return new Date(value.value);
+    if (value.__aminType === 'ArrayBuffer') return base64ToBytes(value.data).buffer;
+    if (value.__aminType === 'TypedArray') {
+      const bytes = base64ToBytes(value.data);
+      const constructors: Record<string, any> = { Uint8Array, Uint8ClampedArray, Int8Array, Uint16Array, Int16Array, Uint32Array, Int32Array, Float32Array, Float64Array, BigInt64Array, BigUint64Array };
+      const Ctor = constructors[value.name];
+      return Ctor ? new Ctor(bytes.buffer) : bytes;
+    }
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, decodeValue(item)]));
+  }
+  return value;
+}
+function requestResult<T>(request: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error('تعذرت قراءة بيانات النسخة الاحتياطية.'));
+  });
+}
+function transactionDone(tx: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error('فشلت عملية استعادة البيانات.'));
+    tx.onabort = () => reject(tx.error || new Error('تم إلغاء استعادة البيانات.'));
+  });
+}
+async function openExistingDatabase(name: string): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(name);
+    request.onsuccess = () => { request.result.onversionchange = () => request.result.close(); resolve(request.result); };
+    request.onerror = () => reject(request.error || new Error('تعذر فتح قاعدة بيانات محلية.'));
+  });
+}
+async function deriveKey(passphrase: string, salt: Uint8Array): Promise<CryptoKey> {
+  const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(passphrase), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: PBKDF2_ITERATIONS, hash: 'SHA-256' }, material, { name: 'AES-GCM', length: 256 }, false, ['encrypt','decrypt']);
+}
+
+export async function createEncryptedLocalBackup(passphrase: string): Promise<void> {
+  if (!passphrase || passphrase.length < 8) throw new Error('كلمة مرور النسخة الاحتياطية يجب ألا تقل عن 8 أحرف.');
+  if (!indexedDB.databases) throw new Error('هذا المتصفح لا يدعم حصر قواعد البيانات المحلية اللازمة للنسخ الاحتياطي. استخدم متصفحًا حديثًا.');
+  const databaseInfos = await indexedDB.databases();
+  const databases: DatabaseSnapshot[] = [];
+  for (const info of databaseInfos) {
+    if (!info.name) continue;
+    const db = await openExistingDatabase(info.name);
+    try {
+      const stores: StoreSnapshot[] = [];
+      for (const storeName of Array.from(db.objectStoreNames)) {
+        const tx = db.transaction(storeName, 'readonly');
+        const store = tx.objectStore(storeName);
+        const records = await requestResult(store.getAll());
+        stores.push({
+          name: storeName, keyPath: store.keyPath, autoIncrement: store.autoIncrement,
+          indexes: Array.from(store.indexNames).map((name) => {
+            const index = store.index(name);
+            return { name, keyPath: index.keyPath as string | string[], unique: index.unique, multiEntry: index.multiEntry };
+          }),
+          records: await Promise.all(records.map(encodeValue)),
+        });
+      }
+      databases.push({ name: db.name, version: db.version, stores });
+    } finally { db.close(); }
+  }
+  const local: Record<string,string> = {};
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (key && !EXCLUDED_STORAGE_KEY.test(key)) {
+      const value = localStorage.getItem(key);
+      if (value !== null) local[key] = value;
+    }
+  }
+  const payload: BackupPayload = { format: BACKUP_FORMAT, version: BACKUP_VERSION, createdAt: new Date().toISOString(), databases, localStorage: local };
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await deriveKey(passphrase, salt);
+  const plaintext = new TextEncoder().encode(JSON.stringify(payload));
+  const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plaintext);
+  const envelope = { format: BACKUP_FORMAT, version: BACKUP_VERSION, kdf: 'PBKDF2-SHA256', iterations: PBKDF2_ITERATIONS, salt: bytesToBase64(salt), iv: bytesToBase64(iv), ciphertext: bytesToBase64(new Uint8Array(ciphertext)) };
+  const blob = new Blob([JSON.stringify(envelope)], { type: 'application/vnd.amin.backup+json' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = `amin-legal-backup-${new Date().toISOString().slice(0,10)}.aminbackup`;
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+
+export async function restoreEncryptedLocalBackup(file: File, passphrase: string): Promise<{ databases: number; records: number; localKeys: number }> {
+  if (!passphrase) throw new Error('أدخل كلمة مرور النسخة الاحتياطية.');
+  const envelope = JSON.parse(await file.text());
+  if (envelope?.format !== BACKUP_FORMAT || envelope?.version !== BACKUP_VERSION || envelope?.kdf !== 'PBKDF2-SHA256') {
+    throw new Error('ملف النسخة الاحتياطية غير معروف أو إصداره غير مدعوم.');
+  }
+  const key = await deriveKey(passphrase, base64ToBytes(envelope.salt));
+  let plaintext: ArrayBuffer;
+  try {
+    plaintext = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: base64ToBytes(envelope.iv) }, key, base64ToBytes(envelope.ciphertext));
+  } catch {
+    throw new Error('كلمة المرور غير صحيحة أو ملف النسخة الاحتياطية تالف.');
+  }
+  const payload = JSON.parse(new TextDecoder().decode(plaintext)) as BackupPayload;
+  if (payload?.format !== BACKUP_FORMAT || payload?.version !== BACKUP_VERSION || !Array.isArray(payload.databases) || !payload.localStorage || typeof payload.localStorage !== 'object') {
+    throw new Error('محتوى النسخة الاحتياطية غير مكتمل.');
+  }
+  let records = 0;
+  // Validate and decode all records before changing any local data.
+  const decoded = payload.databases.map((database) => ({
+    ...database,
+    stores: database.stores.map((store) => ({ ...store, records: store.records.map(decodeValue) })),
+  }));
+  for (const database of decoded) {
+    const db = await openExistingDatabase(database.name);
+    try {
+      for (const store of database.stores) {
+        if (!db.objectStoreNames.contains(store.name)) throw new Error(`قاعدة البيانات المحلية تغيرت: ${database.name}/${store.name}. حدّث التطبيق قبل الاستعادة.`);
+      }
+    } finally { db.close(); }
+  }
+  for (const database of decoded) {
+    const db = await openExistingDatabase(database.name);
+    try {
+      for (const store of database.stores) {
+        const tx = db.transaction(store.name, 'readwrite');
+        const objectStore = tx.objectStore(store.name);
+        objectStore.clear();
+        for (const record of store.records) objectStore.put(record);
+        await transactionDone(tx);
+        records += store.records.length;
+      }
+    } finally { db.close(); }
+  }
+  for (let i = localStorage.length - 1; i >= 0; i--) {
+    const keyName = localStorage.key(i);
+    if (keyName && !EXCLUDED_STORAGE_KEY.test(keyName)) localStorage.removeItem(keyName);
+  }
+  for (const [keyName, value] of Object.entries(payload.localStorage)) {
+    if (!EXCLUDED_STORAGE_KEY.test(keyName)) localStorage.setItem(keyName, value);
+  }
+  return { databases: decoded.length, records, localKeys: Object.keys(payload.localStorage).length };
+}
