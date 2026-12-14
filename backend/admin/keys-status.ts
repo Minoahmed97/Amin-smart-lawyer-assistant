@@ -16,7 +16,7 @@ export default async function handler(req: any, res: any) {
     try {
       runtimeStatuses = await fetchServerCloudGeminiKeyRuntimeStatuses();
     } catch (runtimeError) {
-      console.warn('Could not read optional Gemini key runtime statuses:', runtimeError);
+      console.warn('Could not read optional Gemini key runtime statuses:', String((runtimeError as any)?.message || 'unknown error').slice(0, 300));
     }
     const runtimeByMasked = new Map(runtimeStatuses.map((item) => [item.masked, item]));
     const merged = [...status.keys];
@@ -47,7 +47,7 @@ export default async function handler(req: any, res: any) {
       rotationEnabled: merged.length > 1,
     });
   } catch (err: any) {
-    console.error('Error in keys status handler:', err);
+    console.error('Error in keys status handler:', String(err?.message || 'unknown error').slice(0, 300));
     return res.status(err?.statusCode || 500).json({ ok: false, error: err instanceof Error ? err.message : 'حدث خطأ في النظام.' });
   }
 }
