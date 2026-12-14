@@ -83,10 +83,8 @@ export function requireSession(req: any) {
   const session = readSession(getBearer(req));
   if (!session) { const err: any = new Error('انتهت جلسة الحساب. يرجى تسجيل الدخول من جديد.'); err.statusCode = 401; throw err; }
 
-  // This deployment is dedicated to one owner. Background workers use a
-  // server-signed worker identity but retain the owner's userId.
-  const isBackgroundWorker = session.username?.trim().toLowerCase() === 'background-worker';
-  if (!isBackgroundWorker) assertPersonalOwner(session.username);
+  // There are no background-worker identities in local-only mode.
+  assertPersonalOwner(session.username, session.userId);
   return session;
 }
 
@@ -130,7 +128,7 @@ async function consumePersistentRateLimit(scope: string, identity: string, limit
   }
 }
 
-function isAiRateLimitExempt(session: { userId: string }): boolean {
+function isAiRateLimitExempt(session: { userId: string; username?: string }): boolean {
   const exemptId = (process.env.AI_RATE_LIMIT_EXEMPT_USER_ID || '').trim();
   return session.username?.trim().toLowerCase() === getPersonalOwnerUsername()
     || Boolean(exemptId && session.userId === exemptId);
