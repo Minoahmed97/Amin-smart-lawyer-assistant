@@ -263,51 +263,10 @@ function clearDraftJobPayload(userId: string | undefined, fingerprint: string, j
 }
 
 export async function enableCompletionPushNotifications(): Promise<'enabled' | 'denied' | 'unsupported' | 'failed'> {
-  try {
-    if (typeof window === 'undefined' || !('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) return 'unsupported';
-    // Fetch the public key from the backend so the browser and server always
-    // use the same VAPID configuration; the private key never leaves the server.
-    const keyResponse = await fetch('/api/gemini/jobs?action=push-public-key', {
-      method: 'GET',
-      headers: getRequestHeaders(),
-      cache: 'no-store',
-    });
-    if (!keyResponse.ok) {
-      const keyError = await keyResponse.json().catch(() => ({}));
-      console.warn('Completion push server configuration is unavailable:', keyResponse.status, keyError?.error || '');
-      return 'failed';
-    }
-    const keyData = await keyResponse.json().catch(() => ({}));
-    const publicKey = String(keyData?.publicKey || '').trim();
-    if (!publicKey) return 'failed';
-    const permission = Notification.permission;
-    if (permission !== 'granted') return permission === 'denied' ? 'denied' : 'failed';
-    await navigator.serviceWorker.register('/sw.js');
-    const readyRegistration = await navigator.serviceWorker.ready;
-    let subscription = await readyRegistration.pushManager.getSubscription();
-    if (!subscription) {
-      const padding = '='.repeat((4 - publicKey.length % 4) % 4);
-      const base64 = (publicKey + padding).replace(/-/g, '+').replace(/_/g, '/');
-      const raw = atob(base64);
-      const applicationServerKey = Uint8Array.from(raw, (character) => character.charCodeAt(0));
-      subscription = await readyRegistration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey });
-    }
-    const response = await fetch('/api/gemini/jobs', {
-      method: 'POST',
-      headers: getRequestHeaders(),
-      body: JSON.stringify({ action: 'subscribe-push', subscription: subscription.toJSON() }),
-    });
-    if (!response.ok) {
-      const subscriptionError = await response.json().catch(() => ({}));
-      console.warn('Could not save completion notification subscription:', response.status, subscriptionError?.error || '');
-      return 'failed';
-    }
-    return 'enabled';
-  } catch (error) {
-    // Notification permission or push setup must never block the requested legal task.
-    console.warn('Completion notifications are unavailable on this device/browser:', error);
-    return 'failed';
-  }
+  // Push subscriptions require a remote subscription store; local mode uses in-app status.
+  return typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'denied'
+    ? 'denied'
+    : 'unsupported';
 }
 
 function createOcrAbortError(): Error {
@@ -316,22 +275,8 @@ function createOcrAbortError(): Error {
   return error;
 }
 
-async function cancelServerOcrJob(jobId: string, headers: Record<string, string>): Promise<void> {
-  if (!jobId) return;
-  try {
-    await fetch('/api/gemini/jobs', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ action: 'cancel-ocr', jobId }),
-      signal: AbortSignal.timeout(8000),
-    });
-  } catch (error) {
-    console.warn('The OCR job cancellation request could not reach the server:', error);
-  }
-}
-
-export async function cancelSavedOcrTask(jobId: string): Promise<void> {
-  await cancelServerOcrJob(jobId, getRequestHeaders());
+export async function cancelSavedOcrTask(_jobId: string): Promise<void> {
+  // AbortController cancels the browser-owned request; no remote job exists.
 }
 
 async function requestSavedJob<T extends Record<string, any>>(
@@ -347,253 +292,140 @@ async function requestSavedJob<T extends Record<string, any>>(
 ): Promise<string> {
   const key = jobStorageKey(type, userId, storageScope);
   const jobId = resumeId || forcedJobId || makeJobId();
-  let jobPayload: T = payload;
-  const initialDraftFingerprint = type === 'counter-brief' ? String((jobPayload as any)._draftCaseFingerprint || '') : '';
-  const recoveryScopeKey = type === 'counter-brief' ? `${initialDraftFingerprint}_${jobId}` : undefined;
+  const initialDraftFingerprint = type === 'counter-brief' ? String((payload as any)._draftCaseFingerprint || '') : '';
+  const recoveryScopeKey = type === 'counter-brief' ? initialDraftFingerprint + '_' + jobId : undefined;
   const taskRecoveryScope = recoveryScopeKey || (type !== 'counter-brief' ? storageScope : undefined);
+  let jobPayload: T = payload;
   const hasProvidedPayload = Object.values(jobPayload).some((value) => value !== undefined && value !== null && String(value).length > 0);
-  const savedPayload = type === 'counter-brief' && recoveryScopeKey ? readDraftJobPayload(userId, initialDraftFingerprint, jobId) : readTaskPayload(type, userId, taskRecoveryScope);
+  const savedPayload = type === 'counter-brief' && recoveryScopeKey
+    ? readDraftJobPayload(userId, initialDraftFingerprint, jobId)
+    : readTaskPayload(type, userId, taskRecoveryScope);
   if (!hasProvidedPayload && savedPayload) jobPayload = savedPayload as T;
+  if (type === 'ocr' && jobPayload.storagePath && !jobPayload.base64Data && !jobPayload.images) {
+    const legacyError: any = new Error('هذه مهمة OCR قديمة كانت تعتمد على ملف مرفوع للخادم. أعد معالجة الملف الأصلي المحفوظ على الجهاز لإتمامها محلياً.');
+    legacyError.statusCode = 404;
+    throw legacyError;
+  }
   if (Object.values(jobPayload).some((value) => value !== undefined && value !== null && String(value).length > 0)) {
     saveTaskPayload(type, userId, jobPayload, taskRecoveryScope);
     if (type === 'counter-brief' && recoveryScopeKey) saveDraftJobPayload(userId, initialDraftFingerprint, jobId, jobPayload);
   }
-  let storage: Storage | null = null;
-  try {
-    if (typeof localStorage !== 'undefined') storage = localStorage;
-  } catch {
-    // IndexedDB in the upload component remains the durable source of the OCR job ID.
-  }
-  // A manual run always gets a new id. Reusing an old localStorage id is only
-  // allowed when the caller explicitly invokes one of the resume functions.
-  // Keep the newly generated id before POST so a lost response can be recovered
-  // idempotently without charging for a second generation.
+  try { localStorage.setItem(key, jobId); } catch {}
   if (type === 'counter-brief' && recoveryScopeKey) saveDraftJobReference(userId, jobId, initialDraftFingerprint);
-  const reportOcrStatus = async (status: 'queued' | 'processing' | 'completed' | 'failed') => {
-    try {
-      await lifecycle?.onStatus?.(status);
-    } catch (error) {
-      // A local UI/IndexedDB status write must not interrupt or duplicate a server OCR job.
-      console.warn('Could not persist the current OCR task status:', error);
-    }
-  };
-  try {
-    storage?.setItem(key, jobId);
-  } catch (error) {
-    console.warn('OCR job ID could not be mirrored to localStorage; the IndexedDB file record remains authoritative:', error);
-  }
-  const hasLocalJobReference = () => {
-    try { return storage?.getItem(key) === jobId; } catch { return false; }
-  };
   if (type === 'ocr' && storageScope && ocrMetadata && !resumeId) {
     upsertSavedOcrJob(storageScope, userId, {
-      jobId,
-      fileName: ocrMetadata.fileName,
-      mimeType: ocrMetadata.mimeType,
-      status: 'pending',
-      createdAt: new Date().toISOString(),
+      jobId, fileName: ocrMetadata.fileName, mimeType: ocrMetadata.mimeType,
+      status: 'pending', createdAt: new Date().toISOString(),
     });
   }
-  const clearJobReference = () => {
-    try { if (hasLocalJobReference()) storage?.removeItem(key); } catch {}
-    if (type === 'counter-brief' && recoveryScopeKey) clearSavedDraftJobReference(userId, recoveryScopeKey, jobId);
-    if (type === 'ocr' && storageScope) {
-      writeSavedOcrJobs(storageScope, userId, readSavedOcrJobs(storageScope, userId).filter((row) => row.jobId !== jobId));
-    }
+  const reportOcrStatus = async (status: 'queued' | 'processing' | 'completed' | 'failed') => {
+    try { await lifecycle?.onStatus?.(status); }
+    catch (error) { console.warn('Could not persist local OCR status:', error); }
   };
-
-  const headers = getRequestHeaders();
-  const cancelIfAborted = async () => {
-    if (type === 'ocr' && lifecycle?.signal?.aborted) {
-      await cancelServerOcrJob(jobId, headers);
-      clearJobReference();
-      throw createOcrAbortError();
+  const clearLocalReference = () => {
+    try { if (localStorage.getItem(key) === jobId) localStorage.removeItem(key); } catch {}
+    if (type === 'counter-brief' && recoveryScopeKey) {
+      clearDraftJobPayload(userId, initialDraftFingerprint, jobId);
+      clearSavedDraftJobReference(userId, initialDraftFingerprint, jobId);
     }
+    if (type === 'ocr' && storageScope) acknowledgeSavedOcrJob(storageScope, userId, jobId);
+    clearTaskRecovery(type, userId, taskRecoveryScope);
   };
-  let created = Boolean(resumeId);
-  if (!resumeId) {
-    // Retry transient create responses with the same ID; this is idempotent and cannot duplicate generation.
-    await cancelIfAborted();
-    let receivedHttpResponse = false;
-    let createData: any = null;
-    for (let attempt = 0; attempt < 4 && !created; attempt += 1) {
-      receivedHttpResponse = false;
-      try {
-        const createResponse = await fetch('/api/gemini/jobs', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            taskType: String(jobPayload._routeTaskType || type),
-            payload: jobPayload,
-            jobId,
-            deferQueue: type === 'ocr' && lifecycle?.deferQueue === true,
-          }),
-        });
-        receivedHttpResponse = true;
-        if (!createResponse.ok) {
-          const error = await createResponse.json().catch(() => ({}));
-          if ([408, 425, 429, 500, 502, 503, 504].includes(createResponse.status) && attempt < 3) {
-            await new Promise((resolve) => setTimeout(resolve, 700 * (attempt + 1)));
-            continue;
-          }
-          const failure: any = new Error(error?.error || `تعذر حفظ المهمة (${createResponse.status}).`);
-          failure.status = createResponse.status;
-          failure.statusCode = createResponse.status;
-          clearJobReference();
-          throw failure;
-        }
-        createData = await createResponse.json().catch(() => ({}));
-        created = true;
-      } catch (err: any) {
-        // A lost response may mean the server accepted the job, so keep the same ID and poll it.
-        if (receivedHttpResponse || (!hasLocalJobReference() && !forcedJobId)) throw err;
-        if (attempt < 3) {
-          await new Promise((resolve) => setTimeout(resolve, 700 * (attempt + 1)));
-          continue;
-        }
-      }
-    }
-    if (created && type === 'ocr') {
-      const initialStatus = String(createData?.status || 'queued');
-      const normalizedInitialStatus: 'queued' | 'processing' | 'completed' | 'failed' = initialStatus === 'running' ? 'processing'
-        : initialStatus === 'completed' ? 'completed'
-          : initialStatus === 'failed' ? 'failed'
-            : 'queued';
-      await reportOcrStatus(normalizedInitialStatus);
-    }
-  }
+  if (lifecycle?.signal?.aborted) throw createOcrAbortError();
 
-  await cancelIfAborted();
-  // Batch image uploads first create all server-side job records, then start the ordered queue.
-  if (type === 'ocr' && lifecycle?.enqueueOnly) return '';
-  let lastText = '';
-  let lastReportedOcrStatus = '';
-  let transientFailures = 0;
-  let consecutiveNotFound = 0;
-  let recoveryAttempted = false;
-  while (true) {
-    await cancelIfAborted();
-    try {
-      const response = await fetch(`/api/gemini/jobs?id=${encodeURIComponent(jobId)}`, {
-        method: 'GET',
-        headers,
-        cache: 'no-store',
-        ...(type === 'ocr' && lifecycle?.signal ? { signal: lifecycle.signal } : {}),
-      });
-      if (!response.ok) {
-        const error = await response.json().catch(() => ({}));
-        if (response.status === 404) consecutiveNotFound++;
-        else consecutiveNotFound = 0;
-        const failure: any = new Error(
-          error?.error || (response.status === 404
-            ? 'لم يتم العثور على المهمة المحفوظة لهذا الحساب.'
-            : `تعذر استرجاع حالة المهمة (${response.status}).`),
-        );
-        failure.statusCode = response.status;
-        throw failure;
-      }
+  const routeTaskType = String(jobPayload._routeTaskType || type);
+  const route = type === 'ocr' ? '/api/ocr' : '/api/gemini/' + (routeTaskType === 'reply' ? 'deconstruct' : routeTaskType);
+  const isOcr = type === 'ocr';
+  const partial = resumeId
+    ? (readTaskPartial(type, userId, taskRecoveryScope) || String(jobPayload._resumePartialText || ''))
+    : String(jobPayload._resumePartialText || '');
+  const requestPayload: Record<string, any> = {
+    ...jobPayload,
+    ...(isOcr ? {} : { stream: true }),
+    ...(partial ? { _resumePartialText: partial } : {}),
+  };
+  delete requestPayload._routeTaskType;
+  await reportOcrStatus('processing');
+  lifecycle?.onStage?.('drafting');
+
+  let fullText = '';
+  try {
+    const response = await fetch(route, {
+      method: 'POST',
+      headers: getRequestHeaders(),
+      body: JSON.stringify(requestPayload),
+      cache: 'no-store',
+      ...(lifecycle?.signal ? { signal: lifecycle.signal } : {}),
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      const failure: any = new Error(error?.error || ('تعذر تنفيذ المهمة محلياً (' + response.status + ').'));
+      failure.statusCode = response.status;
+      failure.status = response.status;
+      throw failure;
+    }
+    if (isOcr) {
       const data = await response.json();
-      transientFailures = 0;
-      consecutiveNotFound = 0;
-      if (lifecycle?.onStage && ['drafting', 'reviewing', 'completed', 'failed'].includes(String(data?.stage || ''))) lifecycle.onStage(data.stage);
-      if (type === 'ocr') {
-        const currentStatus = String(data?.status || '');
-        const normalizedStatus = currentStatus === 'completed' || currentStatus === 'failed'
-          ? currentStatus
-          : currentStatus === 'queued' || currentStatus === 'running' ? 'processing' : '';
-        if (normalizedStatus && normalizedStatus !== lastReportedOcrStatus) {
-          lastReportedOcrStatus = normalizedStatus;
-          await reportOcrStatus(normalizedStatus as 'processing' | 'completed' | 'failed');
+      fullText = String(data?.text || data?.result || '').trim();
+      if (!fullText) throw new Error('لم تُرجع خدمة OCR نصاً صالحاً.');
+      onChunk?.(fullText);
+      saveTaskPartial(type, userId, fullText, taskRecoveryScope);
+    } else {
+      if (!response.body) throw new Error('المتصفح لم يوفّر قناة استلام نتيجة المهمة.');
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
+      const isSse = contentType.includes('text/event-stream');
+      let buffer = '';
+      let streamError = '';
+      const consumeEvent = (raw: string) => {
+        const lines = raw.split(/\r?\n/);
+        const rawPayload = isSse
+          ? lines.filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trimStart()).join('\n').trim()
+          : raw.trim();
+        if (!rawPayload || rawPayload === '[DONE]') return;
+        let event: any;
+        try { event = JSON.parse(rawPayload); } catch { return; }
+        if (event.type === 'chunk' && typeof event.text === 'string' && event.text) {
+          fullText += event.text;
+          onChunk?.(event.text);
+          saveTaskPartial(type, userId, fullText, taskRecoveryScope);
+        } else if (event.type === 'error') {
+          streamError = String(event.error || 'فشلت المهمة.');
+        } else if (event.type === 'stage' && event.stage === 'reviewing') {
+          lifecycle?.onStage?.('reviewing');
         }
+      };
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const separator = isSse ? /\r?\n\r?\n/ : /\r?\n/;
+        const parts = buffer.split(separator);
+        buffer = parts.pop() || '';
+        for (const part of parts) consumeEvent(part);
+        if (streamError) break;
       }
-      const currentText = String(data?.partialResult || data?.result || '');
-      // Worker heartbeat updates updatedAt even when the model emits no text.
-      // Only newly generated text counts as actual generation progress.
-      if (currentText.length > lastText.length && currentText.startsWith(lastText)) {
-        const delta = currentText.slice(lastText.length);
-        if (delta && onChunk) onChunk(delta);
-        lastText = currentText;
-        saveTaskPartial(type, userId, lastText, taskRecoveryScope);
-      } else if (currentText && !lastText) {
-        if (onChunk) onChunk(currentText);
-        lastText = currentText;
-        saveTaskPartial(type, userId, lastText, taskRecoveryScope);
-      }
-
-      if (data.status === 'completed') {
-        const result = String(data.result || lastText);
-        if (type === 'ocr' && storageScope) updateSavedOcrJob(storageScope, userId, jobId, 'completed');
-        else if (hasLocalJobReference()) storage?.removeItem(key);
-        clearTaskRecovery(type, userId, taskRecoveryScope);
-        if (type === 'counter-brief' && recoveryScopeKey) {
-          clearDraftJobPayload(userId, initialDraftFingerprint, jobId);
-          clearSavedDraftJobReference(userId, initialDraftFingerprint, jobId);
-        }
-        return result;
-      }
-      if (data.status === 'failed') {
-        const failure: any = new Error(data.error || 'فشلت المهمة المحفوظة.');
-        failure.terminalJobError = true;
-        failure.jobId = jobId;
-        if (type === 'ocr' && storageScope) updateSavedOcrJob(storageScope, userId, jobId, 'failed', failure.message);
-        else clearJobReference();
-        if (type === 'counter-brief' && recoveryScopeKey) clearDraftJobPayload(userId, initialDraftFingerprint, jobId);
-        throw failure;
-      }
-    } catch (err: any) {
-      if (type === 'ocr' && lifecycle?.signal?.aborted) {
-        await cancelIfAborted();
-      }
-      const statusCode = Number(err?.statusCode);
-      if (statusCode === 404 && consecutiveNotFound >= 2 && ['counter-brief', 'deconstruct', 'qualify'].includes(type) &&
-          !recoveryAttempted && Object.values(jobPayload).some((value) => typeof value === 'string' && value.trim())) {
-        recoveryAttempted = true;
-        const restoreResponse = await fetch('/api/gemini/jobs', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ taskType: type, payload: { ...jobPayload, _resumePartialText: lastText || readTaskPartial(type, userId, taskRecoveryScope) }, jobId }),
-        }).catch(() => null);
-        if (restoreResponse?.ok) {
-          consecutiveNotFound = 0;
-          transientFailures = 0;
-          await new Promise((resolve) => setTimeout(resolve, 1000));
-          continue;
-        }
-        const restoreError = await restoreResponse?.json().catch(() => ({}));
-        const restoreStatus = Number(restoreResponse?.status || 0);
-        if (restoreStatus >= 400 && restoreStatus < 500 && restoreStatus !== 408 && restoreStatus !== 429) {
-          const failure: any = new Error(restoreError?.error || 'تعذر استعادة مهمة الصياغة بنفس معرّفها وبياناتها المحفوظة.');
-          failure.statusCode = restoreStatus;
-          failure.savedJobPending = true;
-          throw failure;
-        }
-        consecutiveNotFound = 0;
-        transientFailures = 0;
-        await new Promise((resolve) => setTimeout(resolve, 3000));
-        continue;
-      }
-      const permanentClientError = statusCode >= 400 && statusCode < 500 && statusCode !== 408 && statusCode !== 425 && statusCode !== 429 && statusCode !== 404;
-      if (err?.terminalJobError || permanentClientError || (statusCode === 404 && consecutiveNotFound >= 6)) {
-        if (statusCode === 404) {
-          err.message = 'لم يتم العثور على المهمة مؤقتًا في سجل الخادم بعد عدة محاولات. احتفظنا بمعرّفها والجزء المحفوظ؛ لم نبدأ توليدًا جديدًا ولم نحذف مرجع الاستعادة. أعد فتح التطبيق للمحاولة مرة أخرى.';
-          err.savedJobPending = true;
-        }
-        throw err;
-      }
-      transientFailures++;
-      if (transientFailures >= 8) {
-        // A temporary mobile-network outage is not a failed generation.
-        // Keep polling the same durable job; never discard its ID or restart Gemini.
-        transientFailures = 0;
-        await new Promise((resolve) => setTimeout(resolve, 5000));
-        continue;
-      }
+      buffer += decoder.decode();
+      if (buffer.trim()) consumeEvent(buffer);
+      if (streamError) throw new Error(streamError);
+      if (!fullText.trim()) throw new Error('لم تُنتج المهمة نتيجة نصية صالحة.');
     }
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+    clearLocalReference();
+    lifecycle?.onStage?.('completed');
+    if (isOcr) await reportOcrStatus('completed');
+    return fullText;
+  } catch (error: any) {
+    if (isOcr) await reportOcrStatus('failed');
+    if (lifecycle?.signal?.aborted) throw createOcrAbortError();
+    if (fullText) saveTaskPartial(type, userId, fullText, taskRecoveryScope);
+    if (type === 'ocr' && storageScope) updateSavedOcrJob(storageScope, userId, jobId, 'failed', String(error?.message || 'فشل OCR'));
+    if (error?.statusCode === 401 || error?.statusCode === 403) throw error;
+    const wrapped: any = error instanceof Error ? error : new Error(String(error || 'تعذر إكمال المهمة.'));
+    wrapped.jobId = jobId;
+    wrapped.savedJobPending = true;
+    throw wrapped;
   }
-  const failure: any = new Error('المهمة ما زالت قيد المعالجة. ارجع لاحقًا لاستعادة النتيجة المحفوظة دون بدء توليد جديد.');
-  failure.savedJobPending = true;
-  throw failure;
 }
 
 export async function resumeDraftCounterBrief(
@@ -636,39 +468,23 @@ export async function runSavedPdfOcrTask(
   requestedJobId?: string,
   lifecycle?: SavedOcrTaskLifecycle,
 ): Promise<{ text: string; jobId: string }> {
+  if (file.size > 20 * 1024 * 1024) {
+    throw new Error('حجم الملف يتجاوز حد المعالجة المحلية الآمنة (20 ميجابايت). قسّم الملف إلى أجزاء أصغر ثم أعد المحاولة.');
+  }
   const jobId = requestedJobId || makeJobId();
   if (lifecycle?.signal?.aborted) throw Object.assign(new Error('تم إلغاء معالجة الملف.'), { name: 'AbortError' });
-  const prepareResponse = await fetch('/api/gemini/jobs', {
-    method: 'POST',
-    headers: getRequestHeaders(),
-    body: JSON.stringify({ action: 'prepare-ocr-upload', jobId, fileName: file.name, mimeType: file.type || 'application/pdf', fileSize: file.size }),
-    ...(lifecycle?.signal ? { signal: lifecycle.signal } : {}),
-  });
-  const uploadInfo = await prepareResponse.json().catch(() => ({}));
-  if (!prepareResponse.ok || !uploadInfo?.signedUrl || !uploadInfo?.objectPath) {
-    throw new Error(uploadInfo?.error || `تعذر تجهيز رفع ملف PDF (${prepareResponse.status}).`);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + chunkSize, bytes.length)));
   }
-  if (lifecycle?.signal?.aborted) throw Object.assign(new Error('تم إلغاء معالجة الملف.'), { name: 'AbortError' });
-  const uploadResponse = await fetch(String(uploadInfo.signedUrl), {
-    method: 'PUT',
-    headers: { 'Content-Type': file.type || 'application/pdf', 'x-upsert': 'false' },
-    body: file,
-    ...(lifecycle?.signal ? { signal: lifecycle.signal } : {}),
-  });
-  if (!uploadResponse.ok) {
-    const detail = await uploadResponse.text().catch(() => '');
-    throw new Error(`تعذر رفع ملف PDF إلى التخزين (${uploadResponse.status})${detail ? `: ${detail.slice(0, 160)}` : ''}.`);
-  }
+  const base64Data = btoa(binary);
   const text = await requestSavedJob(
     'ocr',
-    { storagePath: String(uploadInfo.objectPath), mimeType: file.type || 'application/pdf', fileName: file.name, recoveryScope: sanitizeStoragePart(storageScope) },
-    undefined,
-    userId,
-    undefined,
-    storageScope,
-    { fileName: file.name, mimeType: file.type || 'application/pdf' },
-    jobId,
-    lifecycle,
+    { base64Data, mimeType: file.type || 'application/pdf', fileName: file.name, recoveryScope: sanitizeStoragePart(storageScope) },
+    undefined, userId, undefined, storageScope,
+    { fileName: file.name, mimeType: file.type || 'application/pdf' }, jobId, lifecycle,
   );
   return { text, jobId };
 }
