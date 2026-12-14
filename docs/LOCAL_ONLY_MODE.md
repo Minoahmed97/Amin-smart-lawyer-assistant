@@ -19,7 +19,7 @@
 
 - `GEMINI_API_KEYS`: قائمة مفاتيح بصيغة JSON array أو مفصولة بفواصل/أسطر.
 - أو `GEMINI_API_KEY`، مع مفاتيح إضافية اختيارية `GEMINI_API_KEY_1` إلى `GEMINI_API_KEY_40` أو `GEMINI_KEY_1` إلى `GEMINI_KEY_40`.
-- مفاتيح OCR المخصصة اختيارية عبر `GEMINI_OCR_API_KEYS` أو `GEMINI_OCR_API_KEY` أو `GEMINI_OCR_API_KEY_1` وما بعدها. عند غيابها يستخدم OCR مفاتيح Gemini العامة.
+- مفاتيح OCR المخصصة اختيارية عبر `GEMINI_OCR_API_KEYS` أو `GEMINI_OCR_API_KEY` أو `GEMINI_OCR_API_KEY_1` إلى `GEMINI_OCR_API_KEY_40`. عند غيابها يستخدم OCR مفاتيح Gemini العامة.
 - احتياطي Groq اختياري عبر `GROQ_API_KEY` و`OCR_GROQ_ENABLED=true` و`OCR_GROQ_MODEL`.
 
 إضافة المفاتيح أو حذفها من داخل الموقع متوقفة؛ غيّرها من إعدادات بيئة الخادم ثم أعد النشر.
