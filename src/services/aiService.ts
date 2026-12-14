@@ -446,12 +446,16 @@ async function requestSavedJob<T extends Record<string, any>>(
   } catch (error: any) {
     if (isOcr) await reportOcrStatus('failed');
     if (lifecycle?.signal?.aborted) throw createOcrAbortError();
-    if (fullText) saveTaskPartial(type, userId, fullText, taskRecoveryScope);
+    let checkpointSaved = true;
+    if (fullText) {
+      try { saveTaskPartial(type, userId, fullText, taskRecoveryScope); }
+      catch (storageError) { checkpointSaved = false; error = storageError; }
+    }
     if (type === 'ocr' && storageScope) updateSavedOcrJob(storageScope, userId, jobId, 'failed', String(error?.message || 'فشل OCR'));
     if (error?.statusCode === 401 || error?.statusCode === 403) throw error;
     const wrapped: any = error instanceof Error ? error : new Error(String(error || 'تعذر إكمال المهمة.'));
     wrapped.jobId = jobId;
-    wrapped.savedJobPending = true;
+    wrapped.savedJobPending = checkpointSaved;
     throw wrapped;
   }
 }
