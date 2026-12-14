@@ -871,7 +871,7 @@ Gemini delete button                              </div>
                             <span>لا توجد مفاتيح مسجلة حالياً</span>
                           </div>
                           <p className="text-slate-400 text-[11px] leading-relaxed">
-                            أضف هنا مفاتيح الذكاء الاصطناعي الخاصة بأدوات الصياغة والتفنيد والتكييف والنزاعات. مفاتيح الصور والمستندات لها مجموعة مستقلة أدناه.
+                            أضف المفاتيح من متغيرات بيئة Vercel؛ لا يمكن حفظها أو حذفها من داخل هذه اللوحة.
                           </p>
                         </div>
                       )}
@@ -925,7 +925,7 @@ OCR save button                    </div>
                   </div>
 
                   <div className="space-y-2">
-                    <h5 className="text-xs font-bold text-slate-200 flex items-center gap-1.5"><ShieldCheck className="w-4 h-4 text-cyan-300" />مفاتيح OCR المحفوظة ({ocrKeyStatusData.totalCount})</h5>
+                    <h5 className="text-xs font-bold text-slate-200 flex items-center gap-1.5"><ShieldCheck className="w-4 h-4 text-cyan-300" />مفاتيح OCR المضبوطة في بيئة الخادم ({ocrKeyStatusData.totalCount})</h5>
                     {ocrKeyStatusData.keys.length ? ocrKeyStatusData.keys.map((key) => (
                       <div key={key.id} className="p-3 rounded-xl border border-slate-700 bg-slate-900/80 flex items-center justify-between gap-3 text-xs">
                         <div className="min-w-0">
@@ -939,7 +939,7 @@ OCR delete button                        </div>
                     )) : (
                       <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-300">
                         <div className="font-bold text-amber-300 flex items-center gap-1.5"><AlertTriangle className="w-4 h-4" />لا توجد مفاتيح OCR محفوظة</div>
-                        <p className="mt-1 text-slate-400 leading-relaxed">لن تبدأ معالجة الصور وملفات PDF قبل نجاح فحص الجاهزية. أضف مفاتيح في هذه المجموعة؛ المفاتيح العامة لن تُستخدم احتياطياً.</p>
+                        <p className="mt-1 text-slate-400 leading-relaxed">لن تبدأ معالجة الصور وملفات PDF قبل نجاح فحص الجاهزية. أضف مفاتيح OCR في متغيرات بيئة Vercel؛ المفاتيح العامة تُستخدم تلقائياً عند عدم ضبط مفاتيح OCR مخصصة.</p>
                       </div>
                     )}
                   </div>
