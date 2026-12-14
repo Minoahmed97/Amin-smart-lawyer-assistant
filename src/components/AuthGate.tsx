@@ -42,7 +42,7 @@ export const AuthGate: React.FC<Props> = ({ onAuthenticated }) => {
           return;
         }
 
-        // A saved token is only a short-lived active session. If the server
+        // A saved token is a stateless signed owner session. If the server
         // cannot validate it after the retry window, require a fresh login.
         attempts += 1;
         if (attempts < 4) {
