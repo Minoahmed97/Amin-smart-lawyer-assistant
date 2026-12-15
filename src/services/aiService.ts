@@ -396,9 +396,9 @@ async function requestSavedJob<T extends Record<string, any>>(
           let streamError = '';
           let streamDone = false;
           const consumeEvent = (raw: string) => {
-            const lines = raw.split(/\\r?\\n/);
+            const lines = raw.split(/\r?\n/);
             const rawPayload = isSse
-              ? lines.filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trimStart()).join('\\n').trim()
+              ? lines.filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trimStart()).join('\n').trim()
               : raw.trim();
             if (!rawPayload || rawPayload === '[DONE]') return;
             let event: any;
@@ -424,7 +424,7 @@ async function requestSavedJob<T extends Record<string, any>>(
             const { value, done } = await reader.read();
             if (done) break;
             buffer += decoder.decode(value, { stream: true });
-            const separator = isSse ? /\\r?\\n\\r?\\n/ : /\\r?\\n/;
+            const separator = isSse ? /\r?\n\r?\n/ : /\r?\n/;
             const parts = buffer.split(separator);
             buffer = parts.pop() || '';
             for (const part of parts) consumeEvent(part);
