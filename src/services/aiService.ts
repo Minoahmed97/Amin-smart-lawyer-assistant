@@ -362,70 +362,97 @@ async function requestSavedJob<T extends Record<string, any>>(
 
   let fullText = '';
   try {
-    const response = await fetch(route, {
-      method: 'POST',
-      headers: getRequestHeaders(),
-      body: JSON.stringify(requestPayload),
-      cache: 'no-store',
-      ...(lifecycle?.signal ? { signal: lifecycle.signal } : {}),
-    });
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      const failure: any = new Error(error?.error || ('تعذر تنفيذ المهمة محلياً (' + response.status + ').'));
-      failure.statusCode = response.status;
-      failure.status = response.status;
-      throw failure;
-    }
-    if (isOcr) {
-      const data = await response.json();
-      fullText = String(data?.text || data?.result || '').trim();
-      if (!fullText) throw new Error('لم تُرجع خدمة OCR نصاً صالحاً.');
-      onChunk?.(fullText);
-      saveTaskPartial(type, userId, fullText, taskRecoveryScope);
-    } else {
-      if (!response.body) throw new Error('المتصفح لم يوفّر قناة استلام نتيجة المهمة.');
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      const contentType = (response.headers.get('content-type') || '').toLowerCase();
-      const isSse = contentType.includes('text/event-stream');
-      let buffer = '';
-      let streamError = '';
-      const consumeEvent = (raw: string) => {
-        const lines = raw.split(/\r?\n/);
-        const rawPayload = isSse
-          ? lines.filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trimStart()).join('\n').trim()
-          : raw.trim();
-        if (!rawPayload || rawPayload === '[DONE]') return;
-        let event: any;
-        try { event = JSON.parse(rawPayload); } catch { return; }
-        if (event.type === 'checkpoint' && typeof event.text === 'string' && event.text) {
-          fullText = event.text;
-          saveTaskPartial(type, userId, fullText, taskRecoveryScope);
-          if (typeof event.stage === 'string') saveTaskStage(type, userId, event.stage, taskRecoveryScope);
-        } else if (event.type === 'chunk' && typeof event.text === 'string' && event.text) {
-          fullText = event.text;
-          onChunk?.(event.text);
-          saveTaskPartial(type, userId, fullText, taskRecoveryScope);
-        } else if (event.type === 'error') {
-          streamError = String(event.error || 'فشلت المهمة.');
-        } else if (event.type === 'stage' && event.stage === 'reviewing') {
-          lifecycle?.onStage?.('reviewing');
+    let autoResumeCount = 0;
+    let requestCompleted = false;
+    while (!requestCompleted) {
+      try {
+        const response = await fetch(route, {
+          method: 'POST',
+          headers: getRequestHeaders(),
+          body: JSON.stringify(requestPayload),
+          cache: 'no-store',
+          ...(lifecycle?.signal ? { signal: lifecycle.signal } : {}),
+        });
+        if (!response.ok) {
+          const error = await response.json().catch(() => ({}));
+          const failure: any = new Error(error?.error || ('تعذر تنفيذ المهمة محلياً (' + response.status + ').'));
+          failure.statusCode = response.status;
+          failure.status = response.status;
+          throw failure;
         }
-      };
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const separator = isSse ? /\r?\n\r?\n/ : /\r?\n/;
-        const parts = buffer.split(separator);
-        buffer = parts.pop() || '';
-        for (const part of parts) consumeEvent(part);
-        if (streamError) break;
+        if (isOcr) {
+          const data = await response.json();
+          fullText = String(data?.text || data?.result || '').trim();
+          if (!fullText) throw new Error('لم تُرجع خدمة OCR نصاً صالحاً.');
+          onChunk?.(fullText);
+          saveTaskPartial(type, userId, fullText, taskRecoveryScope);
+        } else {
+          if (!response.body) throw new Error('المتصفح لم يوفّر قناة استلام نتيجة المهمة.');
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          const contentType = (response.headers.get('content-type') || '').toLowerCase();
+          const isSse = contentType.includes('text/event-stream');
+          let buffer = '';
+          let streamError = '';
+          const consumeEvent = (raw: string) => {
+            const lines = raw.split(/\\r?\\n/);
+            const rawPayload = isSse
+              ? lines.filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trimStart()).join('\\n').trim()
+              : raw.trim();
+            if (!rawPayload || rawPayload === '[DONE]') return;
+            let event: any;
+            try { event = JSON.parse(rawPayload); } catch { return; }
+            if (event.type === 'checkpoint' && typeof event.text === 'string' && event.text) {
+              fullText = event.text;
+              saveTaskPartial(type, userId, fullText, taskRecoveryScope);
+              if (typeof event.stage === 'string') saveTaskStage(type, userId, event.stage, taskRecoveryScope);
+            } else if (event.type === 'chunk' && typeof event.text === 'string' && event.text) {
+              fullText = event.text;
+              onChunk?.(event.text);
+              saveTaskPartial(type, userId, fullText, taskRecoveryScope);
+            } else if (event.type === 'error') {
+              streamError = String(event.error || 'فشلت المهمة.');
+            } else if (event.type === 'stage' && event.stage === 'reviewing') {
+              lifecycle?.onStage?.('reviewing');
+              saveTaskStage(type, userId, 'reviewing', taskRecoveryScope);
+            }
+          };
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const separator = isSse ? /\\r?\\n\\r?\\n/ : /\\r?\\n/;
+            const parts = buffer.split(separator);
+            buffer = parts.pop() || '';
+            for (const part of parts) consumeEvent(part);
+            if (streamError) break;
+          }
+          buffer += decoder.decode();
+          if (buffer.trim()) consumeEvent(buffer);
+          if (streamError) throw new Error(streamError);
+          if (!fullText.trim()) throw new Error('لم تُنتج المهمة نتيجة نصية صالحة.');
+        }
+        requestCompleted = true;
+      } catch (attemptError: any) {
+        const attemptMessage = String(attemptError?.message || attemptError || '');
+        const attemptStatus = Number(attemptError?.statusCode || attemptError?.status);
+        const resumableFailure = attemptError instanceof TypeError ||
+          attemptStatus === 502 || attemptStatus === 503 || attemptStatus === 504 ||
+          /failed to fetch|networkerror|network error|load failed|fetch failed|connection reset|socket hang up|econnreset|انتهى الوقت المتاح|لم تكتمل الإجابة|high demand|service unavailable|temporarily unavailable/i.test(attemptMessage);
+        const canResume = !isOcr && type === 'counter-brief' && Boolean(fullText.trim()) &&
+          resumableFailure && autoResumeCount < 3 && !lifecycle?.signal?.aborted;
+        if (!canResume) throw attemptError;
+
+        autoResumeCount += 1;
+        requestPayload._resumePartialText = fullText;
+        requestPayload._resumeStage = readTaskStage(type, userId, taskRecoveryScope) || 'drafting';
+        console.warn('[AI task] automatically resuming saved drafting checkpoint', {
+          attempt: autoResumeCount,
+          partialCharacters: fullText.length,
+          stage: requestPayload._resumeStage,
+          status: attemptStatus || 'network',
+        });
       }
-      buffer += decoder.decode();
-      if (buffer.trim()) consumeEvent(buffer);
-      if (streamError) throw new Error(streamError);
-      if (!fullText.trim()) throw new Error('لم تُنتج المهمة نتيجة نصية صالحة.');
     }
     clearLocalReference();
     lifecycle?.onStage?.('completed');
