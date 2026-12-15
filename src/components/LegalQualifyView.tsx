@@ -97,7 +97,7 @@ export const LegalQualifyView: React.FC<LegalQualifyViewProps> = ({
   }, [clientGoals]);
 
   useEffect(() => {
-    if (clearPersistenceRef.current) persistentStorage.removeItem('judicial_qualify_result'); else persistentStorage.setItem('judicial_qualify_result', qualificationResult);
+    if (clearPersistenceRef.current) persistentStorage.removeItem('judicial_qualify_result'); else if (qualificationResult.trim()) persistentStorage.setItem('judicial_qualify_result', qualificationResult);
   }, [qualificationResult]);
 
   // Keep completed qualification reports recoverable even when localStorage
@@ -194,6 +194,7 @@ export const LegalQualifyView: React.FC<LegalQualifyViewProps> = ({
     const operationId = ++resultOperationRef.current;
     setIsLoading(true);
     setQualifyError('');
+    persistentStorage.removeItem('judicial_qualify_result');
     setQualificationResult('');
     try {
       const result = await qualifyLegalCase(disputeDetails, clientGoals, (chunk) => {
