@@ -40,10 +40,18 @@ export async function reviewLegalDocument(
   connection: ReviewConnection = {},
   vaultContext = '',
   workerDeadlineAt?: number,
+  resumeState: {
+    reviewedChunks?: string[];
+    nextIndex?: number;
+    onCheckpoint?: (state: { reviewedChunks: string[]; nextIndex: number }) => void;
+  } = {},
 ): Promise<{ document: string }> {
   const hasLawyerReference = vaultContext.includes('[النموذج المرجعي المختار') && vaultContext.includes('[بصمة أسلوب المحامي — مرجع فعلي');
   const chunks = splitReviewDocument(documentText);
-  const reviewedChunks: string[] = [];
+  const reviewedChunks: string[] = Array.isArray(resumeState.reviewedChunks)
+    ? resumeState.reviewedChunks.filter((item): item is string => typeof item === 'string')
+    : [];
+  const startIndex = Math.max(0, Math.min(chunks.length, Math.floor(Number(resumeState.nextIndex || reviewedChunks.length))));
   const startedAt = Date.now();
   const sharedWorkerDeadline = Number(workerDeadlineAt || 0);
   const reviewDeadlineAt = Number.isFinite(sharedWorkerDeadline) && sharedWorkerDeadline > startedAt
@@ -59,7 +67,7 @@ export async function reviewLegalDocument(
     segmentLimit: 14000,
   });
 
-  for (let index = 0; index < chunks.length; index += 1) {
+  for (let index = startIndex; index < chunks.length; index += 1) {
     const segment = chunks[index];
     if (Date.now() >= reviewDeadlineAt) throw new Error('انتهت مهلة المراجعة الآمنة؛ احتُفظ بالمسودة الأولى كاملة ولم تُعتمد مراجعة جزئية.');
     const reviewPrompt = 'مهمة مراجعة وتدقيق فقط — الجزء ' + (index + 1) + ' من ' + chunks.length + ' من مستند قضائي واحد.\n' +
@@ -85,6 +93,7 @@ export async function reviewLegalDocument(
       throw new Error('لم تكتمل مراجعة الجزء ' + (index + 1) + ' من ' + chunks.length + '؛ احتُفظ بالمسودة الأولى ولم تُعتمد نتيجة ناقصة.');
     }
     reviewedChunks.push(reviewedText);
+    resumeState.onCheckpoint?.({ reviewedChunks: [...reviewedChunks], nextIndex: index + 1 });
     console.info('[legal-review] segment completed', {
       segment: index + 1,
       total: chunks.length,
