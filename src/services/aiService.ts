@@ -360,7 +360,9 @@ async function requestSavedJob<T extends Record<string, any>>(
   await reportOcrStatus('processing');
   lifecycle?.onStage?.('drafting');
 
-  let fullText = '';
+  // A resumed request already has a valid local checkpoint. Keep it as the
+  // working result so an early disconnect cannot make the saved draft appear empty.
+  let fullText = partial;
   try {
     let autoResumeCount = 0;
     let requestCompleted = false;
@@ -472,7 +474,7 @@ async function requestSavedJob<T extends Record<string, any>>(
     }
     if (type === 'ocr' && storageScope) updateSavedOcrJob(storageScope, userId, jobId, 'failed', String(error?.message || 'فشل OCR'));
     if (error?.statusCode === 401 || error?.statusCode === 403) throw error;
-    const networkFailure = error instanceof TypeError || /failed to fetch|networkerror|network error|load failed|fetch failed|connection reset|socket hang up|econnreset/i.test(String(error?.message || error || ''));
+    const networkFailure = error instanceof TypeError || /failed to fetch|networkerror|network error|load failed|fetch failed|connection reset|socket hang up|econnreset|this operation was aborted|operation was aborted|aborted/i.test(String(error?.message || error || ''));
     const wrapped: any = networkFailure
       ? new Error(fullText
         ? 'انقطع الاتصال بالخادم أثناء التنفيذ. تم حفظ الجزء المنجز محلياً ويمكن استكمال المهمة دون فقده.'
