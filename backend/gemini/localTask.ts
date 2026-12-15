@@ -35,6 +35,9 @@ export default async function handler(req: any, res: any) {
   if (!taskHandler) return res.status(400).json({ error: 'نوع المهمة المحلية غير مدعوم.' });
   await requireActiveSession(req);
   const resumeAtReview = body._resumeStage === 'reviewing' && ['counter-brief', 'deconstruct'].includes(taskType);
+  const taskDeadlineAt = Date.now() + 280000;
+  // Keep the whole browser-owned request below Vercel's 300s function ceiling.
+  // Drafting receives up to 190s; the legal review stage retains a separate 90s budget.
 
   res.statusCode = 200;
   res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
@@ -102,7 +105,7 @@ export default async function handler(req: any, res: any) {
         body: {
           ...body,
           stream: true,
-          _workerDeadlineAt: Date.now() + 240000,
+          _workerDeadlineAt: taskDeadlineAt,
           _onGeminiConnection: (key: string, model: string) => {
             if (key && model) lastGeminiConnection = { key, model };
           },
@@ -131,7 +134,7 @@ export default async function handler(req: any, res: any) {
         sendEvent({ type: 'stage', stage: 'reviewing' });
         const vaultContext = String(body.vaultContext || '');
         const hasLawyerReference = vaultContext.includes('[النموذج المرجعي المختار') && vaultContext.includes('[بصمة أسلوب المحامي — مرجع فعلي');
-        const review = await reviewLegalDocument(proposedDocument, lastGeminiConnection || undefined, hasLawyerReference ? vaultContext : '', Date.now() + 130000);
+        const review = await reviewLegalDocument(proposedDocument, lastGeminiConnection || undefined, hasLawyerReference ? vaultContext : '', Math.min(Date.now() + 90000, taskDeadlineAt - 10000));
         const reviewedDocument = String(review?.document || '').trim();
         if (!reviewedDocument) throw new Error('لم تُرجع مراجعة المستند نصاً صالحاً؛ احتُفظ بالمسودة محلياً ولم يُعتمد مستند غير مكتمل.');
         const strategy = rawText.match(/\[\[AMIN_STRATEGY\]\][\s\S]*?\[\[\/AMIN_STRATEGY\]\]/)?.[0] || '';

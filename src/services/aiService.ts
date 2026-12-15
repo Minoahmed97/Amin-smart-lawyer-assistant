@@ -441,7 +441,13 @@ async function requestSavedJob<T extends Record<string, any>>(
     }
     if (type === 'ocr' && storageScope) updateSavedOcrJob(storageScope, userId, jobId, 'failed', String(error?.message || 'فشل OCR'));
     if (error?.statusCode === 401 || error?.statusCode === 403) throw error;
-    const wrapped: any = error instanceof Error ? error : new Error(String(error || 'تعذر إكمال المهمة.'));
+    const networkFailure = error instanceof TypeError || /failed to fetch|networkerror|network error|load failed|fetch failed|connection reset|socket hang up|econnreset/i.test(String(error?.message || error || ''));
+    const wrapped: any = networkFailure
+      ? new Error(fullText
+        ? 'انقطع الاتصال بالخادم أثناء التنفيذ. تم حفظ الجزء المنجز محلياً ويمكن استكمال المهمة دون فقده.'
+        : 'تعذر استمرار الاتصال بالخادم أثناء تنفيذ المهمة. لم تُحذف المدخلات المحفوظة محلياً؛ أعد المحاولة بعد استقرار الاتصال.')
+      : (error instanceof Error ? error : new Error(String(error || 'تعذر إكمال المهمة.')));
+    if (networkFailure) wrapped.cause = error;
     wrapped.jobId = jobId;
     wrapped.savedJobPending = checkpointSaved;
     throw wrapped;
