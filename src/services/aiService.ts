@@ -397,6 +397,7 @@ async function requestSavedJob<T extends Record<string, any>>(
           let buffer = '';
           let streamError = '';
           let streamDone = false;
+          let finalReviewedDocumentReceived = false;
           let reviewRequiredText = '';
           const consumeEvent = (raw: string) => {
             const lines = raw.split(/\r?\n/);
@@ -414,6 +415,12 @@ async function requestSavedJob<T extends Record<string, any>>(
               fullText = event.text;
               onChunk?.(event.text);
               saveTaskPartial(type, userId, fullText, taskRecoveryScope);
+              // localTask emits a result chunk only after the legal review has completed.
+              // If the transport closes after that complete document but before the
+              // trailing `done` event, do not misreport a successful drafting run as failed.
+              if (type === 'counter-brief' && event.text.includes('[[AMIN_DOCUMENT]]') && event.text.includes('[[/AMIN_DOCUMENT]]')) {
+                finalReviewedDocumentReceived = true;
+              }
             } else if (event.type === 'review-required' && typeof event.text === 'string' && event.text) {
               reviewRequiredText = event.text;
               fullText = event.text;
@@ -442,7 +449,9 @@ async function requestSavedJob<T extends Record<string, any>>(
           buffer += decoder.decode();
           if (buffer.trim()) consumeEvent(buffer);
           if (streamError) throw new Error(streamError);
-          if (!streamDone) throw new Error('انقطع اتصال المهمة قبل وصول إشارة الاكتمال؛ ستُستكمل من آخر نقطة محفوظة.');
+          if (!streamDone && !(type === 'counter-brief' && finalReviewedDocumentReceived)) {
+            throw new Error('انقطع اتصال المهمة قبل وصول إشارة الاكتمال؛ ستُستكمل من آخر نقطة محفوظة.');
+          }
           if (reviewRequiredText) {
             requestPayload._resumePartialText = reviewRequiredText;
             requestPayload._resumeStage = 'reviewing';
@@ -498,7 +507,7 @@ async function requestSavedJob<T extends Record<string, any>>(
     }
     if (type === 'ocr' && storageScope) updateSavedOcrJob(storageScope, userId, jobId, 'failed', String(error?.message || 'فشل OCR'));
     if (error?.statusCode === 401 || error?.statusCode === 403) throw error;
-    const networkFailure = error instanceof TypeError || /failed to fetch|networkerror|network error|load failed|fetch failed|connection reset|socket hang up|econnreset|this operation was aborted|operation was aborted|aborted/i.test(String(error?.message || error || ''));
+    const networkFailure = error instanceof TypeError || /failed to fetch|networkerror|network error|load failed|fetch failed|connection reset|socket hang up|econnreset|this operation was aborted|operation was aborted|aborted|تعذر استمرار الاتصال|انقطع الاتصال|انقطاع الاتصال|تعذر استمرار الاتصال بالخادم/i.test(String(error?.message || error || ''));
     const wrapped: any = networkFailure
       ? new Error(fullText
         ? 'انقطع الاتصال بالخادم أثناء التنفيذ. تم حفظ الجزء المنجز محلياً ويمكن استكمال المهمة دون فقده.'
