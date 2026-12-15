@@ -3,6 +3,85 @@ const memoryCache = new Map<string, string>();
 const localStorageFallbackKeys = new Set<string>();
 const FALLBACK_MARKER_PREFIX = '__judicial_persistent_fallback__:';
 
+const DURABLE_RESULT_DB = 'amin-local-result-cache';
+const DURABLE_RESULT_STORE = 'results';
+const DURABLE_RESULT_TOMBSTONE = '__amin_durable_result_cleared__:';
+let durableResultDbPromise: Promise<IDBDatabase | null> | null = null;
+
+function isDurableResultKey(key: string): boolean {
+  return key === 'judicial_deconstruct_result' ||
+    key === 'judicial_reply_result' ||
+    key === 'judicial_qualify_result' ||
+    key.startsWith('judicial_deconstruct_result_') ||
+    key.startsWith('judicial_reply_result_') ||
+    key.startsWith('amin_judicial_draft_result_user_') ||
+    (key.startsWith('amin_smart_document_editor_') && key.endsWith('_gemini_result')) ||
+    key.startsWith('amin_legal_followup_');
+}
+
+function openDurableResultDb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  if (!durableResultDbPromise) {
+    durableResultDbPromise = new Promise((resolve) => {
+      try {
+        const request = indexedDB.open(DURABLE_RESULT_DB, 1);
+        request.onupgradeneeded = () => {
+          const database = request.result;
+          if (!database.objectStoreNames.contains(DURABLE_RESULT_STORE)) {
+            database.createObjectStore(DURABLE_RESULT_STORE, { keyPath: 'key' });
+          }
+        };
+        request.onsuccess = () => {
+          const database = request.result;
+          database.onversionchange = () => database.close();
+          resolve(database);
+        };
+        request.onerror = () => resolve(null);
+        request.onblocked = () => resolve(null);
+      } catch { resolve(null); }
+    });
+  }
+  return durableResultDbPromise;
+}
+
+function writeDurableResult(key: string, value: string): Promise<void> {
+  return openDurableResultDb().then((database) => new Promise<void>((resolve, reject) => {
+    if (!database) { resolve(); return; }
+    try {
+      const transaction = database.transaction(DURABLE_RESULT_STORE, 'readwrite');
+      const store = transaction.objectStore(DURABLE_RESULT_STORE);
+      if (value) store.put({ key, value, updatedAt: Date.now() });
+      else store.delete(key);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () => reject(transaction.error);
+    } catch (error) { reject(error); }
+  }));
+}
+
+function readDurableResult(key: string): Promise<string | null> {
+  return openDurableResultDb().then((database) => new Promise<string | null>((resolve) => {
+    if (!database) { resolve(null); return; }
+    try {
+      const request = database.transaction(DURABLE_RESULT_STORE, 'readonly').objectStore(DURABLE_RESULT_STORE).get(key);
+      request.onsuccess = () => {
+        const value = request.result?.value;
+        resolve(typeof value === 'string' ? value : null);
+      };
+      request.onerror = () => resolve(null);
+    } catch { resolve(null); }
+  }));
+}
+
+function hasDurableResultTombstone(key: string): boolean {
+  const marker = DURABLE_RESULT_TOMBSTONE + key;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage.getItem(marker) === '1') return true;
+    if (typeof window !== 'undefined' && window.sessionStorage.getItem(marker) === '1') return true;
+  } catch {}
+  return false;
+}
+
 export const persistentStorage = {
   getItem(key: string, defaultValue: string = ''): string {
     if (localStorageFallbackKeys.has(key) && memoryCache.has(key)) {
@@ -59,6 +138,14 @@ export const persistentStorage = {
   setItem(key: string, rawValue: string): void {
     const value = rawValue === undefined || rawValue === null ? '' : String(rawValue);
     const fallbackMarker = `${FALLBACK_MARKER_PREFIX}${key}`;
+    if (isDurableResultKey(key)) {
+      try {
+        const marker = DURABLE_RESULT_TOMBSTONE + key;
+        window.localStorage.removeItem(marker);
+        window.sessionStorage.removeItem(marker);
+      } catch {}
+      void writeDurableResult(key, value).catch((error) => console.warn('Durable local result backup failed:', error));
+    }
     memoryCache.set(key, value);
 
     let localStorageSaved = false;
@@ -112,6 +199,16 @@ export const persistentStorage = {
     }
   },
 
+  async getItemAsync(key: string, defaultValue: string = ''): Promise<string> {
+    const current = this.getItem(key, '');
+    if (current) return current;
+    if (!isDurableResultKey(key) || hasDurableResultTombstone(key)) return defaultValue;
+    const saved = await readDurableResult(key);
+    if (saved === null || !saved) return defaultValue;
+    this.setItem(key, saved);
+    return saved;
+  },
+
   getJSON<T>(key: string, defaultValue: T | null = null): T | null {
     const raw = this.getItem(key, '');
     if (!raw) return defaultValue;
@@ -132,6 +229,14 @@ export const persistentStorage = {
   },
 
   removeItem(key: string): void {
+    if (isDurableResultKey(key)) {
+      try {
+        const marker = DURABLE_RESULT_TOMBSTONE + key;
+        window.localStorage.setItem(marker, '1');
+        window.sessionStorage.setItem(marker, '1');
+      } catch {}
+      void writeDurableResult(key, '').catch((error) => console.warn('Durable local result cleanup failed:', error));
+    }
     memoryCache.delete(key);
     localStorageFallbackKeys.delete(key);
     const fallbackMarker = `${FALLBACK_MARKER_PREFIX}${key}`;
