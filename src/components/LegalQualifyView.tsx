@@ -100,6 +100,17 @@ export const LegalQualifyView: React.FC<LegalQualifyViewProps> = ({
     if (clearPersistenceRef.current) persistentStorage.removeItem('judicial_qualify_result'); else persistentStorage.setItem('judicial_qualify_result', qualificationResult);
   }, [qualificationResult]);
 
+  // Keep completed qualification reports recoverable even when localStorage
+  // reaches its browser quota.
+  useEffect(() => {
+    let active = true;
+    if (qualificationResult.trim()) return () => { active = false; };
+    void persistentStorage.getItemAsync('judicial_qualify_result', '').then((saved) => {
+      if (active && saved.trim()) setQualificationResult((current) => current.trim() ? current : saved);
+    });
+    return () => { active = false; };
+  }, [userId]);
+
   useEffect(() => {
     if (clearPersistenceRef.current) persistentStorage.removeItem('judicial_qualify_docname'); else persistentStorage.setItem('judicial_qualify_docname', uploadedDocName);
   }, [uploadedDocName]);
