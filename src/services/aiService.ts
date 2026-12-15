@@ -394,6 +394,7 @@ async function requestSavedJob<T extends Record<string, any>>(
           const isSse = contentType.includes('text/event-stream');
           let buffer = '';
           let streamError = '';
+          let streamDone = false;
           const consumeEvent = (raw: string) => {
             const lines = raw.split(/\\r?\\n/);
             const rawPayload = isSse
@@ -412,6 +413,8 @@ async function requestSavedJob<T extends Record<string, any>>(
               saveTaskPartial(type, userId, fullText, taskRecoveryScope);
             } else if (event.type === 'error') {
               streamError = String(event.error || 'فشلت المهمة.');
+            } else if (event.type === 'done') {
+              streamDone = true;
             } else if (event.type === 'stage' && event.stage === 'reviewing') {
               lifecycle?.onStage?.('reviewing');
               saveTaskStage(type, userId, 'reviewing', taskRecoveryScope);
@@ -430,6 +433,7 @@ async function requestSavedJob<T extends Record<string, any>>(
           buffer += decoder.decode();
           if (buffer.trim()) consumeEvent(buffer);
           if (streamError) throw new Error(streamError);
+          if (!streamDone) throw new Error('انقطع اتصال المهمة قبل وصول إشارة الاكتمال؛ ستُستكمل من آخر نقطة محفوظة.');
           if (!fullText.trim()) throw new Error('لم تُنتج المهمة نتيجة نصية صالحة.');
         }
         requestCompleted = true;
