@@ -180,6 +180,17 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
   useEffect(() => {
     if (clearPersistenceRef.current) persistentStorage.removeItem(resultStorageKey); else persistentStorage.setItem(resultStorageKey, analysisResult);
   }, [analysisResult]);
+
+  // Restore the full report from device-local IndexedDB if browser localStorage
+  // could not retain a large legal result.
+  useEffect(() => {
+    let active = true;
+    if (analysisResult.trim()) return () => { active = false; };
+    void persistentStorage.getItemAsync(resultStorageKey, '').then((saved) => {
+      if (active && saved.trim()) setAnalysisResult((current) => current.trim() ? current : saved);
+    });
+    return () => { active = false; };
+  }, [resultStorageKey]);
   useEffect(() => {
     persistentStorage.setItem(completionStorageKey, isDocumentComplete ? 'true' : 'false');
   }, [completionStorageKey, isDocumentComplete]);
