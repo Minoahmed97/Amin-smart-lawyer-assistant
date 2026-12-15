@@ -18,3 +18,4 @@ dist/
 .vercel/
 
 .output/
+/.swc
