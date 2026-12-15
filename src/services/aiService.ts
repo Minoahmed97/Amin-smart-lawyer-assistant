@@ -457,11 +457,13 @@ async function requestSavedJob<T extends Record<string, any>>(
         const resumableFailure = attemptError instanceof TypeError ||
           attemptStatus === 502 || attemptStatus === 503 || attemptStatus === 504 ||
           /failed to fetch|networkerror|network error|load failed|fetch failed|connection reset|socket hang up|econnreset|انقطع اتصال المهمة|انتهت المهلة المتاحة للتوليد|انتهى الوقت المتاح|انتهت مهلة المراجعة الآمنة|لم يتبق وقت آمن كافٍ لمراجعة|لم تكتمل مراجعة الجزء|لم تكتمل الإجابة|this operation was aborted|operation was aborted|high demand|service unavailable|temporarily unavailable/i.test(attemptMessage);
-        // Drafting can fail before Gemini emits its first text chunk (for example,
-        // a provider timeout while rotating models). In that case there is no
-        // checkpoint to continue from, so retry the unchanged saved input once.
-        // When a checkpoint exists, continue from it without duplicating output.
-        const canResume = !isOcr && type === 'counter-brief' &&
+        // All browser-owned legal tasks use the same checkpoint recovery policy.
+        // Deconstruction already demonstrated that saved inputs/checkpoints survive
+        // transport interruptions; drafting must receive the identical retry path.
+        // Retry only transient transport/provider failures, never auth/client errors
+        // (401/403 and other permanent 4xx responses are excluded above).
+        const resumableTask = ['counter-brief', 'deconstruct', 'reply', 'qualify'].includes(type);
+        const canResume = !isOcr && resumableTask &&
           resumableFailure && autoResumeCount < 2 && !lifecycle?.signal?.aborted;
         if (!canResume) throw attemptError;
 
