@@ -5,6 +5,8 @@ import refineHandler from './refine.ts';
 import { reviewLegalDocument } from './legal-statute-verifier.ts';
 import { requireActiveSession, enforceAiCooldown } from '../auth.ts';
 
+const REVIEW_CHECKPOINT_PREFIX = '__AMIN_REVIEW_CHECKPOINT_V1__';
+
 const handlers: Record<string, (req: any, res: any) => any> = {
   'counter-brief': counterBriefHandler,
   deconstruct: deconstructHandler,
@@ -48,10 +50,33 @@ export default async function handler(req: any, res: any) {
   const sendEvent = (event: Record<string, unknown>) => {
     if (!res.writableEnded) res.write(JSON.stringify(event) + '\n');
   };
+  const sendCheckpoint = (text: string, stage: string) => {
+    lastCheckpointText = text;
+    sendEvent({ type: 'checkpoint', text, stage });
+  };
+  const makeReviewCheckpoint = (documentText: string, state: { reviewedChunks: string[]; nextIndex: number }) =>
+    REVIEW_CHECKPOINT_PREFIX + JSON.stringify({ version: 1, documentText, reviewedChunks: state.reviewedChunks, nextIndex: state.nextIndex });
   sendEvent({ type: 'start' });
   const heartbeat = setInterval(() => sendEvent({ type: 'keepalive' }), 5000);
 
-  let rawText = typeof body._resumePartialText === 'string' ? body._resumePartialText : '';
+  const incomingPartial = typeof body._resumePartialText === 'string' ? body._resumePartialText : '';
+  let rawText = incomingPartial;
+  let reviewResumeState: { reviewedChunks: string[]; nextIndex: number } | null = null;
+  let lastCheckpointText = incomingPartial;
+  if (resumeAtReview && incomingPartial.startsWith(REVIEW_CHECKPOINT_PREFIX)) {
+    try {
+      const saved = JSON.parse(incomingPartial.slice(REVIEW_CHECKPOINT_PREFIX.length));
+      if (saved?.version === 1 && typeof saved.documentText === 'string' && Array.isArray(saved.reviewedChunks)) {
+        rawText = saved.documentText;
+        reviewResumeState = {
+          reviewedChunks: saved.reviewedChunks.filter((item: unknown) => typeof item === 'string'),
+          nextIndex: Math.max(0, Number(saved.nextIndex) || 0),
+        };
+      }
+    } catch {
+      // Preserve the raw checkpoint; normal validation below refuses an unreadable review state.
+    }
+  }
   let currentStage = resumeAtReview ? 'reviewing' : 'drafting';
   let handlerError = '';
   let handlerJson: any = null;
@@ -82,7 +107,7 @@ export default async function handler(req: any, res: any) {
           rawText += event.text;
           if (rawText.length - checkpointLength >= 600) {
             checkpointLength = rawText.length;
-            sendEvent({ type: 'checkpoint', text: rawText, stage: currentStage });
+            sendCheckpoint(rawText, currentStage);
           }
         } else if (event.type === 'error') {
           handlerError = String(event.error || 'فشلت المهمة.');
@@ -126,7 +151,8 @@ export default async function handler(req: any, res: any) {
 
     if (shouldReview) {
       currentStage = 'reviewing';
-      sendEvent({ type: 'checkpoint', text: rawText, stage: currentStage });
+      const initialReviewState = reviewResumeState || { reviewedChunks: [], nextIndex: 0 };
+      sendCheckpoint(makeReviewCheckpoint(rawText, initialReviewState), currentStage);
       const proposedDocument = isDeconstructionReport
         ? rawText.match(/\[\[AMIN_PROPOSED_DOCUMENT\]\]([\s\S]*?)\[\[\/AMIN_PROPOSED_DOCUMENT\]\]/)?.[1]?.trim() || ''
         : rawText.match(/\[\[AMIN_DOCUMENT\]\]([\s\S]*?)\[\[\/AMIN_DOCUMENT\]\]/)?.[1]?.trim() || '';
@@ -134,7 +160,17 @@ export default async function handler(req: any, res: any) {
         sendEvent({ type: 'stage', stage: 'reviewing' });
         const vaultContext = String(body.vaultContext || '');
         const hasLawyerReference = vaultContext.includes('[النموذج المرجعي المختار') && vaultContext.includes('[بصمة أسلوب المحامي — مرجع فعلي');
-        const review = await reviewLegalDocument(proposedDocument, lastGeminiConnection || undefined, hasLawyerReference ? vaultContext : '', Math.min(Date.now() + 90000, taskDeadlineAt - 10000));
+        const review = await reviewLegalDocument(
+          proposedDocument,
+          lastGeminiConnection || undefined,
+          hasLawyerReference ? vaultContext : '',
+          Math.min(Date.now() + 90000, taskDeadlineAt - 10000),
+          {
+            reviewedChunks: initialReviewState.reviewedChunks,
+            nextIndex: initialReviewState.nextIndex,
+            onCheckpoint: (state) => sendCheckpoint(makeReviewCheckpoint(rawText, state), 'reviewing'),
+          },
+        );
         const reviewedDocument = String(review?.document || '').trim();
         if (!reviewedDocument) throw new Error('لم تُرجع مراجعة المستند نصاً صالحاً؛ احتُفظ بالمسودة محلياً ولم يُعتمد مستند غير مكتمل.');
         const strategy = rawText.match(/\[\[AMIN_STRATEGY\]\][\s\S]*?\[\[\/AMIN_STRATEGY\]\]/)?.[0] || '';
@@ -149,8 +185,9 @@ export default async function handler(req: any, res: any) {
     return res.end();
   } catch (error: any) {
     const message = String(error?.message || 'تعذر إكمال المهمة.').slice(0, 900);
-    // Always retain the latest generated text in the browser before reporting failure.
-    if (rawText.trim()) sendEvent({ type: 'checkpoint', text: rawText, stage: currentStage });
+    // Preserve review progress as a resumable checkpoint, not just the first-pass draft.
+    const checkpointToKeep = currentStage === 'reviewing' ? lastCheckpointText : rawText;
+    if (checkpointToKeep.trim()) sendCheckpoint(checkpointToKeep, currentStage);
     sendEvent({ type: 'error', error: message });
     return res.end();
   } finally {
