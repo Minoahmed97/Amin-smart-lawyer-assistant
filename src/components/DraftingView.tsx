@@ -680,7 +680,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
       if (operationId !== resultOperationRef.current) return;
       console.warn('Draft error:', err);
       const rawMessage = String(err?.message || '');
-      const looksLikeNetworkFailure = /failed to fetch|network request failed|networkerror|load failed|fetch failed/i.test(rawMessage);
+      const looksLikeNetworkFailure = /failed to fetch|network request failed|networkerror|load failed|fetch failed|تعذر استمرار الاتصال|انقطع الاتصال|انقطاع الاتصال|تعذر استمرار الاتصال بالخادم/i.test(rawMessage);
       if (looksLikeNetworkFailure) {
         const partialText = persistentStorage.getItem(draftResultStorageKey, '');
         setDraftError(partialText
