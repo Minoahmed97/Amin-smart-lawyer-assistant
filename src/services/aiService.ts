@@ -444,7 +444,7 @@ async function requestSavedJob<T extends Record<string, any>>(
         const attemptStatus = Number(attemptError?.statusCode || attemptError?.status);
         const resumableFailure = attemptError instanceof TypeError ||
           attemptStatus === 502 || attemptStatus === 503 || attemptStatus === 504 ||
-          /failed to fetch|networkerror|network error|load failed|fetch failed|connection reset|socket hang up|econnreset|انقطع اتصال المهمة|انتهت المهلة المتاحة للتوليد|انتهى الوقت المتاح|لم تكتمل الإجابة|this operation was aborted|operation was aborted|high demand|service unavailable|temporarily unavailable/i.test(attemptMessage);
+          /failed to fetch|networkerror|network error|load failed|fetch failed|connection reset|socket hang up|econnreset|انقطع اتصال المهمة|انتهت المهلة المتاحة للتوليد|انتهى الوقت المتاح|انتهت مهلة المراجعة الآمنة|لم يتبق وقت آمن كافٍ لمراجعة|لم تكتمل مراجعة الجزء|لم تكتمل الإجابة|this operation was aborted|operation was aborted|high demand|service unavailable|temporarily unavailable/i.test(attemptMessage);
         const canResume = !isOcr && type === 'counter-brief' && Boolean(fullText.trim()) &&
           resumableFailure && autoResumeCount < 3 && !lifecycle?.signal?.aborted;
         if (!canResume) throw attemptError;
