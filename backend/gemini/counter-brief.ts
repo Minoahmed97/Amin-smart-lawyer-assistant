@@ -466,8 +466,11 @@ export default async function handler(req: any, res: any) {
     const draftingInstructionsContext = '';
     const workerDeadlineAt = Number(body?._workerDeadlineAt || 0);
     const draftingStartedAt = Date.now();
+    // Legal review now runs in separate browser-orchestrated requests.
+    // Match deconstruction's short finalization reserve instead of reserving
+    // 90 seconds for a review that no longer runs inside this generation call.
     const draftingAnalysisDeadline = Number.isFinite(workerDeadlineAt) && workerDeadlineAt > draftingStartedAt
-      ? Math.min(draftingStartedAt + 270000, workerDeadlineAt - 90000)
+      ? Math.min(draftingStartedAt + 270000, workerDeadlineAt - 15000)
       : draftingStartedAt + 270000;
 
     // Drafting is intentionally independent from external legal research.
