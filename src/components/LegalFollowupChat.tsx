@@ -134,7 +134,7 @@ export const LegalFollowupChat: React.FC<Props> = ({ taskType, userId, caseId, o
       persistedStorageKeyRef.current = storageKey;
       return;
     }
-    persistentStorage.setJSON(storageKey, messages);
+    if (messages.length) persistentStorage.setJSON(storageKey, messages);
   }, [messages, storageKey]);
 
   const send = async (event: React.FormEvent) => {
