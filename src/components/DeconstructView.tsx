@@ -178,7 +178,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
     if (clearPersistenceRef.current) persistentStorage.removeItem(scopedStorageKey('judicial_deconstruct_requested_requests')); else persistentStorage.setItem(scopedStorageKey('judicial_deconstruct_requested_requests'), requestedRequests);
   }, [requestedRequests]);
   useEffect(() => {
-    if (clearPersistenceRef.current) persistentStorage.removeItem(resultStorageKey); else persistentStorage.setItem(resultStorageKey, analysisResult);
+    if (clearPersistenceRef.current) persistentStorage.removeItem(resultStorageKey); else if (analysisResult.trim()) persistentStorage.setItem(resultStorageKey, analysisResult);
   }, [analysisResult]);
 
   // Restore the full report from device-local IndexedDB if browser localStorage
@@ -288,6 +288,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
     setIsDocumentComplete(false);
     setGenerationStage('drafting');
     setDeconstructError('');
+    persistentStorage.removeItem(resultStorageKey);
     setAnalysisResult('');
     try {
       const result = await deconstructBrief({
