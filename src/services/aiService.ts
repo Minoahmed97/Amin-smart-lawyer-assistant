@@ -445,13 +445,23 @@ async function requestSavedJob<T extends Record<string, any>>(
         const resumableFailure = attemptError instanceof TypeError ||
           attemptStatus === 502 || attemptStatus === 503 || attemptStatus === 504 ||
           /failed to fetch|networkerror|network error|load failed|fetch failed|connection reset|socket hang up|econnreset|انقطع اتصال المهمة|انتهت المهلة المتاحة للتوليد|انتهى الوقت المتاح|انتهت مهلة المراجعة الآمنة|لم يتبق وقت آمن كافٍ لمراجعة|لم تكتمل مراجعة الجزء|لم تكتمل الإجابة|this operation was aborted|operation was aborted|high demand|service unavailable|temporarily unavailable/i.test(attemptMessage);
-        const canResume = !isOcr && type === 'counter-brief' && Boolean(fullText.trim()) &&
-          resumableFailure && autoResumeCount < 3 && !lifecycle?.signal?.aborted;
+        // Drafting can fail before Gemini emits its first text chunk (for example,
+        // a provider timeout while rotating models). In that case there is no
+        // checkpoint to continue from, so retry the unchanged saved input once.
+        // When a checkpoint exists, continue from it without duplicating output.
+        const canResume = !isOcr && type === 'counter-brief' &&
+          resumableFailure && autoResumeCount < 2 && !lifecycle?.signal?.aborted;
         if (!canResume) throw attemptError;
 
         autoResumeCount += 1;
-        requestPayload._resumePartialText = fullText;
-        requestPayload._resumeStage = readTaskStage(type, userId, taskRecoveryScope) || 'drafting';
+        if (fullText.trim()) {
+          requestPayload._resumePartialText = fullText;
+          requestPayload._resumeStage = readTaskStage(type, userId, taskRecoveryScope) || 'drafting';
+        } else {
+          delete requestPayload._resumePartialText;
+          requestPayload._resumeStage = 'drafting';
+        }
+        await new Promise((resolve) => setTimeout(resolve, 700 * autoResumeCount));
         console.warn('[AI task] automatically resuming saved drafting checkpoint', {
           attempt: autoResumeCount,
           partialCharacters: fullText.length,
