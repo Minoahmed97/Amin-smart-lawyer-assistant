@@ -105,7 +105,10 @@ export default async function handler(req: any, res: any) {
         if (!event) continue;
         if (event.type === 'chunk' && typeof event.text === 'string') {
           rawText += event.text;
-          if (rawText.length - checkpointLength >= 600) {
+          // Persist the very first generated text immediately, then checkpoint
+          // frequently. A mobile stream can disappear before 600 characters;
+          // without this early checkpoint the browser would have nothing to resume.
+          if (checkpointLength === 0 || rawText.length - checkpointLength >= 128) {
             checkpointLength = rawText.length;
             sendCheckpoint(rawText, currentStage);
           }
