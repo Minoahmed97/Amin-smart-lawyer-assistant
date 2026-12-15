@@ -44,8 +44,9 @@ export async function reviewLegalDocument(
     reviewedChunks?: string[];
     nextIndex?: number;
     onCheckpoint?: (state: { reviewedChunks: string[]; nextIndex: number }) => void;
+    maxSegmentsPerCall?: number;
   } = {},
-): Promise<{ document: string }> {
+): Promise<{ document: string; complete: boolean; reviewedChunks: string[]; nextIndex: number }> {
   const hasLawyerReference = vaultContext.includes('[النموذج المرجعي المختار') && vaultContext.includes('[بصمة أسلوب المحامي — مرجع فعلي');
   const chunks = splitReviewDocument(documentText);
   const reviewedChunks: string[] = Array.isArray(resumeState.reviewedChunks)
@@ -67,7 +68,9 @@ export async function reviewLegalDocument(
     segmentLimit: 14000,
   });
 
-  for (let index = startIndex; index < chunks.length; index += 1) {
+  const maxSegmentsPerCall = Math.max(1, Math.floor(Number(resumeState.maxSegmentsPerCall || chunks.length)));
+  const endIndex = Math.min(chunks.length, startIndex + maxSegmentsPerCall);
+  for (let index = startIndex; index < endIndex; index += 1) {
     const segment = chunks[index];
     if (Date.now() >= reviewDeadlineAt) throw new Error('انتهت مهلة المراجعة الآمنة؛ احتُفظ بالمسودة الأولى كاملة ولم تُعتمد مراجعة جزئية.');
     const reviewPrompt = 'مهمة مراجعة وتدقيق فقط — الجزء ' + (index + 1) + ' من ' + chunks.length + ' من مستند قضائي واحد.\n' +
@@ -101,6 +104,10 @@ export async function reviewLegalDocument(
     });
   }
 
+  if (endIndex < chunks.length) {
+    return { document: '', complete: false, reviewedChunks: [...reviewedChunks], nextIndex: endIndex };
+  }
+
   const reviewedDocument = reviewedChunks.join('\n\n').trim();
   if (!reviewedDocument || reviewedDocument.length < Math.min(documentText.length, Math.max(300, Math.ceil(documentText.length * 0.85)))) {
     throw new Error('لم تكتمل مراجعة المستند بالكامل؛ احتُفظ بالمسودة الأولى ولم تُعتمد نتيجة ناقصة.');
@@ -111,5 +118,5 @@ export async function reviewLegalDocument(
     reviewedCharacters: reviewedDocument.length,
     segmentCount: chunks.length,
   });
-  return { document: reviewedDocument };
+  return { document: reviewedDocument, complete: true, reviewedChunks: [...reviewedChunks], nextIndex: chunks.length };
 }
