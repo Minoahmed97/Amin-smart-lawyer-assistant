@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { getSessionToken } from '../services/authService.ts';
+import { persistentStorage } from '../utils/persistentStorage.ts';
 import { VoiceDictateButton } from './VoiceDictateButton.tsx';
 
 interface ChatMessage { role: 'user' | 'assistant'; content: string }
@@ -18,13 +19,10 @@ export const LegalFollowupChat: React.FC<Props> = ({ taskType, userId, caseId, o
   })();
   const storageKey = `amin_legal_followup_${taskType}_${String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}_${contextFingerprint}`;
   const [messages, setMessages] = useState<ChatMessage[]>(() => {
-    try {
-      const saved = localStorage.getItem(storageKey);
-      const parsed = saved ? JSON.parse(saved) : [];
-      return Array.isArray(parsed) ? parsed.filter((message: any) =>
-        message && (message.role === 'user' || message.role === 'assistant') && typeof message.content === 'string'
-      ) : [];
-    } catch { return []; }
+    const parsed = persistentStorage.getJSON<any[]>(storageKey, []);
+    return Array.isArray(parsed) ? parsed.filter((message: any) =>
+      message && (message.role === 'user' || message.role === 'assistant') && typeof message.content === 'string'
+    ) : [];
   });
   const [draft, setDraft] = useState('');
   const [loading, setLoading] = useState(false);
@@ -69,19 +67,33 @@ export const LegalFollowupChat: React.FC<Props> = ({ taskType, userId, caseId, o
     if (contextChanged) {
       previousStorageKeyRef.current = storageKey;
       let savedMessages: ChatMessage[] = [];
-      try {
-        const saved = localStorage.getItem(storageKey);
-        const parsed = saved ? JSON.parse(saved) : [];
-        if (Array.isArray(parsed)) {
-          savedMessages = parsed.filter((message: any) =>
-            message && (message.role === 'user' || message.role === 'assistant') && typeof message.content === 'string'
-          );
-        }
-      } catch {}
+      const parsed = persistentStorage.getJSON<any[]>(storageKey, []);
+      if (Array.isArray(parsed)) {
+        savedMessages = parsed.filter((message: any) =>
+          message && (message.role === 'user' || message.role === 'assistant') && typeof message.content === 'string'
+        );
+      }
       setMessages(savedMessages);
       setDraft('');
     }
   }, [storageKey, result]);
+
+  useEffect(() => {
+    let active = true;
+    void persistentStorage.getItemAsync(storageKey, '').then((saved) => {
+      if (!active || !saved) return;
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          const valid = parsed.filter((message: any) =>
+            message && (message.role === 'user' || message.role === 'assistant') && typeof message.content === 'string'
+          );
+          setMessages((current) => current.length ? current : valid);
+        }
+      } catch {}
+    });
+    return () => { active = false; };
+  }, [storageKey]);
 
   // Keep the newest message visible when opening the chat, sending a message,
   // receiving a reply, or showing/hiding the loading indicator.
@@ -122,7 +134,7 @@ export const LegalFollowupChat: React.FC<Props> = ({ taskType, userId, caseId, o
       persistedStorageKeyRef.current = storageKey;
       return;
     }
-    try { localStorage.setItem(storageKey, JSON.stringify(messages)); } catch {}
+    persistentStorage.setJSON(storageKey, messages);
   }, [messages, storageKey]);
 
   const send = async (event: React.FormEvent) => {
