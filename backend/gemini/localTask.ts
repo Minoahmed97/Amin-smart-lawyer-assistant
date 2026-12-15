@@ -153,6 +153,13 @@ export default async function handler(req: any, res: any) {
       currentStage = 'reviewing';
       const initialReviewState = reviewResumeState || { reviewedChunks: [], nextIndex: 0 };
       sendCheckpoint(makeReviewCheckpoint(rawText, initialReviewState), currentStage);
+      // End the drafting HTTP request before legal review. The browser starts
+      // a fresh short request for each review segment, avoiding long mobile streams.
+      if (!resumeAtReview) {
+        sendEvent({ type: 'review-required', text: lastCheckpointText, stage: 'reviewing' });
+        sendEvent({ type: 'done' });
+        return res.end();
+      }
       const proposedDocument = isDeconstructionReport
         ? rawText.match(/\[\[AMIN_PROPOSED_DOCUMENT\]\]([\s\S]*?)\[\[\/AMIN_PROPOSED_DOCUMENT\]\]/)?.[1]?.trim() || ''
         : rawText.match(/\[\[AMIN_DOCUMENT\]\]([\s\S]*?)\[\[\/AMIN_DOCUMENT\]\]/)?.[1]?.trim() || '';
@@ -168,9 +175,15 @@ export default async function handler(req: any, res: any) {
           {
             reviewedChunks: initialReviewState.reviewedChunks,
             nextIndex: initialReviewState.nextIndex,
+            maxSegmentsPerCall: 1,
             onCheckpoint: (state) => sendCheckpoint(makeReviewCheckpoint(rawText, state), 'reviewing'),
           },
         );
+        if (review?.complete === false) {
+          sendEvent({ type: 'review-required', text: lastCheckpointText, stage: 'reviewing' });
+          sendEvent({ type: 'done' });
+          return res.end();
+        }
         const reviewedDocument = String(review?.document || '').trim();
         if (!reviewedDocument) throw new Error('لم تُرجع مراجعة المستند نصاً صالحاً؛ احتُفظ بالمسودة محلياً ولم يُعتمد مستند غير مكتمل.');
         const strategy = rawText.match(/\[\[AMIN_STRATEGY\]\][\s\S]*?\[\[\/AMIN_STRATEGY\]\]/)?.[0] || '';
