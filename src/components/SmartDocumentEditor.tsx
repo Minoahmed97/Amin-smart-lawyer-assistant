@@ -3,6 +3,7 @@ import * as mammoth from 'mammoth';
 import JSZip from 'jszip';
 import { Bold, Italic, AlignRight, AlignCenter, AlignJustify, List, ListOrdered, FileUp, FilePlus2, Download, Sparkles, Paperclip, X, Loader2, Heading2, Undo2, Redo2, ArrowRight } from 'lucide-react';
 import { editLegalDocumentWithGemini } from '../services/aiService.ts';
+import { persistentStorage } from '../utils/persistentStorage.ts';
 import { exportEditorSnapshotToWord } from '../utils/exportHelper.ts';
 import { getLegalDocTemplate, getLegalDocTemplates, saveLegalDocTemplate, type LegalDocTemplate } from '../utils/legalTemplateService.ts';
 
@@ -122,6 +123,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
   const learnedTemplateInputRef = useRef<HTMLInputElement>(null);
   const savedRangeRef = useRef<Range | null>(null);
   const storageKey = `amin_smart_document_editor_${String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+  const geminiResultStorageKey = storageKey + '_gemini_result';
   const [title, setTitle] = useState('مستند قانوني جديد');
   const [command, setCommand] = useState('');
   const [referenceText, setReferenceText] = useState('');
@@ -129,7 +131,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
   const [selectedText, setSelectedText] = useState('');
   const [isApplying, setIsApplying] = useState(false);
   const [finalReviewStatus, setFinalReviewStatus] = useState<'idle' | 'running' | 'success' | 'error'>('idle');
-  const [geminiResult, setGeminiResult] = useState('');
+  const [geminiResult, setGeminiResult] = useState(() => persistentStorage.getItem(geminiResultStorageKey, ''));
   const [pendingCommand, setPendingCommand] = useState('');
   const [documentRevisions, setDocumentRevisions] = useState<Array<{ id: string; command: string; createdAt: string; html: string }>>(() => {
     try {
@@ -150,6 +152,15 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
   const [sidebarRole, setSidebarRole] = useState(() => readEditorStorage(storageKey + '_sidebar_role'));
   const [paperZoom, setPaperZoom] = useState(0.38);
   const [fitPaperZoom, setFitPaperZoom] = useState(0.38);
+
+  useEffect(() => {
+    let active = true;
+    if (geminiResult.trim()) return () => { active = false; };
+    void persistentStorage.getItemAsync(geminiResultStorageKey, '').then((saved) => {
+      if (active && saved.trim()) setGeminiResult((current) => current.trim() ? current : saved);
+    });
+    return () => { active = false; };
+  }, [geminiResultStorageKey]);
 
   useEffect(() => {
     const workspace = paperWorkspaceRef.current;
@@ -378,6 +389,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
     setPendingWasSelection(Boolean(targetText));
     setPendingCommand(activeCommand);
     setGeminiResult('');
+    persistentStorage.removeItem(geminiResultStorageKey);
     const isFinalReview = Boolean(commandOverride);
     if (isFinalReview) setFinalReviewStatus('running');
     setIsApplying(true);
@@ -389,9 +401,14 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
         selectedText: targetText,
         referenceText,
         userId,
-      }, (chunk) => setGeminiResult((previous) => previous + chunk));
+      }, (chunk) => setGeminiResult((previous) => {
+        const next = previous + chunk;
+        persistentStorage.setItem(geminiResultStorageKey, next);
+        return next;
+      }));
       if (!result.trim()) throw new Error('لم يصل تعديل صالح من Gemini.');
       setGeminiResult(result.trim());
+      persistentStorage.setItem(geminiResultStorageKey, result.trim());
       if (isFinalReview) setFinalReviewStatus('success');
       setNotice(isFinalReview ? 'انتهت مراجعة Gemini بنجاح. النتيجة ظاهرة أدناه ولم تُعتمد على المستند بعد.' : 'اكتملت نتيجة Gemini. راجعها أدناه ثم اختر اعتماد التعديل أو رفضه؛ المستند الأصلي لم يتغير بعد.');
     } catch (error: any) {
