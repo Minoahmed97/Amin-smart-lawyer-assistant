@@ -326,7 +326,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     // Never let the previous case's render write into the newly selected case.
     if (generatedBriefFingerprint !== draftCaseFingerprint) return;
     if (clearPersistenceRef.current) persistentStorage.removeItem(draftResultStorageKey);
-    else persistentStorage.setItem(draftResultStorageKey, generatedBrief || '');
+    else if (generatedBrief.trim()) persistentStorage.setItem(draftResultStorageKey, generatedBrief);
   }, [generatedBrief, generatedBriefFingerprint, draftCaseFingerprint, draftResultStorageKey]);
 
   // Restore large completed outputs from the device-local IndexedDB backup when
