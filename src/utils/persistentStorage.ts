@@ -141,8 +141,13 @@ export const persistentStorage = {
     if (isDurableResultKey(key)) {
       try {
         const marker = DURABLE_RESULT_TOMBSTONE + key;
-        window.localStorage.removeItem(marker);
-        window.sessionStorage.removeItem(marker);
+        if (value) {
+          window.localStorage.removeItem(marker);
+          window.sessionStorage.removeItem(marker);
+        } else {
+          window.localStorage.setItem(marker, '1');
+          window.sessionStorage.setItem(marker, '1');
+        }
       } catch {}
       void writeDurableResult(key, value).catch((error) => console.warn('Durable local result backup failed:', error));
     }
