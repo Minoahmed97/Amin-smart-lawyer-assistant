@@ -329,6 +329,19 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     else persistentStorage.setItem(draftResultStorageKey, generatedBrief || '');
   }, [generatedBrief, generatedBriefFingerprint, draftCaseFingerprint, draftResultStorageKey]);
 
+  // Restore large completed outputs from the device-local IndexedDB backup when
+  // localStorage was unavailable or exceeded its quota.
+  useEffect(() => {
+    let active = true;
+    if (generatedBrief.trim()) return () => { active = false; };
+    void persistentStorage.getItemAsync(draftResultStorageKey, '').then((saved) => {
+      if (!active || !saved.trim()) return;
+      setGeneratedBrief((current) => current.trim() ? current : saved);
+      setGeneratedBriefFingerprint(draftCaseFingerprint);
+    });
+    return () => { active = false; };
+  }, [draftResultStorageKey, draftCaseFingerprint]);
+
   useEffect(() => {
     if (clearPersistenceRef.current) persistentStorage.removeItem('amin_judicial_draft_docname'); else persistentStorage.setItem('amin_judicial_draft_docname', uploadedDocName || '');
   }, [uploadedDocName]);
