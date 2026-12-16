@@ -457,7 +457,7 @@ async function requestSavedJob<T extends Record<string, any>>(
                 const item = await reader.read();
                 if (item.done) break;
                 buffer += decoder.decode(item.value, { stream: true });
-                const lines = buffer.split(/\\r?\\n/);
+                const lines = buffer.split(/\r?\n/);
                 buffer = lines.pop() || '';
                 for (const line of lines) acceptProgressLine(line);
               }
