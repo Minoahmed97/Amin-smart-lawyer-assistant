@@ -1,4 +1,5 @@
 import { createSession } from "../backend/auth.ts";
+import { getWritable } from "workflow";
 import localTaskHandler from "../backend/gemini/localTask.ts";
 
 type LegalTaskInput = {
@@ -30,6 +31,11 @@ async function executeLegalTaskStep(
     body: { ...payload, taskType, stream: true },
   };
   const events: any[] = [];
+  const progressWriter = getWritable<any>({ namespace: "progress" }).getWriter();
+  let progressWrites = Promise.resolve();
+  const publishProgress = (event: any) => {
+    progressWrites = progressWrites.then(() => progressWriter.write(event));
+  };
   let statusCode = 200;
   const res: any = {
     statusCode: 200,
@@ -40,7 +46,13 @@ async function executeLegalTaskStep(
     status(code: number) { statusCode = code; this.statusCode = code; return this; },
     write(value: string) {
       for (const line of String(value).split(/\r?\n/).filter(Boolean)) {
-        try { events.push(JSON.parse(line)); } catch {}
+        try {
+          const event = JSON.parse(line);
+          events.push(event);
+          if (event?.type === "checkpoint" && typeof event.text === "string") {
+            publishProgress({ type: "checkpoint", text: event.text, stage: String(event.stage || "drafting") });
+          }
+        } catch {}
       }
       return true;
     },
@@ -50,7 +62,9 @@ async function executeLegalTaskStep(
 
   try {
     await localTaskHandler(req, res);
+    await progressWrites;
   } catch (error: any) {
+    await progressWrites.catch(() => undefined);
     return {
       error: String(error?.message || "تعذر تنفيذ المهمة."),
       partial: String(events.filter((event) => event.type === "checkpoint").at(-1)?.text || ""),
@@ -68,9 +82,18 @@ async function executeLegalTaskStep(
       stage: String(checkpoint?.stage || "drafting"),
     };
   }
-  if (finalChunk?.text) return { result: String(finalChunk.text), stage: "completed" };
+  if (finalChunk?.text) {
+    publishProgress({ type: "checkpoint", text: String(finalChunk.text), stage: "completed" });
+    await progressWrites;
+    return { result: String(finalChunk.text), stage: "completed" };
+  }
   const jsonResult = [...events].reverse().find((event) => event.type === "json")?.value?.result;
-  if (typeof jsonResult === "string" && jsonResult.trim()) return { result: jsonResult, stage: "completed" };
+  if (typeof jsonResult === "string" && jsonResult.trim()) {
+    publishProgress({ type: "checkpoint", text: jsonResult, stage: "completed" });
+    await progressWrites;
+    return { result: jsonResult, stage: "completed" };
+  }
+  await progressWrites;
   return {
     error: statusCode >= 400 ? `تعذر تنفيذ المهمة (${statusCode}).` : "لم تُرجع المهمة نتيجة مكتملة.",
     partial: String(checkpoint?.text || ""),
