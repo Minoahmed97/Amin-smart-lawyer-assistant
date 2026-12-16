@@ -477,7 +477,7 @@ async function requestSavedJob<T extends Record<string, any>>(
         // transport interruptions; drafting must receive the identical retry path.
         // Retry only transient transport/provider failures, never auth/client errors
         // (401/403 and other permanent 4xx responses are excluded above).
-        const resumableTask = ['counter-brief', 'deconstruct', 'reply', 'qualify'].includes(type);
+        const resumableTask = ['counter-brief', 'deconstruct', 'reply', 'qualify', 'refine'].includes(type);
         const canResume = !isOcr && resumableTask &&
           (resumableFailure || attemptError?.workflowTerminalFailure === true) && autoResumeCount < 2 && !lifecycle?.signal?.aborted;
         if (!canResume) throw attemptError;
