@@ -368,21 +368,21 @@ async function requestSavedJob<T extends Record<string, any>>(
     let requestCompleted = false;
     while (!requestCompleted) {
       try {
-        const response = await fetch(route, {
-          method: 'POST',
-          headers: getRequestHeaders(),
-          body: JSON.stringify(requestPayload),
-          cache: 'no-store',
-          ...(lifecycle?.signal ? { signal: lifecycle.signal } : {}),
-        });
-        if (!response.ok) {
-          const error = await response.json().catch(() => ({}));
-          const failure: any = new Error(error?.error || ('تعذر تنفيذ المهمة محلياً (' + response.status + ').'));
-          failure.statusCode = response.status;
-          failure.status = response.status;
-          throw failure;
-        }
         if (isOcr) {
+          const response = await fetch(route, {
+            method: 'POST',
+            headers: getRequestHeaders(),
+            body: JSON.stringify(requestPayload),
+            cache: 'no-store',
+            ...(lifecycle?.signal ? { signal: lifecycle.signal } : {}),
+          });
+          if (!response.ok) {
+            const error = await response.json().catch(() => ({}));
+            const failure: any = new Error(error?.error || ('تعذر تنفيذ المهمة محلياً (' + response.status + ').'));
+            failure.statusCode = response.status;
+            failure.status = response.status;
+            throw failure;
+          }
           const data = await response.json();
           fullText = String(data?.text || data?.result || '').trim();
           if (!fullText) throw new Error('لم تُرجع خدمة OCR نصاً صالحاً.');
