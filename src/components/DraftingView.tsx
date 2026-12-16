@@ -671,10 +671,60 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
         }
       }, (stage) => { if (operationId === resultOperationRef.current) setGenerationStage(stage === 'reviewing' ? 'reviewing' : 'drafting'); });
       if (aiText && operationId === resultOperationRef.current) {
+        // Save and expose the generated document before starting the independent
+        // review. A review/provider failure must never erase a valid draft.
         setGeneratedBrief(aiText);
         setGeneratedBriefFingerprint(draftCaseFingerprint);
         persistentStorage.setItem(draftResultStorageKey, aiText);
-        setRefineNote('تمت العملية بنجاح.');
+        setGenerationStage('reviewing');
+        setRefineNote('اكتملت المسودة الأولية؛ جارٍ إرسالها للمراجعة اللغوية والقانونية والتحقق من المراجع.');
+
+        const postDraftReviewContext = [
+          formData.facts?.trim() ? `[وقائع القضية الأصلية]:\\n${formData.facts.slice(0, 14000)}` : '',
+          formData.defenses?.trim() ? `[دفوع المحامي]:\\n${formData.defenses.slice(0, 7000)}` : '',
+          formData.requests?.trim() ? `[طلبات المحامي — لا يجوز تغييرها أو توسيعها]:\\n${formData.requests.slice(0, 5000)}` : '',
+          formData.caseAnalysisContext?.trim() ? `[التحليل السابق]:\\n${formData.caseAnalysisContext.slice(0, 12000)}` : '',
+          formData.caseContext ? `[البيانات المنظمة للقضية]:\\n${JSON.stringify({
+            court: formData.caseContext.court,
+            circuit: formData.caseContext.circuit,
+            caseNumber: formData.caseContext.caseNumber,
+            clientName: formData.caseContext.clientName,
+            clientRole: formData.caseContext.clientRole,
+            opponentName: formData.caseContext.opponentName,
+            selectedDocumentType: formData.caseContext.selectedDocumentType,
+            sessionDate: formData.caseContext.sessionDate,
+            proceduralStage: formData.caseContext.proceduralStage,
+            requests: formData.caseContext.requests,
+            verificationNotes: formData.caseContext.verificationNotes,
+          }, null, 2)}` : '',
+          isDeconstructionExecution && formData.executionPacket
+            ? `[حزمة التفنيد الأصلية للمطابقة فقط]:\\n${JSON.stringify(formData.executionPacket).slice(0, 18000)}`
+            : '',
+          formData.customInstructions?.trim() ? `[تعليمات المحامي]:\\n${formData.customInstructions.slice(0, 3000)}` : '',
+        ].filter(Boolean).join('\\n\\n').slice(0, 50000);
+
+        try {
+          const reviewedText = await refineDraftText(
+            aiText,
+            'auditCheck',
+            () => {},
+            userId,
+            postDraftReviewContext,
+          );
+          if (reviewedText?.trim() && operationId === resultOperationRef.current) {
+            setGeneratedBrief(reviewedText);
+            setGeneratedBriefFingerprint(draftCaseFingerprint);
+            persistentStorage.setItem(draftResultStorageKey, reviewedText);
+            setRefineNote('اكتملت المراجعة اللغوية والقانونية، وعُرض التقرير والنسخة المصححة. راجع حالة التحقق من كل مادة ومصدرها قبل الاعتماد.');
+          }
+        } catch (reviewError: any) {
+          if (operationId === resultOperationRef.current) {
+            // Keep the original complete draft visible and locally saved.
+            setGeneratedBrief(aiText);
+            persistentStorage.setItem(draftResultStorageKey, aiText);
+            setRefineNote(`تم حفظ المستند الأصلي، لكن تعذرت المراجعة الثانية حالياً: ${String(reviewError?.message || 'خطأ غير محدد')}. يمكنك تشغيل «تدقيق شامل» لاحقاً.`);
+          }
+        }
       }
     } catch (err: any) {
       if (operationId !== resultOperationRef.current) return;
