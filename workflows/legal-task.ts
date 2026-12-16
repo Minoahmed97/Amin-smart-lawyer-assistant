@@ -10,7 +10,6 @@ type LegalTaskInput = {
 
 type TaskStepResult = {
   result?: string;
-  reviewRequired?: string;
   partial?: string;
   stage?: string;
   error?: string;
@@ -99,14 +98,6 @@ export async function runLegalTaskWorkflow(input: LegalTaskInput) {
       payload,
     );
     if (outcome.result) return { ok: true, result: outcome.result, stage: "completed" };
-    if (outcome.reviewRequired) {
-      payload = {
-        ...payload,
-        _resumePartialText: outcome.reviewRequired,
-        _resumeStage: "reviewing",
-      };
-      continue;
-    }
     return {
       ok: false,
       error: outcome.error || "تعذر إكمال المهمة.",
@@ -116,7 +107,7 @@ export async function runLegalTaskWorkflow(input: LegalTaskInput) {
   }
   return {
     ok: false,
-    error: "تجاوزت المراجعة عدد مراحل الاستكمال الآمن؛ احتُفظ بآخر نقطة مراجعة.",
+    error: "تجاوزت المهمة عدد مراحل الاستكمال الآمن؛ احتُفظ بآخر نقطة محفوظة.",
     partial: String(payload._resumePartialText || ""),
     stage: "reviewing",
   };
