@@ -391,6 +391,7 @@ async function requestSavedJob<T extends Record<string, any>>(
         } else {
           const workflowRunKey = `${key}:workflow:${jobId}`;
           const workflowAttemptKey = `${key}:workflow-attempt:${jobId}`;
+          const workflowProgressKey = `${key}:workflow-progress:${jobId}`;
           const workflowAttempt = Math.max(0, Number(localStorage.getItem(workflowAttemptKey)) || 0);
           let runId = localStorage.getItem(workflowRunKey) || "";
           if (!runId) {
@@ -414,10 +415,58 @@ async function requestSavedJob<T extends Record<string, any>>(
             }
             runId = String(startData.runId);
             localStorage.setItem(workflowRunKey, runId);
+            localStorage.removeItem(workflowProgressKey);
           }
 
           let workflowCompleted = false;
+          let progressIndex = Math.max(0, Number(localStorage.getItem(workflowProgressKey)) || 0);
           while (!workflowCompleted) {
+            const progressResponse = await fetch(
+              `/api/gemini/workflow/progress?runId=${encodeURIComponent(runId)}&startIndex=${progressIndex}`,
+              { method: 'GET', headers: getRequestHeaders(), cache: 'no-store', ...(lifecycle?.signal ? { signal: lifecycle.signal } : {}) },
+            );
+            if (!progressResponse.ok || !progressResponse.body) {
+              const progressErrorData = await progressResponse.json().catch(() => ({}));
+              const progressError: any = new Error(progressErrorData?.error || `تعذر استلام تقدم المهمة (${progressResponse.status}).`);
+              progressError.statusCode = progressResponse.status;
+              progressError.status = progressResponse.status;
+              throw progressError;
+            }
+
+            const reader = progressResponse.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = '';
+            const acceptProgressLine = (line: string) => {
+              if (!line.trim()) return;
+              let event: any;
+              try { event = JSON.parse(line); } catch { return; }
+              progressIndex += 1;
+              localStorage.setItem(workflowProgressKey, String(progressIndex));
+              if (event?.type !== 'checkpoint' || typeof event.text !== 'string') return;
+              const nextText = event.text;
+              if (nextText.length >= fullText.length && nextText !== fullText) {
+                const addition = nextText.startsWith(fullText) ? nextText.slice(fullText.length) : nextText;
+                fullText = nextText;
+                if (addition) onChunk?.(addition);
+                saveTaskPartial(type, userId, fullText, taskRecoveryScope);
+              }
+              if (event.stage) saveTaskStage(type, userId, String(event.stage), taskRecoveryScope);
+            };
+            try {
+              while (true) {
+                const item = await reader.read();
+                if (item.done) break;
+                buffer += decoder.decode(item.value, { stream: true });
+                const lines = buffer.split(/\\r?\\n/);
+                buffer = lines.pop() || '';
+                for (const line of lines) acceptProgressLine(line);
+              }
+              buffer += decoder.decode();
+              if (buffer.trim()) acceptProgressLine(buffer);
+            } finally {
+              reader.releaseLock();
+            }
+
             const statusResponse = await fetch('/api/gemini/workflow/status', {
               method: 'POST',
               headers: getRequestHeaders(),
@@ -441,14 +490,17 @@ async function requestSavedJob<T extends Record<string, any>>(
                 const nextAttempt = workflowAttempt + 1;
                 localStorage.setItem(workflowAttemptKey, String(nextAttempt));
                 localStorage.removeItem(workflowRunKey);
+                localStorage.removeItem(workflowProgressKey);
                 const workflowError: any = new Error(String(completed?.error || 'انتهت المهمة دون نتيجة قانونية مكتملة.'));
                 workflowError.workflowTerminalFailure = true;
                 throw workflowError;
               }
               fullText = completed.result;
-              onChunk?.(fullText);
+              if (!fullText.startsWith(partial)) onChunk?.(fullText);
+              else if (fullText.length > partial.length && fullText === partial) onChunk?.(fullText.slice(partial.length));
               saveTaskPartial(type, userId, fullText, taskRecoveryScope);
               localStorage.removeItem(workflowRunKey);
+              localStorage.removeItem(workflowProgressKey);
               localStorage.removeItem(workflowAttemptKey);
               workflowCompleted = true;
               continue;
@@ -457,12 +509,13 @@ async function requestSavedJob<T extends Record<string, any>>(
             if (statusData.status === 'failed' || statusData.status === 'cancelled') {
               localStorage.setItem(workflowAttemptKey, String(workflowAttempt + 1));
               localStorage.removeItem(workflowRunKey);
+              localStorage.removeItem(workflowProgressKey);
               const workflowError: any = new Error(String(statusData.error || 'تعذر إكمال المهمة الدائمة على الخادم.'));
               workflowError.workflowTerminalFailure = true;
               throw workflowError;
             }
 
-            await new Promise((resolve) => setTimeout(resolve, 1400));
+            await new Promise((resolve) => setTimeout(resolve, 900));
           }
         }
         requestCompleted = true;
