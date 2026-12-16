@@ -363,6 +363,9 @@ async function requestSavedJob<T extends Record<string, any>>(
   // A resumed request already has a valid local checkpoint. Keep it as the
   // working result so an early disconnect cannot make the saved draft appear empty.
   let fullText = partial;
+  // DraftingView keeps its visible document in a separate case-scoped key.
+  // Rehydrate it from the task checkpoint whenever a drafting job is resumed.
+  if (type === 'counter-brief' && fullText) onChunk?.(fullText);
   try {
     let autoResumeCount = 0;
     let requestCompleted = false;
@@ -509,10 +512,13 @@ async function requestSavedJob<T extends Record<string, any>>(
                 // A Workflow can finish with an error after Gemini has already
                 // produced useful text. Deliver that text to the drafting UI
                 // before retrying or surfacing the terminal error.
-                if (terminalPartial && terminalPartial !== fullText) {
+                if (terminalPartial) {
                   const addition = terminalPartial.startsWith(fullText) ? terminalPartial.slice(fullText.length) : terminalPartial;
                   fullText = terminalPartial;
-                  if (addition) onChunk?.(addition);
+                  // Send a full snapshot for drafting so the view can recover
+                  // even when every progress-stream connection was interrupted.
+                  if (type === 'counter-brief') onChunk?.(terminalPartial);
+                  else if (addition) onChunk?.(addition);
                 }
                 if (fullText) saveTaskPartial(type, userId, fullText, taskRecoveryScope);
                 if (completed?.stage) saveTaskStage(type, userId, String(completed.stage), taskRecoveryScope);
