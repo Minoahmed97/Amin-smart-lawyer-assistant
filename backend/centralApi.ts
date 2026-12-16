@@ -24,6 +24,7 @@ import qualifyHandler from './gemini/qualify.ts';
 import refineHandler from './gemini/refine.ts';
 import chatHandler from './gemini/chat.ts';
 import geminiOcrHandler from './gemini/ocr.ts';
+import workflowTasksHandler from './gemini/workflowTasks.ts';
 import ocrHandler from './ocr.ts';
 import authHandler from './auth-api.ts';
 import legalCasesHandler from './legalCases.ts';
@@ -65,6 +66,8 @@ const ROUTES: Record<string, Handler> = {
   '/gemini/counter-brief': counterBriefHandler,
   '/gemini/jobs': aiGenerationJobsHandler,
   '/gemini/local-task': localAiTaskHandler,
+  '/gemini/workflow/start': workflowTasksHandler,
+  '/gemini/workflow/status': workflowTasksHandler,
   '/gemini/qualify': qualifyHandler,
   '/gemini/refine': refineHandler,
   '/gemini/chat': chatHandler,
