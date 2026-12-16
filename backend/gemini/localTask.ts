@@ -56,7 +56,6 @@ export default async function handler(req: any, res: any) {
   const incomingPartial = typeof body._resumePartialText === 'string' ? body._resumePartialText : '';
   let rawText = incomingPartial;
   let lastCheckpointText = incomingPartial;
-  let lastCheckpointText = incomingPartial;
   let currentStage = 'drafting';
   let handlerError = '';
   let handlerJson: any = null;
