@@ -608,6 +608,8 @@ type KeyRotationExecutionOptions = {
   attemptedPairs?: Set<string>;
   /** Drafting excludes a key only for confirmed quota exhaustion. */
   draftingMode?: boolean;
+  /** One bounded second pass for provider-wide transient failures before any text is emitted. */
+  retryTransientRound?: boolean;
 };
 
 export async function executeWithKeyRotation<T>(
@@ -642,6 +644,7 @@ export async function executeWithKeyRotation<T>(
   // set of 503/504 and model-scoped 429 responses is retryable work, not proof
   // that every managed key has exhausted its quota.
   let lastTemporaryError: any = null;
+  const transientFailedPairs = new Set<string>();
   let attemptedModelCount = 0;
   const requestedStartIndex = executionOptions?.startKey ? keys.indexOf(executionOptions.startKey) : -1;
   const startIndex = requestedStartIndex >= 0 ? requestedStartIndex : reserveStartIndex(keys.length, 'general');
@@ -701,7 +704,15 @@ export async function executeWithKeyRotation<T>(
           lastError = error;
           const kind = draftingMode ? getDraftingGeminiErrorKind(error) : getGeminiErrorKind(error);
           const status = Number(error?.status || error?.statusCode || error?.response?.status || error?.response?.statusCode || error?.code || error?.error?.code || 0);
-          if (draftingMode && kind === 'temporary') lastTemporaryError = error;
+          if (draftingMode && kind === 'temporary') {
+            lastTemporaryError = error;
+            const diagnostic = String(error?.message || '').toLowerCase();
+            if (status !== 429 && (status === 503 || status === 504 || status === 408 ||
+              /network|fetch failed|connection|socket|econn|timed out|timeout|aborted|high demand|service unavailable|temporarily unavailable/.test(diagnostic)) &&
+              Number(error?.partialCharacters || 0) === 0) {
+              transientFailedPairs.add(pair);
+            }
+          }
           console.warn('[Gemini rotation] attempt failed', {
             key: maskGeminiKey(currentKey),
             model,
@@ -739,6 +750,19 @@ export async function executeWithKeyRotation<T>(
     });
   }
 
+  if (draftingMode && transientFailedPairs.size > 0 && !executionOptions?.retryTransientRound &&
+      deadlineAt - Date.now() > 12000) {
+    // A first pass may have cooled every key/model pair after a temporary 503.
+    // Wait briefly, then make exactly one fresh pass over those transient pairs.
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    for (const pair of transientFailedPairs) keyModelCooldownUntil.delete(pair);
+    return executeWithKeyRotation(action, preferredModels, _ignoredClientFallbackKey, false, {
+      ...executionOptions,
+      attemptedPairs: new Set<string>(),
+      retryTransientRound: true,
+    });
+  }
+
   if (quotaExhaustedKeys.size === keys.length && keys.length > 0) {
     if (draftingMode && lastTemporaryError) throw lastTemporaryError;
     const quotaError: any = new Error('تأكد نفاد حصة جميع مفاتيح Gemini المتاحة؛ لم يُستخدم أي مزود احتياطي.');
@@ -773,6 +797,7 @@ export async function executeWithKeyRotationStream(
   const avoidedPairs = new Set([...explicitlyAvoidedPairs, ...(executionOptions?.attemptedPairs || [])]);
   let attemptedModelCount = 0;
   let lastError: any = null;
+  const transientFailedPairs = new Set<string>();
   const quotaExhaustedKeys = new Set<string>(keys.filter((key) => draftingMode
     ? isCooling(draftingQuotaKeyCooldownUntil, key)
     : isCooling(keyCooldownUntil, key)));
@@ -871,6 +896,11 @@ export async function executeWithKeyRotationStream(
             await new Promise((resolve) => setTimeout(resolve, status === 429 ? 700 : 350));
             continue;
           }
+          if (draftingMode && kind === 'temporary' && status !== 429 &&
+              (status === 503 || status === 504 || status === 408 ||
+               /network|fetch failed|connection|socket|econn|timed out|timeout|aborted|high demand|service unavailable|temporarily unavailable/i.test(String(error?.message || '')))) {
+            transientFailedPairs.add(pair);
+          }
           executionOptions?.attemptedPairs?.add(pair);
           markRotationFailure(currentKey, model, error, 'general', kind, draftingMode);
           if (kind === 'quota' && isCooling(draftingQuotaKeyCooldownUntil, currentKey)) quotaExhaustedKeys.add(currentKey);
@@ -891,6 +921,17 @@ export async function executeWithKeyRotationStream(
     return executeWithKeyRotationStream(action, onChunk, preferredModels, _ignoredClientFallbackKey, false, {
       ...executionOptions,
       avoidPairs: undefined,
+    });
+  }
+  if (draftingMode && transientFailedPairs.size > 0 && !executionOptions?.retryTransientRound &&
+      deadlineAt - Date.now() > 12000) {
+    // Retry transient provider failures once after the normal pair cooldown is cleared.
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    for (const pair of transientFailedPairs) keyModelCooldownUntil.delete(pair);
+    return executeWithKeyRotationStream(action, onChunk, preferredModels, _ignoredClientFallbackKey, false, {
+      ...executionOptions,
+      attemptedPairs: new Set<string>(),
+      retryTransientRound: true,
     });
   }
   if (quotaExhaustedKeys.size === keys.length && keys.length > 0) {
