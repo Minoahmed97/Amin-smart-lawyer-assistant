@@ -420,53 +420,73 @@ async function requestSavedJob<T extends Record<string, any>>(
 
           let workflowCompleted = false;
           let progressIndex = Math.max(0, Number(localStorage.getItem(workflowProgressKey)) || 0);
+          let progressStreamActive: Promise<void> | null = null;
+          let progressStreamClosed = false;
+
+          const acceptProgressLine = (line: string) => {
+            if (!line.trim()) return;
+            let event: any;
+            try { event = JSON.parse(line); } catch { return; }
+            progressIndex += 1;
+            localStorage.setItem(workflowProgressKey, String(progressIndex));
+            if (event?.type !== 'checkpoint' || typeof event.text !== 'string') return;
+            const nextText = event.text;
+            if (nextText.length >= fullText.length && nextText !== fullText) {
+              const addition = nextText.startsWith(fullText) ? nextText.slice(fullText.length) : nextText;
+              fullText = nextText;
+              if (addition) onChunk?.(addition);
+              saveTaskPartial(type, userId, fullText, taskRecoveryScope);
+            }
+            if (event.stage) saveTaskStage(type, userId, String(event.stage), taskRecoveryScope);
+          };
+
+          // The progress stream is deliberately independent from status polling.
+          // A mobile/Vercel connection may close while the Workflow keeps running;
+          // that must never abort the task or discard its locally saved checkpoint.
+          const startProgressStream = () => {
+            if (progressStreamActive || progressStreamClosed || lifecycle?.signal?.aborted) return;
+            progressStreamActive = (async () => {
+              try {
+                const progressResponse = await fetch(
+                  `/api/gemini/workflow/progress?runId=${encodeURIComponent(runId)}&startIndex=${progressIndex}`,
+                  { method: 'GET', headers: getRequestHeaders(), cache: 'no-store', ...(lifecycle?.signal ? { signal: lifecycle.signal } : {}) },
+                );
+                if (!progressResponse.ok || !progressResponse.body) {
+                  const progressErrorData = await progressResponse.json().catch(() => ({}));
+                  throw new Error(progressErrorData?.error || `تعذر استلام تقدم المهمة (${progressResponse.status}).`);
+                }
+                const reader = progressResponse.body.getReader();
+                const decoder = new TextDecoder();
+                let buffer = '';
+                try {
+                  while (true) {
+                    const item = await reader.read();
+                    if (item.done) {
+                      progressStreamClosed = true;
+                      break;
+                    }
+                    buffer += decoder.decode(item.value, { stream: true });
+                    const lines = buffer.split(/\\r?\\n/);
+                    buffer = lines.pop() || '';
+                    for (const line of lines) acceptProgressLine(line);
+                  }
+                  buffer += decoder.decode();
+                  if (buffer.trim()) acceptProgressLine(buffer);
+                } finally {
+                  reader.releaseLock();
+                }
+              } catch (progressError: any) {
+                if (!lifecycle?.signal?.aborted) {
+                  console.warn('[AI] Workflow progress connection interrupted; status polling will continue and the stream will reconnect.', progressError);
+                }
+              } finally {
+                progressStreamActive = null;
+              }
+            })();
+          };
+
           while (!workflowCompleted) {
-            const progressResponse = await fetch(
-              `/api/gemini/workflow/progress?runId=${encodeURIComponent(runId)}&startIndex=${progressIndex}`,
-              { method: 'GET', headers: getRequestHeaders(), cache: 'no-store', ...(lifecycle?.signal ? { signal: lifecycle.signal } : {}) },
-            );
-            if (!progressResponse.ok || !progressResponse.body) {
-              const progressErrorData = await progressResponse.json().catch(() => ({}));
-              const progressError: any = new Error(progressErrorData?.error || `تعذر استلام تقدم المهمة (${progressResponse.status}).`);
-              progressError.statusCode = progressResponse.status;
-              progressError.status = progressResponse.status;
-              throw progressError;
-            }
-
-            const reader = progressResponse.body.getReader();
-            const decoder = new TextDecoder();
-            let buffer = '';
-            const acceptProgressLine = (line: string) => {
-              if (!line.trim()) return;
-              let event: any;
-              try { event = JSON.parse(line); } catch { return; }
-              progressIndex += 1;
-              localStorage.setItem(workflowProgressKey, String(progressIndex));
-              if (event?.type !== 'checkpoint' || typeof event.text !== 'string') return;
-              const nextText = event.text;
-              if (nextText.length >= fullText.length && nextText !== fullText) {
-                const addition = nextText.startsWith(fullText) ? nextText.slice(fullText.length) : nextText;
-                fullText = nextText;
-                if (addition) onChunk?.(addition);
-                saveTaskPartial(type, userId, fullText, taskRecoveryScope);
-              }
-              if (event.stage) saveTaskStage(type, userId, String(event.stage), taskRecoveryScope);
-            };
-            try {
-              while (true) {
-                const item = await reader.read();
-                if (item.done) break;
-                buffer += decoder.decode(item.value, { stream: true });
-                const lines = buffer.split(/\r?\n/);
-                buffer = lines.pop() || '';
-                for (const line of lines) acceptProgressLine(line);
-              }
-              buffer += decoder.decode();
-              if (buffer.trim()) acceptProgressLine(buffer);
-            } finally {
-              reader.releaseLock();
-            }
-
+            startProgressStream();
             const statusResponse = await fetch('/api/gemini/workflow/status', {
               method: 'POST',
               headers: getRequestHeaders(),
@@ -482,6 +502,7 @@ async function requestSavedJob<T extends Record<string, any>>(
             }
 
             if (statusData.status === 'completed') {
+              if (progressStreamActive) await progressStreamActive;
               const completed = statusData.result;
               if (!completed?.ok || typeof completed.result !== 'string' || !completed.result.trim()) {
                 fullText = String(completed?.partial || fullText || '');
@@ -512,6 +533,7 @@ async function requestSavedJob<T extends Record<string, any>>(
             }
 
             if (statusData.status === 'failed' || statusData.status === 'cancelled') {
+              if (progressStreamActive) await progressStreamActive;
               localStorage.setItem(workflowAttemptKey, String(workflowAttempt + 1));
               localStorage.removeItem(workflowRunKey);
               localStorage.removeItem(workflowProgressKey);
