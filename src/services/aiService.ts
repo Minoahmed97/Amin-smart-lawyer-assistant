@@ -505,7 +505,15 @@ async function requestSavedJob<T extends Record<string, any>>(
               if (progressStreamActive) await progressStreamActive;
               const completed = statusData.result;
               if (!completed?.ok || typeof completed.result !== 'string' || !completed.result.trim()) {
-                fullText = String(completed?.partial || fullText || '');
+                const terminalPartial = String(completed?.partial || fullText || '');
+                // A Workflow can finish with an error after Gemini has already
+                // produced useful text. Deliver that text to the drafting UI
+                // before retrying or surfacing the terminal error.
+                if (terminalPartial && terminalPartial !== fullText) {
+                  const addition = terminalPartial.startsWith(fullText) ? terminalPartial.slice(fullText.length) : terminalPartial;
+                  fullText = terminalPartial;
+                  if (addition) onChunk?.(addition);
+                }
                 if (fullText) saveTaskPartial(type, userId, fullText, taskRecoveryScope);
                 if (completed?.stage) saveTaskStage(type, userId, String(completed.stage), taskRecoveryScope);
                 const nextAttempt = workflowAttempt + 1;
