@@ -37,9 +37,9 @@ export default async function handler(req: any, res: any) {
   if (!taskHandler) return res.status(400).json({ error: 'نوع المهمة المحلية غير مدعوم.' });
   await requireActiveSession(req);
   const resumeAtReview = body._resumeStage === 'reviewing' && ['counter-brief', 'deconstruct'].includes(taskType);
-  const taskDeadlineAt = Date.now() + 200000;
-  // Keep the whole browser-owned request below Vercel's 300s function ceiling.
-  // Drafting receives up to 190s; the legal review stage retains a separate 90s budget.
+  const taskDeadlineAt = Date.now() + 270000;
+  // Keep each Workflow step below Vercel's 300s function ceiling while giving
+  // long legal drafting up to 255s. Legal review remains separately resumable.
 
   res.statusCode = 200;
   res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
