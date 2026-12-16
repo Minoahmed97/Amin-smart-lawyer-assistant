@@ -352,7 +352,7 @@ async function requestSavedJob<T extends Record<string, any>>(
   const resumeStage = resumeId ? readTaskStage(type, userId, taskRecoveryScope) : 'drafting';
   const requestPayload: Record<string, any> = {
     ...jobPayload,
-    ...(!isOcr ? { taskType: routeTaskType, stream: true } : {}),
+    ...(!isOcr ? { taskType: routeTaskType, stream: true, _clientTaskId: jobId } : {}),
     ...(partial ? { _resumePartialText: partial } : {}),
     ...(!isOcr && resumeId ? { _resumeStage: resumeStage } : {}),
   };
@@ -389,75 +389,81 @@ async function requestSavedJob<T extends Record<string, any>>(
           onChunk?.(fullText);
           saveTaskPartial(type, userId, fullText, taskRecoveryScope);
         } else {
-          if (!response.body) throw new Error('المتصفح لم يوفّر قناة استلام نتيجة المهمة.');
-          const reader = response.body.getReader();
-          const decoder = new TextDecoder();
-          const contentType = (response.headers.get('content-type') || '').toLowerCase();
-          const isSse = contentType.includes('text/event-stream');
-          let buffer = '';
-          let streamError = '';
-          let streamDone = false;
-          let finalReviewedDocumentReceived = false;
-          let reviewRequiredText = '';
-          const consumeEvent = (raw: string) => {
-            const lines = raw.split(/\r?\n/);
-            const rawPayload = isSse
-              ? lines.filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trimStart()).join('\n').trim()
-              : raw.trim();
-            if (!rawPayload || rawPayload === '[DONE]') return;
-            let event: any;
-            try { event = JSON.parse(rawPayload); } catch { return; }
-            if (event.type === 'checkpoint' && typeof event.text === 'string' && event.text) {
-              fullText = event.text;
-              saveTaskPartial(type, userId, fullText, taskRecoveryScope);
-              if (typeof event.stage === 'string') saveTaskStage(type, userId, event.stage, taskRecoveryScope);
-            } else if (event.type === 'chunk' && typeof event.text === 'string' && event.text) {
-              fullText = event.text;
-              onChunk?.(event.text);
-              saveTaskPartial(type, userId, fullText, taskRecoveryScope);
-              // localTask emits a result chunk only after the legal review has completed.
-              // If the transport closes after that complete document but before the
-              // trailing `done` event, do not misreport a successful drafting run as failed.
-              if (type === 'counter-brief' && event.text.includes('[[AMIN_DOCUMENT]]') && event.text.includes('[[/AMIN_DOCUMENT]]')) {
-                finalReviewedDocumentReceived = true;
-              }
-            } else if (event.type === 'review-required' && typeof event.text === 'string' && event.text) {
-              reviewRequiredText = event.text;
-              fullText = event.text;
-              saveTaskPartial(type, userId, fullText, taskRecoveryScope);
-              saveTaskStage(type, userId, 'reviewing', taskRecoveryScope);
-              lifecycle?.onStage?.('reviewing');
-            } else if (event.type === 'error') {
-              streamError = String(event.error || 'فشلت المهمة.');
-            } else if (event.type === 'done') {
-              streamDone = true;
-            } else if (event.type === 'stage' && event.stage === 'reviewing') {
-              lifecycle?.onStage?.('reviewing');
-              saveTaskStage(type, userId, 'reviewing', taskRecoveryScope);
+          const workflowRunKey = `${key}:workflow:${jobId}`;
+          const workflowAttemptKey = `${key}:workflow-attempt:${jobId}`;
+          const workflowAttempt = Math.max(0, Number(localStorage.getItem(workflowAttemptKey)) || 0);
+          let runId = localStorage.getItem(workflowRunKey) || "";
+          if (!runId) {
+            const startResponse = await fetch('/api/gemini/workflow/start', {
+              method: 'POST',
+              headers: getRequestHeaders(),
+              body: JSON.stringify({
+                taskType: routeTaskType,
+                payload: requestPayload,
+                _clientTaskId: jobId,
+                _workflowAttempt: workflowAttempt,
+              }),
+              cache: 'no-store',
+            });
+            const startData = await startResponse.json().catch(() => ({}));
+            if (!startResponse.ok || !startData?.runId) {
+              const startError: any = new Error(startData?.error || `تعذر بدء المهمة الدائمة (${startResponse.status}).`);
+              startError.statusCode = startResponse.status;
+              startError.status = startResponse.status;
+              throw startError;
             }
-          };
-          while (true) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            const separator = isSse ? /\r?\n\r?\n/ : /\r?\n/;
-            const parts = buffer.split(separator);
-            buffer = parts.pop() || '';
-            for (const part of parts) consumeEvent(part);
-            if (streamError) break;
+            runId = String(startData.runId);
+            localStorage.setItem(workflowRunKey, runId);
           }
-          buffer += decoder.decode();
-          if (buffer.trim()) consumeEvent(buffer);
-          if (streamError) throw new Error(streamError);
-          if (!streamDone && !(type === 'counter-brief' && finalReviewedDocumentReceived)) {
-            throw new Error('انقطع اتصال المهمة قبل وصول إشارة الاكتمال؛ ستُستكمل من آخر نقطة محفوظة.');
+
+          let workflowCompleted = false;
+          while (!workflowCompleted) {
+            const statusResponse = await fetch('/api/gemini/workflow/status', {
+              method: 'POST',
+              headers: getRequestHeaders(),
+              body: JSON.stringify({ runId }),
+              cache: 'no-store',
+            });
+            const statusData = await statusResponse.json().catch(() => ({}));
+            if (!statusResponse.ok) {
+              const statusError: any = new Error(statusData?.error || `تعذر استعادة حالة المهمة (${statusResponse.status}).`);
+              statusError.statusCode = statusResponse.status;
+              statusError.status = statusResponse.status;
+              throw statusError;
+            }
+
+            if (statusData.status === 'completed') {
+              const completed = statusData.result;
+              if (!completed?.ok || typeof completed.result !== 'string' || !completed.result.trim()) {
+                fullText = String(completed?.partial || fullText || '');
+                if (fullText) saveTaskPartial(type, userId, fullText, taskRecoveryScope);
+                if (completed?.stage) saveTaskStage(type, userId, String(completed.stage), taskRecoveryScope);
+                const nextAttempt = workflowAttempt + 1;
+                localStorage.setItem(workflowAttemptKey, String(nextAttempt));
+                localStorage.removeItem(workflowRunKey);
+                const workflowError: any = new Error(String(completed?.error || 'انتهت المهمة دون نتيجة قانونية مكتملة.'));
+                workflowError.workflowTerminalFailure = true;
+                throw workflowError;
+              }
+              fullText = completed.result;
+              onChunk?.(fullText);
+              saveTaskPartial(type, userId, fullText, taskRecoveryScope);
+              localStorage.removeItem(workflowRunKey);
+              localStorage.removeItem(workflowAttemptKey);
+              workflowCompleted = true;
+              continue;
+            }
+
+            if (statusData.status === 'failed' || statusData.status === 'cancelled') {
+              localStorage.setItem(workflowAttemptKey, String(workflowAttempt + 1));
+              localStorage.removeItem(workflowRunKey);
+              const workflowError: any = new Error(String(statusData.error || 'تعذر إكمال المهمة الدائمة على الخادم.'));
+              workflowError.workflowTerminalFailure = true;
+              throw workflowError;
+            }
+
+            await new Promise((resolve) => setTimeout(resolve, 1400));
           }
-          if (reviewRequiredText) {
-            requestPayload._resumePartialText = reviewRequiredText;
-            requestPayload._resumeStage = 'reviewing';
-            continue;
-          }
-          if (!fullText.trim()) throw new Error('لم تُنتج المهمة نتيجة نصية صالحة.');
         }
         requestCompleted = true;
       } catch (attemptError: any) {
@@ -473,7 +479,7 @@ async function requestSavedJob<T extends Record<string, any>>(
         // (401/403 and other permanent 4xx responses are excluded above).
         const resumableTask = ['counter-brief', 'deconstruct', 'reply', 'qualify'].includes(type);
         const canResume = !isOcr && resumableTask &&
-          resumableFailure && autoResumeCount < 2 && !lifecycle?.signal?.aborted;
+          (resumableFailure || attemptError?.workflowTerminalFailure === true) && autoResumeCount < 2 && !lifecycle?.signal?.aborted;
         if (!canResume) throw attemptError;
 
         autoResumeCount += 1;
