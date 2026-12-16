@@ -36,6 +36,11 @@ async function executeLegalTaskStep(
   const publishProgress = (event: any) => {
     progressWrites = progressWrites.then(() => progressWriter.write(event));
   };
+  const closeProgress = async () => {
+    await progressWrites;
+    await progressWriter.close();
+    progressWriter.releaseLock();
+  };
   let statusCode = 200;
   const res: any = {
     statusCode: 200,
@@ -65,6 +70,8 @@ async function executeLegalTaskStep(
     await progressWrites;
   } catch (error: any) {
     await progressWrites.catch(() => undefined);
+    await progressWriter.close().catch(() => undefined);
+    progressWriter.releaseLock();
     return {
       error: String(error?.message || "تعذر تنفيذ المهمة."),
       partial: String(events.filter((event) => event.type === "checkpoint").at(-1)?.text || ""),
@@ -76,6 +83,7 @@ async function executeLegalTaskStep(
   const finalChunk = [...events].reverse().find((event) => event.type === "chunk" && typeof event.text === "string");
   const failure = [...events].reverse().find((event) => event.type === "error");
   if (failure) {
+    await closeProgress();
     return {
       error: String(failure.error || "تعذر إكمال المهمة."),
       partial: String(checkpoint?.text || ""),
@@ -84,16 +92,16 @@ async function executeLegalTaskStep(
   }
   if (finalChunk?.text) {
     publishProgress({ type: "checkpoint", text: String(finalChunk.text), stage: "completed" });
-    await progressWrites;
+    await closeProgress();
     return { result: String(finalChunk.text), stage: "completed" };
   }
   const jsonResult = [...events].reverse().find((event) => event.type === "json")?.value?.result;
   if (typeof jsonResult === "string" && jsonResult.trim()) {
     publishProgress({ type: "checkpoint", text: jsonResult, stage: "completed" });
-    await progressWrites;
+    await closeProgress();
     return { result: jsonResult, stage: "completed" };
   }
-  await progressWrites;
+  await closeProgress();
   return {
     error: statusCode >= 400 ? `تعذر تنفيذ المهمة (${statusCode}).` : "لم تُرجع المهمة نتيجة مكتملة.",
     partial: String(checkpoint?.text || ""),
