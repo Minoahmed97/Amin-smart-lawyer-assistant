@@ -6,6 +6,31 @@ const ALLOWED_TASK_TYPES = new Set(["counter-brief", "deconstruct", "qualify", "
 
 export default async function workflowTasksHandler(req: any, res: any) {
   const route = String(req?.url || "").split("?")[0].replace(/\/+$/, "");
+  if (req.method === "GET" && route.endsWith("/workflow/progress")) {
+    await requireActiveSession(req);
+    const runId = String(req.query?.runId || "").trim();
+    const startIndex = Math.max(0, Math.min(1000000, Number(req.query?.startIndex) || 0));
+    if (!runId || runId.length > 200) return res.status(400).json({ error: "معرّف المهمة غير صالح." });
+    const run = getRun(runId);
+    if (!(await run.exists)) return res.status(404).json({ error: "لم يتم العثور على المهمة." });
+    res.status(200);
+    res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+    res.setHeader("Cache-Control", "no-store, no-cache, no-transform");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.flushHeaders?.();
+    const reader = run.getReadable({ namespace: "progress", startIndex }).getReader();
+    try {
+      while (true) {
+        const item = await reader.read();
+        if (item.done) break;
+        if (!res.writableEnded) res.write(JSON.stringify(item.value) + "\n");
+      }
+    } finally {
+      reader.releaseLock();
+      if (!res.writableEnded) res.end();
+    }
+    return;
+  }
   if (req.method !== "POST") return res.status(405).json({ error: "Method Not Allowed" });
   const { session } = await requireActiveSession(req);
 
