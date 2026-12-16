@@ -495,9 +495,14 @@ async function requestSavedJob<T extends Record<string, any>>(
                 workflowError.workflowTerminalFailure = true;
                 throw workflowError;
               }
+              const textBeforeFinal = fullText;
               fullText = completed.result;
-              if (!fullText.startsWith(partial)) onChunk?.(fullText);
-              else if (fullText.length > partial.length && fullText === partial) onChunk?.(fullText.slice(partial.length));
+              if (fullText.startsWith(textBeforeFinal)) {
+                const finalAddition = fullText.slice(textBeforeFinal.length);
+                if (finalAddition) onChunk?.(finalAddition);
+              } else if (fullText !== textBeforeFinal) {
+                onChunk?.(fullText);
+              }
               saveTaskPartial(type, userId, fullText, taskRecoveryScope);
               localStorage.removeItem(workflowRunKey);
               localStorage.removeItem(workflowProgressKey);
