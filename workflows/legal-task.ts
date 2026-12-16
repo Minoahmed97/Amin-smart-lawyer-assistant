@@ -59,21 +59,13 @@ async function executeLegalTaskStep(
   }
 
   const checkpoint = [...events].reverse().find((event) => event.type === "checkpoint");
-  const review = [...events].reverse().find((event) => event.type === "review-required");
   const finalChunk = [...events].reverse().find((event) => event.type === "chunk" && typeof event.text === "string");
   const failure = [...events].reverse().find((event) => event.type === "error");
   if (failure) {
     return {
       error: String(failure.error || "تعذر إكمال المهمة."),
-      partial: String(checkpoint?.text || review?.text || ""),
-      stage: String(checkpoint?.stage || review?.stage || "drafting"),
-    };
-  }
-  if (review) {
-    return {
-      reviewRequired: String(review.text || ""),
-      partial: String(review.text || ""),
-      stage: "reviewing",
+      partial: String(checkpoint?.text || ""),
+      stage: String(checkpoint?.stage || "drafting"),
     };
   }
   if (finalChunk?.text) return { result: String(finalChunk.text), stage: "completed" };
@@ -109,6 +101,6 @@ export async function runLegalTaskWorkflow(input: LegalTaskInput) {
     ok: false,
     error: "تجاوزت المهمة عدد مراحل الاستكمال الآمن؛ احتُفظ بآخر نقطة محفوظة.",
     partial: String(payload._resumePartialText || ""),
-    stage: "reviewing",
+    stage: "drafting",
   };
 }
