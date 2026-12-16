@@ -81,26 +81,17 @@ async function executeLegalTaskStep(
 export async function runLegalTaskWorkflow(input: LegalTaskInput) {
   "use workflow";
 
-  let payload = input.payload;
-  for (let segment = 0; segment < 80; segment += 1) {
-    const outcome = await executeLegalTaskStep(
-      input.userId,
-      input.username,
-      input.taskType,
-      payload,
-    );
-    if (outcome.result) return { ok: true, result: outcome.result, stage: "completed" };
-    return {
-      ok: false,
-      error: outcome.error || "تعذر إكمال المهمة.",
-      partial: outcome.partial || "",
-      stage: outcome.stage || "drafting",
-    };
-  }
+  const outcome = await executeLegalTaskStep(
+    input.userId,
+    input.username,
+    input.taskType,
+    input.payload,
+  );
+  if (outcome.result) return { ok: true, result: outcome.result, stage: "completed" };
   return {
     ok: false,
-    error: "تجاوزت المهمة عدد مراحل الاستكمال الآمن؛ احتُفظ بآخر نقطة محفوظة.",
-    partial: String(payload._resumePartialText || ""),
-    stage: "drafting",
+    error: outcome.error || "تعذر إكمال المهمة.",
+    partial: outcome.partial || "",
+    stage: outcome.stage || "drafting",
   };
 }
