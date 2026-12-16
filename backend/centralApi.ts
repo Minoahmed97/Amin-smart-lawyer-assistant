@@ -68,6 +68,7 @@ const ROUTES: Record<string, Handler> = {
   '/gemini/local-task': localAiTaskHandler,
   '/gemini/workflow/start': workflowTasksHandler,
   '/gemini/workflow/status': workflowTasksHandler,
+  '/gemini/workflow/progress': workflowTasksHandler,
   '/gemini/qualify': qualifyHandler,
   '/gemini/refine': refineHandler,
   '/gemini/chat': chatHandler,
