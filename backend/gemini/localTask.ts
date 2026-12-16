@@ -56,6 +56,23 @@ export default async function handler(req: any, res: any) {
   };
   const makeReviewCheckpoint = (documentText: string, state: { reviewedChunks: string[]; nextIndex: number }) =>
     REVIEW_CHECKPOINT_PREFIX + JSON.stringify({ version: 1, documentText, reviewedChunks: state.reviewedChunks, nextIndex: state.nextIndex });
+  const extractReviewDocument = (text: string): string => {
+    const tagged = text.match(/\[\[\s*AMIN_DOCUMENT\s*\]\]([\s\S]*?)(?:\[\[\s*\/AMIN_DOCUMENT\s*\]\]|$)/i);
+    if (tagged?.[1]?.trim()) return tagged[1].trim();
+    // The internal completion marker is verified by generateDeepLegalResponse.
+    // If the model omitted document tags, accept only the section after the
+    // mandatory strategy closing tag, never an arbitrary preamble.
+    const strategyEnd = /\[\[\s*\/AMIN_STRATEGY\s*\]\]/i.exec(text);
+    if (strategyEnd && strategyEnd.index >= 0) {
+      const candidate = text.slice(strategyEnd.index + strategyEnd[0].length)
+        .replace(/^\s*\[\[\s*AMIN_DOCUMENT\s*\]\]/i, '')
+        .replace(/\[\[\s*\/AMIN_DOCUMENT\s*\]\]\s*$/i, '')
+        .trim();
+      if (candidate.length >= 120) return candidate;
+    }
+    return '';
+  };
+
   sendEvent({ type: 'start' });
   const heartbeat = setInterval(() => sendEvent({ type: 'keepalive' }), 5000);
 
@@ -165,7 +182,7 @@ export default async function handler(req: any, res: any) {
       }
       const proposedDocument = isDeconstructionReport
         ? rawText.match(/\[\[AMIN_PROPOSED_DOCUMENT\]\]([\s\S]*?)\[\[\/AMIN_PROPOSED_DOCUMENT\]\]/)?.[1]?.trim() || ''
-        : rawText.match(/\[\[AMIN_DOCUMENT\]\]([\s\S]*?)\[\[\/AMIN_DOCUMENT\]\]/)?.[1]?.trim() || '';
+        : extractReviewDocument(rawText);
       if (proposedDocument) {
         sendEvent({ type: 'stage', stage: 'reviewing' });
         const vaultContext = String(body.vaultContext || '');
@@ -189,7 +206,7 @@ export default async function handler(req: any, res: any) {
         }
         const reviewedDocument = String(review?.document || '').trim();
         if (!reviewedDocument) throw new Error('لم تُرجع مراجعة المستند نصاً صالحاً؛ احتُفظ بالمسودة محلياً ولم يُعتمد مستند غير مكتمل.');
-        const strategy = rawText.match(/\[\[AMIN_STRATEGY\]\][\s\S]*?\[\[\/AMIN_STRATEGY\]\]/)?.[0] || '';
+        const strategy = rawText.match(/\[\[\s*AMIN_STRATEGY\s*\]\][\s\S]*?\[\[\s*\/AMIN_STRATEGY\s*\]\]/i)?.[0] || '';
         finalText = (strategy ? strategy + '\n\n' : '') + '[[AMIN_DOCUMENT]]\n' + reviewedDocument + '\n[[/AMIN_DOCUMENT]]';
       } else if (!isDeconstructionReport) {
         throw new Error('لم يُعثر على متن المستند المحدد بعلامات المراجعة؛ احتُفظ بالمسودة محلياً ولم يُعتمد نص غير مكتمل.');
