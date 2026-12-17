@@ -297,7 +297,8 @@ function createOcrAbortError(): Error {
 }
 
 export async function cancelSavedOcrTask(_jobId: string): Promise<void> {
-  // AbortController cancels the browser-owned request; no remote job exists.
+  // The caller aborts local polling; a started Vercel Workflow remains durable
+  // and can be resumed from its locally saved run ID if the view is reopened.
 }
 
 async function requestSavedJob<T extends Record<string, any>>(
