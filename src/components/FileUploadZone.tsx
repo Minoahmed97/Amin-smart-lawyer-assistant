@@ -616,15 +616,13 @@ const handleRemoveStoredItem = async (item: StoredFileBatchItem) => {
 const taskKey = makeFileTaskKey(effectiveUserId, recoveryScope, item.id);
 CANCELLED_FILE_TASKS.add(taskKey);
 try {
-await deleteFileBatchItem(item.id, effectiveUserId, recoveryScope);
 const activeController = ACTIVE_FILE_TASK_CONTROLLERS.get(taskKey);
 activeController?.abort();
-if (item.jobId) {
-  acknowledgeSavedOcrJob(recoveryScope, effectiveUserId, item.jobId);
-  if (!activeController && (item.status === 'preparing' || item.status === 'processing')) {
-    await cancelSavedOcrTask(item.jobId);
-  }
+if (item.jobId && (item.status === 'preparing' || item.status === 'processing')) {
+  await cancelSavedOcrTask(item.jobId);
 }
+await deleteFileBatchItem(item.id, effectiveUserId, recoveryScope);
+if (item.jobId) acknowledgeSavedOcrJob(recoveryScope, effectiveUserId, item.jobId);
 setStoredItems((previous) => previous.filter((record) => record.id !== item.id));
 setCurrentFileId((current) => current === item.id ? '' : current);
 } catch (error: any) {
