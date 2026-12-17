@@ -582,7 +582,14 @@ async function requestSavedJob<T extends Record<string, any>>(
       } catch (attemptError: any) {
         const attemptMessage = String(attemptError?.message || attemptError || '');
         const attemptStatus = Number(attemptError?.statusCode || attemptError?.status);
-        const resumableFailure = attemptError instanceof TypeError ||
+        const missingWorkflowRun = attemptStatus === 404 && /لم يتم العثور على المهمة/.test(attemptMessage);
+        if (missingWorkflowRun) {
+          localStorage.removeItem(`${key}:workflow:${jobId}`);
+          localStorage.removeItem(`${key}:workflow-progress:${jobId}`);
+          const previousAttempt = Math.max(0, Number(localStorage.getItem(`${key}:workflow-attempt:${jobId}`)) || 0);
+          localStorage.setItem(`${key}:workflow-attempt:${jobId}`, String(previousAttempt + 1));
+        }
+        const resumableFailure = missingWorkflowRun || attemptError instanceof TypeError ||
           attemptStatus === 502 || attemptStatus === 503 || attemptStatus === 504 ||
           /failed to fetch|networkerror|network error|load failed|fetch failed|connection reset|socket hang up|econnreset|انقطع اتصال المهمة|انتهت المهلة المتاحة للتوليد|انتهى الوقت المتاح|انتهت مهلة المراجعة الآمنة|لم يتبق وقت آمن كافٍ لمراجعة|لم تكتمل مراجعة الجزء|لم تكتمل الإجابة|this operation was aborted|operation was aborted|high demand|service unavailable|temporarily unavailable/i.test(attemptMessage);
         // All browser-owned legal tasks use the same checkpoint recovery policy.
