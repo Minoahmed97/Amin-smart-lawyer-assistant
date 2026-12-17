@@ -16,7 +16,11 @@ function isDurableResultKey(key: string): boolean {
     key.startsWith('judicial_reply_result_') ||
     key.startsWith('amin_judicial_draft_result_user_') ||
     (key.startsWith('amin_smart_document_editor_') && key.endsWith('_gemini_result')) ||
-    key.startsWith('amin_legal_followup_');
+    key.startsWith('amin_legal_followup_') ||
+    key.startsWith('amin_ai_job_payload_') ||
+    key.startsWith('amin_ai_job_partial_') ||
+    key.startsWith('amin_ai_job_stage_') ||
+    key.startsWith('amin_judicial_draft_job_payload_');
 }
 
 function openDurableResultDb(): Promise<IDBDatabase | null> {
@@ -202,6 +206,12 @@ export const persistentStorage = {
         console.warn('Session fallback storage write failed:', e);
       }
     }
+  },
+
+  async setItemAsync(key: string, rawValue: string): Promise<void> {
+    const value = rawValue === undefined || rawValue === null ? '' : String(rawValue);
+    this.setItem(key, value);
+    if (isDurableResultKey(key)) await writeDurableResult(key, value);
   },
 
   async getItemAsync(key: string, defaultValue: string = ''): Promise<string> {
