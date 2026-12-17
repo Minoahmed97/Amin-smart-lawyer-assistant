@@ -521,7 +521,9 @@ export async function extractTextFromAnyFile(file: File, recoveryScope = 'genera
     } catch {
       const base64Data = await fileToBase64(file);
       const mimeType = resolveMimeType(file);
-      extractedText = await extractTextViaServerOCR(base64Data, mimeType, fileName);
+      const savedTask = await runQueuedOcrTask(base64Data, mimeType, fileName, recoveryScope, options);
+      extractedText = savedTask.text;
+      backgroundJobId = savedTask.jobId;
     }
   }
   // 3. ملفات وورد القديمة .doc
@@ -531,7 +533,9 @@ export async function extractTextFromAnyFile(file: File, recoveryScope = 'genera
     } catch {
       const base64Data = await fileToBase64(file);
       const mimeType = resolveMimeType(file);
-      extractedText = await extractTextViaServerOCR(base64Data, mimeType, fileName);
+      const savedTask = await runQueuedOcrTask(base64Data, mimeType, fileName, recoveryScope, options);
+      extractedText = savedTask.text;
+      backgroundJobId = savedTask.jobId;
     }
   }
   // 4. PDF: extract selectable text locally and OCR only pages containing images.
