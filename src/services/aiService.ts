@@ -456,6 +456,16 @@ async function requestSavedJob<T extends Record<string, any>>(
             runId = String(startData.runId);
             localStorage.setItem(workflowRunKey, runId);
             localStorage.removeItem(workflowProgressKey);
+            // If the user removed the file while the start request was in flight,
+            // cancel the newly-created background run before polling it.
+            if (isOcr && lifecycle?.signal?.aborted) {
+              await fetch('/api/gemini/workflow/cancel', {
+                method: 'POST', headers: getRequestHeaders(),
+                body: JSON.stringify({ runId }), cache: 'no-store',
+              }).catch(() => undefined);
+              localStorage.removeItem(workflowRunKey);
+              throw createOcrAbortError();
+            }
           }
 
           let workflowCompleted = false;
