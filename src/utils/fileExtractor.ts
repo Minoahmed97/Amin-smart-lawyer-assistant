@@ -521,7 +521,7 @@ export async function extractTextFromAnyFile(file: File, recoveryScope = 'genera
     } catch {
       const base64Data = await fileToBase64(file);
       const mimeType = resolveMimeType(file);
-      const savedTask = await runQueuedOcrTask(base64Data, mimeType, fileName, recoveryScope, options);
+      const savedTask = await runSavedOcrTask(base64Data, mimeType, fileName, recoveryScope, options.userId || getActiveLawyerUserId(), options.jobId, { signal: options.signal, onStatus: options.onJobStatus });
       extractedText = savedTask.text;
       backgroundJobId = savedTask.jobId;
     }
@@ -533,7 +533,7 @@ export async function extractTextFromAnyFile(file: File, recoveryScope = 'genera
     } catch {
       const base64Data = await fileToBase64(file);
       const mimeType = resolveMimeType(file);
-      const savedTask = await runQueuedOcrTask(base64Data, mimeType, fileName, recoveryScope, options);
+      const savedTask = await runSavedOcrTask(base64Data, mimeType, fileName, recoveryScope, options.userId || getActiveLawyerUserId(), options.jobId, { signal: options.signal, onStatus: options.onJobStatus });
       extractedText = savedTask.text;
       backgroundJobId = savedTask.jobId;
     }
