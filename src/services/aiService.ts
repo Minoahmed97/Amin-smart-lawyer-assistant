@@ -296,9 +296,28 @@ function createOcrAbortError(): Error {
   return error;
 }
 
-export async function cancelSavedOcrTask(_jobId: string): Promise<void> {
-  // The caller aborts local polling; a started Vercel Workflow remains durable
-  // and can be resumed from its locally saved run ID if the view is reopened.
+export async function cancelSavedOcrTask(jobId: string): Promise<void> {
+  if (!jobId || typeof localStorage === 'undefined') return;
+  for (let index = 0; index < localStorage.length; index += 1) {
+    const key = localStorage.key(index);
+    if (!key?.startsWith('amin_ai_job_ocr_') || localStorage.getItem(key) !== jobId) continue;
+    const runKey = `${key}:workflow:${jobId}`;
+    const runId = localStorage.getItem(runKey);
+    if (!runId) return;
+    const response = await fetch('/api/gemini/workflow/cancel', {
+      method: 'POST',
+      headers: getRequestHeaders(),
+      body: JSON.stringify({ runId }),
+      cache: 'no-store',
+    });
+    if (!response.ok && response.status !== 404) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data?.error || `تعذر إيقاف مهمة OCR الخلفية (${response.status}).`);
+    }
+    localStorage.removeItem(runKey);
+    localStorage.removeItem(`${key}:workflow-progress:${jobId}`);
+    return;
+  }
 }
 
 async function requestSavedJob<T extends Record<string, any>>(
