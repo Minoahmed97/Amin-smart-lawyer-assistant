@@ -67,6 +67,15 @@ export default async function workflowTasksHandler(req: any, res: any) {
     }
   }
 
+  if (route.endsWith("/workflow/cancel")) {
+    const runId = String(body.runId || "").trim();
+    if (!runId || runId.length > 200) return res.status(400).json({ error: "معرّف المهمة غير صالح." });
+    const run = getRun(runId);
+    if (!(await run.exists)) return res.status(404).json({ error: "لم يتم العثور على المهمة." });
+    await run.cancel();
+    return res.status(200).json({ ok: true, status: "cancelled" });
+  }
+
   if (route.endsWith("/workflow/status")) {
     const runId = String(body.runId || "").trim();
     if (!runId || runId.length > 200) return res.status(400).json({ error: "معرّف المهمة غير صالح." });
