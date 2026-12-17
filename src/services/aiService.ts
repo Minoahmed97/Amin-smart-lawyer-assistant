@@ -407,7 +407,7 @@ async function requestSavedJob<T extends Record<string, any>>(
           fullText = String(data?.text || data?.result || '').trim();
           if (!fullText) throw new Error('لم تُرجع خدمة OCR نصاً صالحاً.');
           onChunk?.(fullText);
-          saveTaskPartial(type, userId, fullText, taskRecoveryScope);
+          await saveTaskPartial(type, userId, fullText, taskRecoveryScope);
         } else {
           const workflowRunKey = `${key}:workflow:${jobId}`;
           const workflowAttemptKey = `${key}:workflow-attempt:${jobId}`;
