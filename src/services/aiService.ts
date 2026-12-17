@@ -305,7 +305,7 @@ async function requestSavedJob<T extends Record<string, any>>(
     ? (readTaskPayload(type, userId, taskRecoveryScope) || readDraftJobPayload(userId, initialDraftFingerprint, jobId))
     : readTaskPayload(type, userId, taskRecoveryScope);
   if (!hasProvidedPayload && savedPayload) jobPayload = savedPayload as T;
-  if (type === 'ocr' && resumeId && !hasProvidedPayload && !savedPayload) {
+  if (type === 'ocr' && resumeId && !hasProvidedPayload && !savedPayload && !localStorage.getItem(`${key}:workflow:${jobId}`)) {
     const rebuildError: any = new Error('مصدر OCR الأصلي محفوظ محلياً؛ أعد تجهيز الملف من مخزن الجهاز لاستكمال المهمة.');
     rebuildError.statusCode = 404;
     throw rebuildError;
@@ -371,7 +371,7 @@ async function requestSavedJob<T extends Record<string, any>>(
     let requestCompleted = false;
     while (!requestCompleted) {
       try {
-        if (isOcr) {
+        if (isOcr && requestPayload._useDirectOcr === true) {
           const response = await fetch(route, {
             method: 'POST',
             headers: getRequestHeaders(),
@@ -526,7 +526,8 @@ async function requestSavedJob<T extends Record<string, any>>(
                 localStorage.setItem(workflowAttemptKey, String(nextAttempt));
                 localStorage.removeItem(workflowRunKey);
                 localStorage.removeItem(workflowProgressKey);
-                const workflowError: any = new Error(String(completed?.error || 'انتهت المهمة دون نتيجة قانونية مكتملة.'));
+                const workflowError: any = new Error(String(completed?.error || 'انتهت المهمة دون نتيجة مكتملة.'));
+                if (isOcr && !hasProvidedPayload && !savedPayload) workflowError.statusCode = 404;
                 workflowError.workflowTerminalFailure = true;
                 throw workflowError;
               }
@@ -552,6 +553,7 @@ async function requestSavedJob<T extends Record<string, any>>(
               localStorage.removeItem(workflowRunKey);
               localStorage.removeItem(workflowProgressKey);
               const workflowError: any = new Error(String(statusData.error || 'تعذر إكمال المهمة الدائمة على الخادم.'));
+              if (isOcr && !hasProvidedPayload && !savedPayload) workflowError.statusCode = 404;
               workflowError.workflowTerminalFailure = true;
               throw workflowError;
             }
@@ -571,9 +573,9 @@ async function requestSavedJob<T extends Record<string, any>>(
         // transport interruptions; drafting must receive the identical retry path.
         // Retry only transient transport/provider failures, never auth/client errors
         // (401/403 and other permanent 4xx responses are excluded above).
-        const resumableTask = ['counter-brief', 'deconstruct', 'reply', 'qualify', 'refine'].includes(type);
-        const canResume = !isOcr && resumableTask &&
-          (resumableFailure || attemptError?.workflowTerminalFailure === true) && autoResumeCount < 2 && !lifecycle?.signal?.aborted;
+        const resumableTask = ['counter-brief', 'deconstruct', 'reply', 'qualify', 'refine', 'ocr'].includes(type);
+        const canResume = resumableTask && (!isOcr || hasProvidedPayload || Boolean(savedPayload)) &&
+          (resumableFailure || attemptError?.workflowTerminalFailure === true) && autoResumeCount < (isOcr ? 12 : 2) && !lifecycle?.signal?.aborted;
         if (!canResume) throw attemptError;
 
         autoResumeCount += 1;
