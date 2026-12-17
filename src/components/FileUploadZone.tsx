@@ -501,7 +501,11 @@ if (activeRecords.length) {
           recoveredChars += text.length;  
           acknowledgeSavedOcrJob(recoveryScope, effectiveUserId, job.jobId);  
         } catch (error: any) {  
-          if (!error?.savedJobPending) acknowledgeSavedOcrJob(recoveryScope, effectiveUserId, error?.jobId || job.jobId);  
+          if (!error?.savedJobPending) {
+            try { await cancelSavedOcrTask(error?.jobId || job.jobId); }
+            catch (cancelError) { console.warn('Could not cancel an unrecoverable legacy OCR workflow:', cancelError); }
+            acknowledgeSavedOcrJob(recoveryScope, effectiveUserId, error?.jobId || job.jobId);
+          }  
           if (active && activeContextRef.current === restoringContextKey) setWarnings((previous) => [...previous, error?.savedJobPending  
             ? `تعذر استكمال المهمة القديمة للملف ${job.fileName} من بيانات المتصفح الحالية؛ أعد اختيار الملف الأصلي لمعالجته محلياً.`  
             : `تعذر استعادة المهمة القديمة ${job.fileName}: ${error?.message || 'حدث خطأ.'}`]);  
