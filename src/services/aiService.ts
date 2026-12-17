@@ -807,14 +807,23 @@ async function postWithSilentRetry( url: string, payload: any, maxRetries = 5, o
         return data;
       }
 
-      if (response.status === 425 || response.status === 429 || response.status >= 500) {
+      // A 429 may mean the project's daily Gemini quota is exhausted.
+      // Immediate retries cannot replenish that quota and only waste requests.
+      const errorData = await response.json().catch(() => ({}));
+      if (response.status === 429) {
+        const responseError: any = new Error('توقفت المراجعة مؤقتاً لأن حصة Gemini المتاحة انتهت أو تم تجاوز حد الطلبات. تم الاحتفاظ بالمستند؛ أعد تشغيل «تدقيق شامل» لاحقاً بعد تجدد الحصة أو ضبط خطة الاستخدام.');
+        responseError.status = 429;
+        responseError.statusCode = 429;
+        responseError.quotaExceeded = true;
+        throw responseError;
+      }
+      if (response.status === 425 || response.status >= 500) {
         if (attempt < maxRetries - 1) {
           await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
           continue;
         }
       }
 
-      const errorData = await response.json().catch(() => ({}));
       const responseError: any = new Error(errorData.error || `خطأ استجابة (${response.status})`);
       responseError.status = response.status;
       responseError.statusCode = response.status;
@@ -827,7 +836,10 @@ async function postWithSilentRetry( url: string, payload: any, maxRetries = 5, o
       // as invalid input, missing session, or access denial.
       if (streamStarted) throw err;
       const status = Number(err?.status || err?.statusCode);
-      if (status >= 400 && status < 500 && status !== 408 && status !== 429) {
+      if (status === 429 || err?.quotaExceeded === true) {
+        throw err;
+      }
+      if (status >= 400 && status < 500 && status !== 408) {
         throw err;
       }
 
