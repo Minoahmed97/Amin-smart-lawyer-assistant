@@ -2,6 +2,7 @@ import counterBriefHandler from './counter-brief.ts';
 import deconstructHandler from './deconstruct.ts';
 import qualifyHandler from './qualify.ts';
 import refineHandler from './refine.ts';
+import ocrHandler from '../ocr.ts';
 import { requireActiveSession } from '../auth.ts';
 
 const handlers: Record<string, (req: any, res: any) => any> = {
@@ -9,6 +10,7 @@ const handlers: Record<string, (req: any, res: any) => any> = {
   deconstruct: deconstructHandler,
   qualify: qualifyHandler,
   refine: refineHandler,
+  ocr: ocrHandler,
 };
 
 function parseEventLine(line: string): any {
@@ -115,12 +117,13 @@ export default async function handler(req: any, res: any) {
     };
     await taskHandler(fakeReq, fakeRes);
     if (statusCode >= 400 || handlerError) throw Object.assign(new Error(handlerError || 'تعذر تنفيذ المهمة.'), { statusCode });
+    if (!rawText.trim() && typeof handlerJson?.text === 'string') rawText = handlerJson.text;
     if (!rawText.trim() && typeof handlerJson?.result === 'string') rawText = handlerJson.result;
     if (!rawText.trim()) throw new Error('لم تُنتج المهمة نتيجة صالحة.');
 
     // Test mode: expose the generated text directly. No reference matching,
     // document-tag extraction, or separate legal-review stage can block it.
-    const finalText = rawText;
+    const finalText = typeof handlerJson?.text === 'string' && handlerJson.text.trim() ? handlerJson.text.trim() : rawText;
     sendEvent({ type: 'chunk', text: finalText });
     sendEvent({ type: 'done' });
     return res.end();
