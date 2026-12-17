@@ -629,7 +629,7 @@ async function requestSavedJob<T extends Record<string, any>>(
         // (401/403 and other permanent 4xx responses are excluded above).
         const resumableTask = ['counter-brief', 'deconstruct', 'reply', 'qualify', 'refine', 'ocr'].includes(type);
         const canResume = resumableTask && (!isOcr || hasProvidedPayload || Boolean(savedPayload)) &&
-          (resumableFailure || attemptError?.workflowTerminalFailure === true) && autoResumeCount < (isOcr ? 12 : 2) && !lifecycle?.signal?.aborted;
+          resumableFailure && autoResumeCount < (isOcr ? 12 : 2) && !lifecycle?.signal?.aborted;
         if (!canResume) throw attemptError;
 
         autoResumeCount += 1;
