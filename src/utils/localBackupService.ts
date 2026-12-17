@@ -1,6 +1,6 @@
 const BACKUP_FORMAT = 'amin-local-backup';
 const BACKUP_VERSION = 3;
-const APP_DATABASE_NAMES = ['amin-file-batch-storage', 'amin-legal-vault-original-files', 'amin-legal-data'] as const;
+const APP_DATABASE_NAMES = ['amin-file-batch-storage', 'amin-legal-vault-original-files', 'amin-legal-data', 'amin-local-result-cache'] as const;
 const PBKDF2_ITERATIONS = 310_000;
 const EXCLUDED_STORAGE_KEY = /(^amin_(?:platform|admin)_session$|^admin_owner_logged_in$|(^|[_-])(token|password|secret|api[_-]?key|authorization)([_-]|$)|supabase)/i;
 const APP_STORAGE_KEY_PREFIXES = ['amin_', 'judicial_', '_judicial_', '_egyptian_'];
