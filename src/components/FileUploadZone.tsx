@@ -237,16 +237,16 @@ const task = (async () => {
   const onJobStatus = async (status: 'queued' | 'processing' | 'completed' | 'failed') => {
     if (isCancelled()) return;  
     const stageLabel = status === 'queued'  
-      ? 'تم حفظ مهمة OCR محلياً'  
+      ? 'تم حفظ المهمة للتنفيذ الخلفي'  
       : status === 'completed'  
-        ? 'اكتمل OCR محلياً'  
+        ? 'اكتمل استخراج النص'  
         : status === 'failed'  
-          ? 'فشلت معالجة OCR المحلية'  
-          : 'قيد معالجة OCR على هذا الجهاز';  
+          ? 'فشلت معالجة OCR'  
+          : 'قيد معالجة OCR في الخلفية';  
     await updateRecord(item.id, {  
       status: status === 'failed' ? 'failed' : 'processing',  
       stageLabel,  
-      serverJobCreated: false,  
+      serverJobCreated: status !== 'failed',  
     });  
   };  
 
