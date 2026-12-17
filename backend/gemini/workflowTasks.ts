@@ -2,7 +2,7 @@ import { getRun, start } from "workflow/api";
 import { requireActiveSession } from "../auth.ts";
 import { runLegalTaskWorkflow } from "../../workflows/legal-task.ts";
 
-const ALLOWED_TASK_TYPES = new Set(["counter-brief", "deconstruct", "qualify", "refine"]);
+const ALLOWED_TASK_TYPES = new Set(["counter-brief", "deconstruct", "qualify", "refine", "ocr"]);
 
 export default async function workflowTasksHandler(req: any, res: any) {
   const route = String(req?.url || "").split("?")[0].replace(/\/+$/, "");
