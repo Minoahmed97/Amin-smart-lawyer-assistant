@@ -20,9 +20,9 @@ function parseEventLine(line: string): any {
 }
 
 /**
- * Browser-owned task execution: the browser retains payloads/checkpoints in
- * IndexedDB/localStorage. This endpoint only proxies one active request to
- * Gemini and never creates a durable job row, queue message, or file upload.
+ * Workflow-owned task execution: Vercel Workflow retains the temporary run
+ * state and progress while the app mirrors inputs/checkpoints/results locally.
+ * This handler performs one bounded step and creates no Supabase rows/files.
  */
 export default async function handler(req: any, res: any) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method Not Allowed' });
