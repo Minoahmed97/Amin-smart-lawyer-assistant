@@ -750,7 +750,9 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     setIsRefining(true);
     setRefineNote('');
     const previousDraft = generatedDocument;
-    setGeneratedBrief('');
+    // Keep the last complete document visible and locally saved while a
+    // separate review/refinement request is running.
+    const previousCompleteOutput = generatedBrief;
     const refinementCaseContext = [
       formData.facts?.trim() ? `[وقائع القضية الأصلية]:\n${formData.facts.slice(0, 10000)}` : '',
       formData.defenses?.trim() ? `[الدفوع التي حددها المحامي]:\n${formData.defenses.slice(0, 5000)}` : '',
@@ -780,7 +782,11 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
         const streamedOutput = splitLegalStrategyOutput(refinementStream);
         const streamedStrategy = streamedOutput.strategy || legalStrategyRecommendation;
         const streamedDocument = streamedOutput.document;
-        setGeneratedBrief(combineLegalStrategyOutput(streamedStrategy, streamedDocument));
+        if (streamedDocument.trim()) {
+          const streamedCompleteOutput = combineLegalStrategyOutput(streamedStrategy, streamedDocument);
+          setGeneratedBrief(streamedCompleteOutput);
+          persistentStorage.setItem(draftResultStorageKey, streamedCompleteOutput);
+        }
       }, userId, refinementCaseContext);
       if (refined && operationId === resultOperationRef.current) {
         const refinedOutput = splitLegalStrategyOutput(refined);
@@ -798,7 +804,19 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
         setRefineNote(notes[type] || 'تم تحسين المسودة بنجاح.');
       }
     } catch (err: any) {
-      console.warn('Refine attempt handled silently:', err);
+      console.warn('Refine attempt handled:', err);
+      if (operationId === resultOperationRef.current) {
+        // A failed second-pass audit must never blank or replace the original.
+        const safeOriginal = previousCompleteOutput || combineLegalStrategyOutput(legalStrategyRecommendation, previousDraft);
+        setGeneratedBrief(safeOriginal);
+        setGeneratedBriefFingerprint(draftCaseFingerprint);
+        persistentStorage.setItem(draftResultStorageKey, safeOriginal);
+        const isQuota = Number(err?.status || err?.statusCode) === 429 || err?.quotaExceeded === true ||
+          /quota|resource_exhausted|rate.?limit|حصة Gemini|تجاوز حد الطلبات/i.test(String(err?.message || ''));
+        setRefineNote(isQuota
+          ? 'تم الاحتفاظ بالمستند كما هو. لم تكتمل المراجعة بسبب نفاد حصة Gemini؛ يمكنك إعادة «تدقيق شامل» بعد تجدد الحصة.'
+          : `تم الاحتفاظ بالمستند الأصلي، لكن تعذرت المراجعة حالياً: ${String(err?.message || 'خطأ غير محدد')}`);
+      }
     } finally {
       if (operationId === resultOperationRef.current) setIsRefining(false);
     }
