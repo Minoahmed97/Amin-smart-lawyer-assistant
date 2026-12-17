@@ -210,8 +210,35 @@ export const persistentStorage = {
 
   async setItemAsync(key: string, rawValue: string): Promise<void> {
     const value = rawValue === undefined || rawValue === null ? '' : String(rawValue);
-    this.setItem(key, value);
-    if (isDurableResultKey(key)) await writeDurableResult(key, value);
+    if (!isDurableResultKey(key)) {
+      this.setItem(key, value);
+      return;
+    }
+    const database = await openDurableResultDb();
+    if (!database) {
+      this.setItem(key, value);
+      return;
+    }
+    const marker = DURABLE_RESULT_TOMBSTONE + key;
+    const fallbackMarker = `${FALLBACK_MARKER_PREFIX}${key}`;
+    try {
+      if (typeof window !== 'undefined') {
+        window.localStorage.removeItem(marker);
+        window.sessionStorage.removeItem(marker);
+      }
+    } catch {}
+    await writeDurableResult(key, value);
+    memoryCache.set(key, value);
+    localStorageFallbackKeys.delete(key);
+    // Task payloads and checkpoints can be large; keep them in IndexedDB,
+    // not in the smaller localStorage/sessionStorage quotas.
+    try {
+      if (typeof window !== 'undefined') {
+        window.localStorage.removeItem(key);
+        window.sessionStorage.removeItem(key);
+        window.sessionStorage.removeItem(fallbackMarker);
+      }
+    } catch {}
   },
 
   async getItemAsync(key: string, defaultValue: string = ''): Promise<string> {
