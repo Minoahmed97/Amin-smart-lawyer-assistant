@@ -154,7 +154,7 @@ export async function runLegalTaskWorkflow(input: LegalTaskInput) {
 
       const canContinueOcr = input.taskType === "ocr"
         && Boolean(lastOutcome.partial)
-        && /تم حفظ صفحات PDF المنجزة/.test(String(lastOutcome.error || ""));
+        && (/تم حفظ صفحات PDF المنجزة/.test(String(lastOutcome.error || "")) || isRetryableProviderFailure(lastOutcome));
       if (canContinueOcr) {
         payload = { ...payload, _resumePartialText: lastOutcome.partial };
         break;
@@ -167,7 +167,7 @@ export async function runLegalTaskWorkflow(input: LegalTaskInput) {
 
     const canContinueOcr = input.taskType === "ocr"
       && Boolean(lastOutcome.partial)
-      && /تم حفظ صفحات PDF المنجزة/.test(String(lastOutcome.error || ""));
+      && (/تم حفظ صفحات PDF المنجزة/.test(String(lastOutcome.error || "")) || isRetryableProviderFailure(lastOutcome));
     if (!canContinueOcr) break;
   }
 
