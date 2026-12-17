@@ -1579,7 +1579,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
                   <h4 className="text-base font-bold text-rose-300">
                     تعذر إتمام الصياغة
                   </h4>
-                  <p className="text-xs text-rose-200/90 leading-relaxed bg-rose-950/40 p-3 rounded-xl border border-rose-900">
+                  <p className="w-full max-w-full min-w-0 overflow-hidden break-words [overflow-wrap:anywhere] whitespace-pre-wrap text-xs text-rose-200/90 leading-relaxed bg-rose-950/40 p-3 rounded-xl border border-rose-900">
                     {draftError}
                   </p>
                   <button
