@@ -193,7 +193,11 @@ export function acknowledgeSavedOcrJob(scope: string, userId: string | undefined
   const key = jobStorageKey('ocr', userId, scope);
   try {
     if (localStorage.getItem(key) === jobId) localStorage.removeItem(key);
+    localStorage.removeItem(`${key}:workflow:${jobId}`);
+    localStorage.removeItem(`${key}:workflow-progress:${jobId}`);
+    localStorage.removeItem(`${key}:workflow-attempt:${jobId}`);
   } catch {}
+  clearTaskRecovery('ocr', userId, scope);
 }
 
 
@@ -303,19 +307,21 @@ export async function cancelSavedOcrTask(jobId: string): Promise<void> {
     if (!key?.startsWith('amin_ai_job_ocr_') || localStorage.getItem(key) !== jobId) continue;
     const runKey = `${key}:workflow:${jobId}`;
     const runId = localStorage.getItem(runKey);
-    if (!runId) return;
-    const response = await fetch('/api/gemini/workflow/cancel', {
-      method: 'POST',
-      headers: getRequestHeaders(),
-      body: JSON.stringify({ runId }),
-      cache: 'no-store',
-    });
-    if (!response.ok && response.status !== 404) {
-      const data = await response.json().catch(() => ({}));
-      throw new Error(data?.error || `تعذر إيقاف مهمة OCR الخلفية (${response.status}).`);
+    if (runId) {
+      const response = await fetch('/api/gemini/workflow/cancel', {
+        method: 'POST',
+        headers: getRequestHeaders(),
+        body: JSON.stringify({ runId }),
+        cache: 'no-store',
+      });
+      if (!response.ok && response.status !== 404) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data?.error || `تعذر إيقاف مهمة OCR الخلفية (${response.status}).`);
+      }
     }
     localStorage.removeItem(runKey);
     localStorage.removeItem(`${key}:workflow-progress:${jobId}`);
+    localStorage.removeItem(`${key}:workflow-attempt:${jobId}`);
     return;
   }
 }
@@ -345,11 +351,13 @@ async function requestSavedJob<T extends Record<string, any>>(
   if (type === 'ocr' && resumeId && !hasProvidedPayload && !savedPayload && !localStorage.getItem(`${key}:workflow:${jobId}`)) {
     const rebuildError: any = new Error('مصدر OCR الأصلي محفوظ محلياً؛ أعد تجهيز الملف من مخزن الجهاز لاستكمال المهمة.');
     rebuildError.statusCode = 404;
+    rebuildError.nonResumable = true;
     throw rebuildError;
   }
   if (type === 'ocr' && jobPayload.storagePath && !jobPayload.base64Data && !jobPayload.images) {
     const legacyError: any = new Error('هذه مهمة OCR قديمة كانت تعتمد على ملف مرفوع للخادم. أعد معالجة الملف الأصلي المحفوظ على الجهاز لإتمامها محلياً.');
     legacyError.statusCode = 404;
+    legacyError.nonResumable = true;
     throw legacyError;
   }
   if (Object.values(jobPayload).some((value) => value !== undefined && value !== null && String(value).length > 0)) {
@@ -671,7 +679,7 @@ async function requestSavedJob<T extends Record<string, any>>(
       : (error instanceof Error ? error : new Error(String(error || 'تعذر إكمال المهمة.')));
     if (networkFailure) wrapped.cause = error;
     wrapped.jobId = jobId;
-    wrapped.savedJobPending = checkpointSaved;
+    wrapped.savedJobPending = checkpointSaved && error?.nonResumable !== true;
     throw wrapped;
   }
 }
