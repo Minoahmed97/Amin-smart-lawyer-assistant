@@ -178,7 +178,7 @@ export default async function handler(req: any, res: any) {
           const text = response.text?.trim() || '';
           if (!text) throw Object.assign(new Error('لم يُرجع النموذج ' + model + ' نصاً صالحاً للصفحة ' + image.pageNumber + ' من PDF.'), { status: 503, statusCode: 503 });
           return text;
-        }, GEMINI_MODELS, 240000);
+        }, GEMINI_MODELS, 75000);
 
         const mergedPageText = pageText && !pageTextResult.includes(pageText)
           ? pageTextResult + '\n\n[النص القابل للتحديد من الصفحة]\n' + pageText
@@ -215,7 +215,7 @@ export default async function handler(req: any, res: any) {
           });
         }
         return text;
-      }, GEMINI_MODELS, 240000);
+      }, GEMINI_MODELS, 75000);
     }
 
     if (extractedText) {
