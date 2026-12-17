@@ -1,4 +1,5 @@
 import { getLawyerStyleContext } from '../utils/legalVaultService.ts';
+import { persistentStorage } from '../utils/persistentStorage.ts';
 import { getSessionToken } from './authService.ts';
 import type { DeconstructionExecutionPacket, LegalCaseContext, SmartDocumentEditorRequest } from '../types.ts';
 
@@ -236,9 +237,15 @@ function saveTaskStage(type: SavedJobType, userId: string | undefined, stage: st
 function readTaskStage(type: SavedJobType, userId?: string, scope?: string): string {
   try { return localStorage.getItem(savedTaskStageKey(type, userId, scope)) || 'drafting'; } catch { return 'drafting'; }
 }
-function saveTaskPayload(type: SavedJobType, userId: string | undefined, payload: Record<string, any>, scope?: string): void {
-  try { localStorage.setItem(savedTaskPayloadKey(type, userId, scope), JSON.stringify(payload)); }
-  catch { throw new Error('مساحة التخزين المحلي لا تكفي لحفظ مدخلات المهمة واستكمالها. قلّل حجم المستندات المرفقة أو أنشئ نسخة احتياطية ثم أعد المحاولة.'); }
+async function saveTaskPayload(type: SavedJobType, userId: string | undefined, payload: Record<string, any>, scope?: string): Promise<void> {
+  await persistentStorage.setItemAsync(savedTaskPayloadKey(type, userId, scope), JSON.stringify(payload));
+}
+async function readTaskPayloadAsync(type: SavedJobType, userId?: string, scope?: string): Promise<Record<string, any> | null> {
+  try {
+    const raw = await persistentStorage.getItemAsync(savedTaskPayloadKey(type, userId, scope), '');
+    const value = raw ? JSON.parse(raw) : null;
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+  } catch { return readTaskPayload(type, userId, scope); }
 }
 function readTaskPayload(type: SavedJobType, userId?: string, scope?: string): Record<string, any> | null {
   try {
@@ -247,20 +254,30 @@ function readTaskPayload(type: SavedJobType, userId?: string, scope?: string): R
     return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
   } catch { return null; }
 }
-function saveTaskPartial(type: SavedJobType, userId: string | undefined, text: string, scope?: string): void {
+async function saveTaskPartial(type: SavedJobType, userId: string | undefined, text: string, scope?: string): Promise<void> {
   if (!text) return;
-  try { localStorage.setItem(savedTaskPartialKey(type, userId, scope), text); }
-  catch { throw new Error('تعذر حفظ نقطة الاستكمال محلياً بسبب امتلاء مساحة المتصفح. أوقف المهمة وأفرغ مساحة أو أنشئ نسخة احتياطية قبل إعادة المحاولة.'); }
+  await persistentStorage.setItemAsync(savedTaskPartialKey(type, userId, scope), text);
+}
+async function readTaskPartialAsync(type: SavedJobType, userId?: string, scope?: string): Promise<string> {
+  try { return await persistentStorage.getItemAsync(savedTaskPartialKey(type, userId, scope), ''); }
+  catch { return readTaskPartial(type, userId, scope); }
 }
 function readTaskPartial(type: SavedJobType, userId?: string, scope?: string): string {
   try { return localStorage.getItem(savedTaskPartialKey(type, userId, scope)) || ''; } catch { return ''; }
 }
 function clearTaskRecovery(type: SavedJobType, userId?: string, scope?: string): void {
   try {
-    localStorage.removeItem(savedTaskPayloadKey(type, userId, scope));
-    localStorage.removeItem(savedTaskPartialKey(type, userId, scope));
+    persistentStorage.removeItem(savedTaskPayloadKey(type, userId, scope));
+    persistentStorage.removeItem(savedTaskPartialKey(type, userId, scope));
     localStorage.removeItem(savedTaskStageKey(type, userId, scope));
   } catch {}
+}
+async function readDraftJobPayloadAsync(userId: string | undefined, fingerprint: string, jobId: string): Promise<Record<string, any> | null> {
+  try {
+    const raw = await persistentStorage.getItemAsync(draftJobPayloadKey(userId, fingerprint, jobId), '');
+    const value = raw ? JSON.parse(raw) : null;
+    return value && typeof value === 'object' && typeof value.facts === 'string' && value._draftCaseFingerprint === fingerprint ? value : null;
+  } catch { return readDraftJobPayload(userId, fingerprint, jobId); }
 }
 function readDraftJobPayload(userId: string | undefined, fingerprint: string, jobId: string): Record<string, any> | null {
   try {
@@ -270,7 +287,7 @@ function readDraftJobPayload(userId: string | undefined, fingerprint: string, jo
   } catch { return null; }
 }
 function clearDraftJobPayload(userId: string | undefined, fingerprint: string, jobId: string): void {
-  try { localStorage.removeItem(draftJobPayloadKey(userId, fingerprint, jobId)); } catch {}
+  persistentStorage.removeItem(draftJobPayloadKey(userId, fingerprint, jobId));
 }
 
 function createOcrAbortError(): Error {
@@ -302,8 +319,8 @@ async function requestSavedJob<T extends Record<string, any>>(
   let jobPayload: T = payload;
   const hasProvidedPayload = Object.values(jobPayload).some((value) => value !== undefined && value !== null && String(value).length > 0);
   const savedPayload = type === 'counter-brief' && recoveryScopeKey
-    ? (readTaskPayload(type, userId, taskRecoveryScope) || readDraftJobPayload(userId, initialDraftFingerprint, jobId))
-    : readTaskPayload(type, userId, taskRecoveryScope);
+    ? (await readTaskPayloadAsync(type, userId, taskRecoveryScope) || await readDraftJobPayloadAsync(userId, initialDraftFingerprint, jobId))
+    : await readTaskPayloadAsync(type, userId, taskRecoveryScope);
   if (!hasProvidedPayload && savedPayload) jobPayload = savedPayload as T;
   if (type === 'ocr' && resumeId && !hasProvidedPayload && !savedPayload && !localStorage.getItem(`${key}:workflow:${jobId}`)) {
     const rebuildError: any = new Error('مصدر OCR الأصلي محفوظ محلياً؛ أعد تجهيز الملف من مخزن الجهاز لاستكمال المهمة.');
@@ -316,9 +333,9 @@ async function requestSavedJob<T extends Record<string, any>>(
     throw legacyError;
   }
   if (Object.values(jobPayload).some((value) => value !== undefined && value !== null && String(value).length > 0)) {
-    // OCR source bytes already live in the browser's IndexedDB file record.
-    // Never duplicate large base64 files into localStorage.
-    if (type !== 'ocr') saveTaskPayload(type, userId, jobPayload, taskRecoveryScope);
+    // Save a durable recovery copy in IndexedDB for every task, including OCR.
+    // The original file remains in the separate local file-batch database.
+    await saveTaskPayload(type, userId, jobPayload, taskRecoveryScope);
   }
   try { localStorage.setItem(key, jobId); } catch {}
   if (type === 'counter-brief' && recoveryScopeKey) saveDraftJobReference(userId, jobId, initialDraftFingerprint);
@@ -347,7 +364,7 @@ async function requestSavedJob<T extends Record<string, any>>(
   const route = type === 'ocr' ? '/api/ocr' : '/api/gemini/local-task';
   const isOcr = type === 'ocr';
   const partial = (resumeId || forcedJobId)
-    ? (readTaskPartial(type, userId, taskRecoveryScope) || String(jobPayload._resumePartialText || ''))
+    ? ((await readTaskPartialAsync(type, userId, taskRecoveryScope)) || String(jobPayload._resumePartialText || ''))
     : String(jobPayload._resumePartialText || '');
   const resumeStage = resumeId ? readTaskStage(type, userId, taskRecoveryScope) : 'drafting';
   const requestPayload: Record<string, any> = {
@@ -438,7 +455,7 @@ async function requestSavedJob<T extends Record<string, any>>(
               const addition = nextText.startsWith(fullText) ? nextText.slice(fullText.length) : nextText;
               fullText = nextText;
               if (addition) onChunk?.(addition);
-              saveTaskPartial(type, userId, fullText, taskRecoveryScope);
+              void saveTaskPartial(type, userId, fullText, taskRecoveryScope);
             }
             if (event.stage) saveTaskStage(type, userId, String(event.stage), taskRecoveryScope);
           };
@@ -520,7 +537,7 @@ async function requestSavedJob<T extends Record<string, any>>(
                   if (type === 'counter-brief') onChunk?.(terminalPartial);
                   else if (addition) onChunk?.(addition);
                 }
-                if (fullText) saveTaskPartial(type, userId, fullText, taskRecoveryScope);
+                if (fullText) await saveTaskPartial(type, userId, fullText, taskRecoveryScope);
                 if (completed?.stage) saveTaskStage(type, userId, String(completed.stage), taskRecoveryScope);
                 const nextAttempt = workflowAttempt + 1;
                 localStorage.setItem(workflowAttemptKey, String(nextAttempt));
@@ -539,7 +556,7 @@ async function requestSavedJob<T extends Record<string, any>>(
               } else if (fullText !== textBeforeFinal) {
                 onChunk?.(fullText);
               }
-              saveTaskPartial(type, userId, fullText, taskRecoveryScope);
+              await saveTaskPartial(type, userId, fullText, taskRecoveryScope);
               localStorage.removeItem(workflowRunKey);
               localStorage.removeItem(workflowProgressKey);
               localStorage.removeItem(workflowAttemptKey);
@@ -604,7 +621,7 @@ async function requestSavedJob<T extends Record<string, any>>(
     if (lifecycle?.signal?.aborted) throw createOcrAbortError();
     let checkpointSaved = true;
     if (fullText) {
-      try { saveTaskPartial(type, userId, fullText, taskRecoveryScope); }
+      try { await saveTaskPartial(type, userId, fullText, taskRecoveryScope); }
       catch (storageError) { checkpointSaved = false; error = storageError; }
     }
     if (type === 'ocr' && storageScope) updateSavedOcrJob(storageScope, userId, jobId, 'failed', String(error?.message || 'فشل OCR'));
@@ -632,14 +649,14 @@ export async function resumeDraftCounterBrief(
 ): Promise<string> {
   const reference = getSavedDraftJobReference(userId, expectedCaseFingerprint);
   if (!reference || reference.jobId !== jobId) throw new Error('تم منع استعادة مهمة صياغة لا تخص القضية المفتوحة حالياً.');
-  let payload = readTaskPayload('counter-brief', userId, `${expectedCaseFingerprint}_${jobId}`)
-    || readDraftJobPayload(userId, expectedCaseFingerprint, jobId)
+  let payload = await readTaskPayloadAsync('counter-brief', userId, `${expectedCaseFingerprint}_${jobId}`)
+    || await readDraftJobPayloadAsync(userId, expectedCaseFingerprint, jobId)
     || fallbackPayload || {};
   if (payload._draftCaseFingerprint !== expectedCaseFingerprint) throw new Error('بيانات استعادة الصياغة لا تخص ملف القضية الحالي. لم نبدأ توليداً جديداً.');
   if (typeof payload.facts === 'string' && payload.facts.trim() && !payload.effectiveWorkType) {
     payload = { ...payload, effectiveWorkType: String(payload.customJudicialWorkType || payload.judicialWorkType || payload.briefType || payload.caseContext?.selectedDocumentType || '').trim() };
   }
-  const partial = readTaskPartial('counter-brief', userId, `${expectedCaseFingerprint}_${jobId}`);
+  const partial = await readTaskPartialAsync('counter-brief', userId, `${expectedCaseFingerprint}_${jobId}`);
   if (partial && !payload._resumePartialText) payload = { ...payload, _resumePartialText: partial };
   return requestSavedJob('counter-brief', payload, onChunk, userId, jobId, undefined, undefined, undefined, { onStage });
 }
@@ -650,8 +667,8 @@ export function getSavedAiTaskJobKey(type: 'deconstruct' | 'reply' | 'qualify', 
 }
 
 export async function resumeSavedAiTask(type: 'deconstruct' | 'reply' | 'qualify', jobId: string, onChunk?: (text: string) => void, userId?: string, onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void, storageScope?: string): Promise<string> {
-  const payload = readTaskPayload(type, userId, storageScope) || {};
-  const partial = readTaskPartial(type, userId, storageScope);
+  const payload = await readTaskPayloadAsync(type, userId, storageScope) || {};
+  const partial = await readTaskPartialAsync(type, userId, storageScope);
   if (partial) payload._resumePartialText = partial;
   return requestSavedJob(type, payload, onChunk, userId, jobId, storageScope, undefined, undefined, { onStage });
 }
