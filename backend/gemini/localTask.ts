@@ -130,7 +130,7 @@ export default async function handler(req: any, res: any) {
   } catch (error: any) {
     const message = String(error?.message || 'تعذر إكمال المهمة.').slice(0, 900);
     if (rawText.trim()) sendCheckpoint(rawText, 'drafting');
-    sendEvent({ type: 'error', error: message });
+    sendEvent({ type: 'error', error: message, statusCode: Number(error?.statusCode || error?.status || statusCode) || undefined });
     return res.end();
   } finally {
     clearInterval(heartbeat);
