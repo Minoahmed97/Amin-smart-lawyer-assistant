@@ -153,11 +153,11 @@ export default async function handler(req: any, res: any) {
       }
 
       for (const image of batchImages.sort((a, b) => a.pageNumber - b.pageNumber)) {
+        if (completedImagePages.has(image.pageNumber)) continue;
         const workerDeadlineAt = Number(body?._workerDeadlineAt || 0);
         if (workerDeadlineAt > 0 && Date.now() >= workerDeadlineAt - 12000) {
           throw Object.assign(new Error('تم حفظ صفحات PDF المنجزة؛ يجري استكمال الصفحات المتبقية في تشغيل خلفي تالٍ.'), { statusCode: 503 });
         }
-        if (completedImagePages.has(image.pageNumber)) continue;
         const pageText = batchPageTexts.find((page) => page.pageNumber === image.pageNumber)?.text || '';
         const pageTextContext = pageText
           ? '\n\nنص قابل للتحديد استخرجه PDF.js من الصفحة نفسها. حافظ عليه حرفياً، واستخدمه لمراجعة قراءة الصورة، وادمجه مع النص المستخرج دون تكرار:\n' + pageText
