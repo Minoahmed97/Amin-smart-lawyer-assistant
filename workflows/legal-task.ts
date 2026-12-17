@@ -112,17 +112,30 @@ async function executeLegalTaskStep(
 export async function runLegalTaskWorkflow(input: LegalTaskInput) {
   "use workflow";
 
-  const outcome = await executeLegalTaskStep(
-    input.userId,
-    input.username,
-    input.taskType,
-    input.payload,
-  );
-  if (outcome.result) return { ok: true, result: outcome.result, stage: "completed" };
+  let payload = input.payload;
+  let lastOutcome: TaskStepResult = {};
+  // A scanned PDF may need more than one function window. Each OCR step
+  // checkpoints completed pages; the workflow continues the remaining pages
+  // server-side without waiting for the browser to reconnect.
+  const maxOcrSteps = input.taskType === "ocr" ? 100 : 1;
+  for (let step = 0; step < maxOcrSteps; step += 1) {
+    lastOutcome = await executeLegalTaskStep(
+      input.userId,
+      input.username,
+      input.taskType,
+      payload,
+    );
+    if (lastOutcome.result) return { ok: true, result: lastOutcome.result, stage: "completed" };
+    const canContinueOcr = input.taskType === "ocr"
+      && Boolean(lastOutcome.partial)
+      && /تم حفظ صفحات PDF المنجزة/.test(String(lastOutcome.error || ""));
+    if (!canContinueOcr) break;
+    payload = { ...payload, _resumePartialText: lastOutcome.partial };
+  }
   return {
     ok: false,
-    error: outcome.error || "تعذر إكمال المهمة.",
-    partial: outcome.partial || "",
-    stage: outcome.stage || "drafting",
+    error: lastOutcome.error || (input.taskType === "ocr" ? "تجاوز OCR الحد الآمن لمراحل الاستكمال." : "تعذر إكمال المهمة."),
+    partial: lastOutcome.partial || "",
+    stage: lastOutcome.stage || "drafting",
   };
 }
