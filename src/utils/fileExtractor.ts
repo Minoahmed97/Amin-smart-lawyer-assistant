@@ -490,7 +490,7 @@ async function extractTextFromPdfPageByPage(
     if (totalImageBytes > 20 * 1024 * 1024) {
       throw new Error('حجم صور صفحات PDF بعد الضغط أكبر من الحد الآمن لطلب واحد. قسّم الملف إلى أجزاء أصغر ثم أعد المحاولة.');
     }
-    // One browser-owned OCR task carries every scanned page; its recovery state stays local.
+    // One durable Workflow carries every scanned page; source files and recovery checkpoints stay in local IndexedDB.
     const task = await runQueuedOcrBatchTask(imagePages, textPages, file.name, recoveryScope, options);
     return { text: task.text, lastJobId: task.jobId };
   } finally {
