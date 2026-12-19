@@ -29,7 +29,7 @@ async function readLegacyOriginalFiles(userId:string):Promise<any[]>{
  if(typeof indexedDB==='undefined')return [];
  return new Promise((resolve,reject)=>{
   const request=indexedDB.open(LEGACY_DB,1);
-  request.onupgradeneeded=()=>{request.transaction?.abort();};
+  request.onupgradeneeded=()=>{request.result.close();indexedDB.deleteDatabase(LEGACY_DB);resolve([]);};
   request.onerror=()=>{if(request.error?.name==='NotFoundError')resolve([]);else reject(request.error);};
   request.onsuccess=()=>{const db=request.result;if(!db.objectStoreNames.contains(LEGACY_STORE)){db.close();resolve([]);return;}
    const tx=db.transaction(LEGACY_STORE,'readonly');const getAll=tx.objectStore(LEGACY_STORE).index('userId').getAll(userId);
