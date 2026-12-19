@@ -30,6 +30,7 @@ import legalCasesHandler from '../backend/legalCases.ts';
 import legalFactsAuditHandler from '../backend/legalFactsAudit.ts';
 import blobUploadHandler from '../backend/blobUpload.ts';
 import legalVaultHandler from '../backend/legalVault.ts';
+import legalVaultFilesHandler from '../backend/legalVaultFiles.ts';
 
 export const config = {
   api: {
@@ -54,6 +55,7 @@ const ROUTES: Record<string, Handler> = {
   '/auth/admin-delete-account': authHandler,
   '/cases': legalCasesHandler,
   '/legal-vault': legalVaultHandler,
+  '/legal-vault-files': legalVaultFilesHandler,
   '/legal/facts-audit': legalFactsAuditHandler,
   '/reviews': reviewsHandler,
   '/broadcast': broadcastHandler,
