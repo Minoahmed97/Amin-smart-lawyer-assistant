@@ -159,6 +159,7 @@ export function saveLawModel( model: Omit<LawModelItem, 'id' | 'createdAt'>, use
     ...model,
     id: 'model_' + Math.random().toString(36).substring(2, 9) + '_' + Date.now().toString(36),
     createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
     weight: model.weight || 5,
   };
   const updated = [newModel, ...current];
@@ -177,7 +178,7 @@ export function updateLawModel( id: string, updates: Partial<LawModelItem>, user
   const index = current.findIndex((m) => m.id === id);
   if (index === -1) return null;
 
-  const updatedItem = { ...current[index], ...updates };
+  const updatedItem = { ...current[index], ...updates, updatedAt: new Date().toISOString() };
   current[index] = updatedItem;
   try {
     localStorage.setItem(getScopedStorageKey(userId), JSON.stringify(current));

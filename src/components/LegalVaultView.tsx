@@ -83,6 +83,8 @@ export const LegalVaultView: React.FC<LegalVaultViewProps> = ({
     }
   };
 
+  useEffect(() => { const refresh = () => refreshModels(); window.addEventListener('judicial_legal_vault_updated', refresh); return () => window.removeEventListener('judicial_legal_vault_updated', refresh); }, [userId]);
+
   const handleAddNewManual = (e: React.FormEvent) => {
     e.preventDefault();
     if (!formTitle.trim() || !formContent.trim()) {

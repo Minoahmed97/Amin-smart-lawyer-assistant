@@ -143,6 +143,7 @@ export interface LawModelItem {
   fileName?: string;
   createdAt: string;
   source: 'uploaded' | 'custom' | 'system';
+  updatedAt?: string;
 }
 
 export interface PlatformPackage {
