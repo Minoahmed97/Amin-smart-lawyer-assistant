@@ -1,6 +1,6 @@
 import { getKeysStatus } from '../keyRotation.ts';
 import { requireAdmin } from '../auth.ts';
-import { fetchServerCloudGeminiKeys, fetchServerCloudGeminiKeyRuntimeStatuses } from '../supabaseSync.ts';
+import { fetchServerCloudGeminiKeys, fetchServerCloudGeminiKeyRuntimeStatuses } from '../neonSync.ts';
 
 export default async function handler(req: any, res: any) {
   if (req.method !== 'GET') {

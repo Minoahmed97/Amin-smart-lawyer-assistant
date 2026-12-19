@@ -3,7 +3,7 @@ import {
   fetchServerCloudOCRGroqFallbackConfig,
   saveServerCloudOCRGroqFallbackConfig,
   type OCRGroqFallbackConfig,
-} from '../supabaseSync.ts';
+} from '../neonSync.ts';
 import { GROQ_OCR_VISION_MODEL, testGroqOCRKey, testSavedGroqOCRFallback } from '../groqOcr.ts';
 
 function maskKey(key: string): string {

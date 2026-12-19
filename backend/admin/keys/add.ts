@@ -1,5 +1,5 @@
 import { getKeysStatus } from '../../keyRotation.ts';
-import { saveServerCloudGeminiKey } from '../../supabaseSync.ts';
+import { saveServerCloudGeminiKey } from '../../neonSync.ts';
 import { requireAdmin } from '../../auth.ts';
 
 export default async function handler(req: any, res: any) {
