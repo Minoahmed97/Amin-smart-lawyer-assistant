@@ -167,7 +167,7 @@ function isAiRateLimitExempt(session: { userId: string }): boolean {
  * all original account/credit checks remain intact; only aggregate limits are added.
  */
 export async function enforceAiCooldown(req: any, validatedSession?: { userId: string }) {
-  const session = validatedSession || requireSession(req);
+  const _session = validatedSession || requireSession(req);
   // A single-owner deployment uses an in-process safety limiter; no personal
   // activity or case data is written to a cloud database.
   rateLimit(req, 'ai-global-10m', 20, 10 * 60 * 1000);
