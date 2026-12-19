@@ -23,7 +23,38 @@ export async function saveLegalVaultOriginalFile(file:File,userId:string,extract
  if(!response.ok)throw new Error('تم رفع الملف لكن تعذر حفظ بياناته في Neon.');
  return record;
 }
+const LEGACY_DB='amin-legal-vault-original-files';
+const LEGACY_STORE='originalFiles';
+async function readLegacyOriginalFiles(userId:string):Promise<any[]>{
+ if(typeof indexedDB==='undefined')return [];
+ return new Promise((resolve,reject)=>{
+  const request=indexedDB.open(LEGACY_DB,1);
+  request.onupgradeneeded=()=>{request.transaction?.abort();};
+  request.onerror=()=>{if(request.error?.name==='NotFoundError')resolve([]);else reject(request.error);};
+  request.onsuccess=()=>{const db=request.result;if(!db.objectStoreNames.contains(LEGACY_STORE)){db.close();resolve([]);return;}
+   const tx=db.transaction(LEGACY_STORE,'readonly');const getAll=tx.objectStore(LEGACY_STORE).index('userId').getAll(userId);
+   getAll.onsuccess=()=>{resolve(getAll.result||[]);db.close();};getAll.onerror=()=>{reject(getAll.error);db.close();};
+  };
+ });
+}
+async function removeLegacyOriginalFile(id:string):Promise<void>{
+ if(typeof indexedDB==='undefined')return;
+ await new Promise<void>((resolve,reject)=>{const request=indexedDB.open(LEGACY_DB,1);request.onsuccess=()=>{const db=request.result;if(!db.objectStoreNames.contains(LEGACY_STORE)){db.close();resolve();return;}const tx=db.transaction(LEGACY_STORE,'readwrite');tx.objectStore(LEGACY_STORE).delete(id);tx.oncomplete=()=>{db.close();resolve();};tx.onerror=()=>{db.close();reject(tx.error);};};request.onerror=()=>reject(request.error);});
+}
+async function migrateLegacyOriginalFiles(userId:string):Promise<void>{
+ const records=await readLegacyOriginalFiles(userId);
+ for(const record of records){
+  if(!record?.blob||!record.id||!record.fileName)continue;
+  const classified={category:String(record.category||'غير مصنف'),courtType:String(record.courtType||'غير مصنف'),workType:String(record.workType||'مستند عام')};
+  const pathname='vault/'+record.id+'/'+String(record.fileName).replace(/[^a-zA-Z0-9._-]/g,'_').slice(-120);
+  const blob=await upload(pathname,record.blob,{access:'private',handleUploadUrl:'/api/blob-upload',headers:headers(),contentType:record.mimeType||'application/octet-stream',multipart:true,clientPayload:JSON.stringify({...classified,fileName:record.fileName,fileSize:Number(record.size||record.blob.size||0)})});
+  const response=await fetch('/api/legal-vault-files',{method:'POST',headers:{...headers(),'Content-Type':'application/json'},body:JSON.stringify({id:record.id,pathname:blob.pathname,blobUrl:blob.url,fileName:record.fileName,mimeType:record.mimeType||'application/octet-stream',size:Number(record.size||record.blob.size||0),createdAt:record.createdAt,...classified})});
+  if(!response.ok)throw new Error('تعذر ترحيل أحد الملفات الأصلية إلى التخزين المركزي.');
+  await removeLegacyOriginalFile(record.id);
+ }
+}
 export async function getLegalVaultOriginalFiles(_userId:string):Promise<LegalVaultOriginalFile[]>{
+ try{await migrateLegacyOriginalFiles(_userId);}catch(error){console.warn('Legacy legal vault file migration deferred:',error);}
  const response=await fetch('/api/legal-vault-files',{headers:headers(),cache:'no-store'});const data=await response.json().catch(()=>({}));
  if(!response.ok)throw new Error(data?.error||'تعذر استرجاع الملفات الأصلية من Neon.');
  return (Array.isArray(data.files)?data.files:[]).map((row:any)=>({...row,blob:new Blob([])}));
