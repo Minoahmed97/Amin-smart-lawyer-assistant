@@ -1,5 +1,6 @@
 import { getLawyerStyleContext } from '../utils/legalVaultService.ts';
 import { getSessionToken } from './authService.ts';
+import { upload } from '@vercel/blob/client';
 import type { LegalCaseContext, SmartDocumentEditorRequest } from '../types.ts';
 
 // Throttling control to prevent burst requests
@@ -620,30 +621,13 @@ export async function runSavedPdfOcrTask(
 ): Promise<{ text: string; jobId: string }> {
   const jobId = requestedJobId || makeJobId();
   if (lifecycle?.signal?.aborted) throw Object.assign(new Error('تم إلغاء معالجة الملف.'), { name: 'AbortError' });
-  const prepareResponse = await fetch('/api/gemini/jobs', {
-    method: 'POST',
-    headers: getRequestHeaders(),
-    body: JSON.stringify({ action: 'prepare-ocr-upload', jobId, fileName: file.name, mimeType: file.type || 'application/pdf', fileSize: file.size }),
-    ...(lifecycle?.signal ? { signal: lifecycle.signal } : {}),
-  });
-  const uploadInfo = await prepareResponse.json().catch(() => ({}));
-  if (!prepareResponse.ok || !uploadInfo?.signedUrl || !uploadInfo?.objectPath) {
-    throw new Error(uploadInfo?.error || `تعذر تجهيز رفع ملف PDF (${prepareResponse.status}).`);
-  }
-  if (lifecycle?.signal?.aborted) throw Object.assign(new Error('تم إلغاء معالجة الملف.'), { name: 'AbortError' });
-  const uploadResponse = await fetch(String(uploadInfo.signedUrl), {
-    method: 'PUT',
-    headers: { 'Content-Type': file.type || 'application/pdf', 'x-upsert': 'false' },
-    body: file,
-    ...(lifecycle?.signal ? { signal: lifecycle.signal } : {}),
-  });
-  if (!uploadResponse.ok) {
-    const detail = await uploadResponse.text().catch(() => '');
-    throw new Error(`تعذر رفع ملف PDF إلى التخزين (${uploadResponse.status})${detail ? `: ${detail.slice(0, 160)}` : ''}.`);
-  }
+  const sessionHeaders = getRequestHeaders();
+  const sessionToken = sessionHeaders.Authorization || sessionHeaders.authorization || '';
+  const pathname = `ocr/${userId || 'owner'}/${jobId}/${file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-120)}`;
+  const blob = await upload(pathname, file, { access: 'private', handleUploadUrl: '/api/blob-upload', headers: sessionToken ? { Authorization: sessionToken } : {}, contentType: file.type || 'application/pdf', abortSignal: lifecycle?.signal });
   const text = await requestSavedJob(
     'ocr',
-    { storagePath: String(uploadInfo.objectPath), mimeType: file.type || 'application/pdf', fileName: file.name, recoveryScope: sanitizeStoragePart(storageScope) },
+    { storagePath: String(blob.pathname), mimeType: file.type || 'application/pdf', fileName: file.name, recoveryScope: sanitizeStoragePart(storageScope) },
     undefined,
     userId,
     undefined,

@@ -28,6 +28,7 @@ import ocrHandler from '../backend/ocr.ts';
 import authHandler from '../backend/auth-api.ts';
 import legalCasesHandler from '../backend/legalCases.ts';
 import legalFactsAuditHandler from '../backend/legalFactsAudit.ts';
+import blobUploadHandler from '../backend/blobUpload.ts';
 
 export const config = {
   api: {
@@ -72,6 +73,7 @@ const ROUTES: Record<string, Handler> = {
   '/gemini/deconstruct': deconstructHandler,
   '/gemini/counter-brief': counterBriefHandler,
   '/gemini/jobs': aiGenerationJobsHandler,
+  '/blob-upload': blobUploadHandler,
   '/gemini/qualify': qualifyHandler,
   '/gemini/refine': refineHandler,
   '/gemini/chat': chatHandler,

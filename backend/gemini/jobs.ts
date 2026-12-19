@@ -11,6 +11,8 @@ import chatHandler from './chat.ts';
 import { reviewLegalDocument } from './legal-statute-verifier.ts';
 import ocrHandler from '../ocr.ts';
 import { validateBase64Payload, limitBodyString } from '../security.ts';
+import { neonJobStore } from '../neonJobStore.ts';
+import { get, del } from '@vercel/blob';
 
 const TASK_HANDLERS: Record<string, (req: any, res: any) => any> = {
   'counter-brief': counterBriefHandler,
@@ -23,7 +25,6 @@ const TASK_HANDLERS: Record<string, (req: any, res: any) => any> = {
 
 const JOB_TABLE = 'app_ai_generation_jobs';
 const PUSH_TABLE = 'app_push_subscriptions';
-const OCR_STORAGE_BUCKET = 'amin-ocr-private';
 const MAX_OCR_FILE_BYTES = 50 * 1024 * 1024;
 const MAX_OCR_BATCH_IMAGE_BYTES = 20 * 1024 * 1024;
 const MAX_FACTS = 900_000;
@@ -42,96 +43,8 @@ function safeDiagnosticMessage(value: unknown) {
     .slice(0, 400);
 }
 
-function getSupabaseConfig() {
-  const url = (process.env.SUPABASE_URL || '').trim().replace(/\/$/, '');
-  const key = (process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY || '').trim();
-  if (!url || !key) throw new Error('إعدادات التخزين المركزي للمهام غير مكتملة على الخادم.');
-  return { url, key };
-}
-
-async function supabase(path: string, init: RequestInit = {}) {
-  const { url, key } = getSupabaseConfig();
-  const headers: Record<string, string> = {
-    apikey: key,
-    'Content-Type': 'application/json',
-    ...(init.headers as Record<string, string> || {}),
-  };
-  if (!key.startsWith('sb_')) headers.Authorization = `Bearer ${key}`;
-  const signal = init.signal || AbortSignal.timeout(10000);
-  return fetch(`${url}/rest/v1/${path}`, { ...init, headers, signal });
-}
-
-function getSupabaseStorageHeaders(contentType = 'application/json') {
-  const { key } = getSupabaseConfig();
-  const headers: Record<string, string> = { apikey: key, 'Content-Type': contentType };
-  if (!key.startsWith('sb_')) headers.Authorization = `Bearer ${key}`;
-  return headers;
-}
-
-async function ensureOcrStorageBucket() {
-  const { url } = getSupabaseConfig();
-  const headers = getSupabaseStorageHeaders();
-  const existing = await fetch(`${url}/storage/v1/bucket/${OCR_STORAGE_BUCKET}`, {
-    method: 'GET', headers, signal: AbortSignal.timeout(10000),
-  });
-  if (existing.ok) {
-    const update = await fetch(`${url}/storage/v1/bucket/${OCR_STORAGE_BUCKET}`, {
-      method: 'PUT',
-      headers,
-      body: JSON.stringify({ file_size_limit: MAX_OCR_FILE_BYTES }),
-      signal: AbortSignal.timeout(10000),
-    });
-    if (!update.ok) {
-      const detail = await update.text().catch(() => '');
-      throw new Error(`تعذر زيادة حد تخزين ملفات القضايا (${update.status})${detail ? `: ${detail.slice(0, 160)}` : ''}`);
-    }
-    return;
-  }
-  const response = await fetch(`${url}/storage/v1/bucket`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ id: OCR_STORAGE_BUCKET, name: OCR_STORAGE_BUCKET, public: false, file_size_limit: MAX_OCR_FILE_BYTES, allowed_mime_types: ['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'image/jpeg', 'image/png', 'image/webp', 'image/bmp'] }),
-    signal: AbortSignal.timeout(10000),
-  });
-  if (response.ok || response.status === 409) return;
-  const detail = await response.text().catch(() => '');
-  if (/already exists|duplicate|exists/i.test(detail)) return;
-  throw new Error(`تعذر تجهيز تخزين ملفات OCR (${response.status})${detail ? `: ${detail.slice(0, 160)}` : ''}`);
-}
-
-async function createOcrUploadUrl(userId: string, jobId: string, fileName: string, mimeType: string) {
-  const { url } = getSupabaseConfig();
-  await ensureOcrStorageBucket();
-  const safeName = fileName.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-120) || 'document.pdf';
-  const objectPath = `${userId}/${jobId}/${safeName}`;
-  const response = await fetch(`${url}/storage/v1/object/upload/sign/${OCR_STORAGE_BUCKET}/${objectPath.split('/').map(encodeURIComponent).join('/')}`, {
-    method: 'POST', headers: getSupabaseStorageHeaders(), body: JSON.stringify({}), signal: AbortSignal.timeout(15000),
-  });
-  if (!response.ok) throw new Error(`تعذر إنشاء رابط رفع ملف OCR (${response.status}).`);
-  const data = await response.json();
-  const signedUrl = String(data?.url || data?.signedURL || '');
-  if (!signedUrl) throw new Error('لم يُرجع التخزين رابط رفع صالحًا.');
-  return { objectPath, signedUrl: /^https?:\/\//i.test(signedUrl) ? signedUrl : `${url}/storage/v1${signedUrl.startsWith('/') ? '' : '/'}${signedUrl}` };
-}
-
-async function downloadOcrObjectAsBase64(objectPath: string): Promise<string> {
-  const { url } = getSupabaseConfig();
-  const encodedPath = objectPath.split('/').map(encodeURIComponent).join('/');
-  const response = await fetch(`${url}/storage/v1/object/${OCR_STORAGE_BUCKET}/${encodedPath}`, { headers: getSupabaseStorageHeaders('application/octet-stream'), signal: AbortSignal.timeout(60000) });
-  if (!response.ok) throw new Error(`تعذر استرجاع ملف PDF من التخزين (${response.status}).`);
-  const bytes = Buffer.from(await response.arrayBuffer());
-  if (!bytes.length || bytes.length > MAX_OCR_FILE_BYTES) throw new Error('حجم ملف OCR غير صالح أو يتجاوز 50 ميجابايت.');
-  return bytes.toString('base64');
-}
-
-async function deleteOcrObject(objectPath: string) {
-  if (!objectPath) return;
-  const { url } = getSupabaseConfig();
-  const response = await fetch(`${url}/storage/v1/object/${OCR_STORAGE_BUCKET}`, {
-    method: 'DELETE', headers: getSupabaseStorageHeaders(), body: JSON.stringify({ prefixes: [objectPath] }), signal: AbortSignal.timeout(10000),
-  });
-  if (!response.ok && response.status !== 404) throw new Error(`تعذر حذف ملف OCR المؤقت (${response.status}).`);
-}
+async function downloadOcrObjectAsBase64(objectPath: string): Promise<string> { const blob=await get(objectPath,{access:'private'}); if(!blob) throw new Error('تعذر استرجاع ملف OCR من Vercel Blob.'); const bytes=Buffer.from(await new Response(blob.stream).arrayBuffer()); if(!bytes.length||bytes.length>MAX_OCR_FILE_BYTES) throw new Error('حجم ملف OCR غير صالح أو يتجاوز 50 ميجابايت.'); return bytes.toString('base64'); }
+async function deleteOcrObject(objectPath:string){if(objectPath) await del(objectPath,{access:'private'});}
 
 function configureWebPush() {
   const publicKey = (process.env.VAPID_PUBLIC_KEY || '').trim();
@@ -160,7 +73,7 @@ async function savePushSubscription(userId: string, subscription: any) {
     error.statusCode = 400;
     throw error;
   }
-  const response = await supabase(`${PUSH_TABLE}?on_conflict=endpoint`, {
+  const response = await neonJobStore(`${PUSH_TABLE}?on_conflict=endpoint`, {
     method: 'POST',
     headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
     body: JSON.stringify({ user_id: userId, endpoint, subscription: { endpoint, keys: { p256dh, auth } }, updated_at: new Date().toISOString() }),
@@ -174,7 +87,7 @@ async function sendCompletionPush(userId: string, jobId: string, taskType: strin
       console.warn('[completion-push] VAPID settings are incomplete or invalid; no notification was sent.', { jobId, taskType });
       return;
     }
-    const response = await supabase(`${PUSH_TABLE}?select=id,endpoint,subscription&user_id=eq.${encodeURIComponent(userId)}`);
+    const response = await neonJobStore(`${PUSH_TABLE}?select=id,endpoint,subscription&user_id=eq.${encodeURIComponent(userId)}`);
     if (!response.ok) {
       console.warn('[completion-push] Subscription lookup failed.', { jobId, taskType, httpStatus: response.status });
       return;
@@ -198,7 +111,7 @@ async function sendCompletionPush(userId: string, jobId: string, taskType: strin
         const statusCode = Number(error?.statusCode || error?.status || 0);
         console.warn('[completion-push] Delivery failed.', { jobId, subscriptionId: row.id, httpStatus: statusCode, error: safeDiagnosticMessage(error?.message || error) });
         if (statusCode === 404 || statusCode === 410) {
-          await supabase(`${PUSH_TABLE}?id=eq.${encodeURIComponent(row.id)}`, { method: 'DELETE' }).catch(() => undefined);
+          await neonJobStore(`${PUSH_TABLE}?id=eq.${encodeURIComponent(row.id)}`, { method: 'DELETE' }).catch(() => undefined);
         }
       }
     }));
@@ -318,7 +231,7 @@ function safePayload(input: any, taskType: string) {
       const hasStoragePath = typeof input?.storagePath === 'string' && input.storagePath.length > 0;
       if (hasStoragePath) {
         payload.storagePath = String(input.storagePath);
-        if (!/^[0-9a-f-]{36}\/[0-9a-f-]{36}\/[a-zA-Z0-9._-]{1,120}$/i.test(payload.storagePath)) {
+        if (!payload.storagePath.startsWith('ocr/') || payload.storagePath.split('/').length !== 4) {
           const error: any = new Error('مسار ملف OCR غير صالح.');
           error.statusCode = 400;
           throw error;
@@ -386,7 +299,7 @@ function safePayload(input: any, taskType: string) {
 }
 
 async function patchJob(id: string, userId: string, values: Record<string, unknown>) {
-  const res = await supabase(`${JOB_TABLE}?id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(userId)}&status=not.in.(completed,failed)`, {
+  const res = await neonJobStore(`${JOB_TABLE}?id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(userId)}&status=not.in.(completed,failed)`, {
     method: 'PATCH',
     headers: { Prefer: 'return=minimal' },
     body: JSON.stringify({ ...values, updated_at: new Date().toISOString() }),
@@ -401,7 +314,7 @@ async function finalizeOcrJob(
   userId: string,
   values: Record<string, unknown>,
 ): Promise<boolean> {
-  const res = await supabase(
+  const res = await neonJobStore(
     `${JOB_TABLE}?id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.ocr&status=not.in.(completed,failed)`,
     {
       method: 'PATCH',
@@ -416,7 +329,7 @@ async function finalizeOcrJob(
 
 async function isUserCancelledOcrJob(jobId: string, userId: string): Promise<boolean> {
   try {
-    const response = await supabase(
+    const response = await neonJobStore(
       `${JOB_TABLE}?select=status,error&id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.ocr&limit=1`,
     );
     if (!response.ok) return false;
@@ -429,7 +342,7 @@ async function isUserCancelledOcrJob(jobId: string, userId: string): Promise<boo
 }
 
 async function claimQueuedJob(jobId: string) {
-  const response = await supabase(
+  const response = await neonJobStore(
     `${JOB_TABLE}?id=eq.${encodeURIComponent(jobId)}&status=eq.queued`,
     {
       method: 'PATCH',
@@ -541,7 +454,7 @@ export async function runDurableQueuedJob(jobId: string): Promise<void> {
   if (job.status === 'running') {
     const updatedAt = Date.parse(String(job.updated_at || ''));
     if (!Number.isFinite(updatedAt) || Date.now() - updatedAt < JOB_STALE_TIMEOUT_MS) return;
-    const requeued = await supabase(
+    const requeued = await neonJobStore(
       `${JOB_TABLE}?id=eq.${encodeURIComponent(jobId)}&status=eq.running&updated_at=lt.${encodeURIComponent(new Date(Date.now() - JOB_STALE_TIMEOUT_MS).toISOString())}`,
       {
         method: 'PATCH',
@@ -586,7 +499,7 @@ export async function runDurableQueuedJob(jobId: string): Promise<void> {
 }
 
 async function loadQueueJob(jobId: string) {
-  const response = await supabase(`${JOB_TABLE}?select=id,user_id,task_type,payload,status,updated_at,partial_result&id=eq.${encodeURIComponent(jobId)}&limit=1`);
+  const response = await neonJobStore(`${JOB_TABLE}?select=id,user_id,task_type,payload,status,updated_at,partial_result&id=eq.${encodeURIComponent(jobId)}&limit=1`);
   if (!response.ok) throw new Error(`تعذر قراءة المهمة من الطابور (${response.status}).`);
   const rows = await response.json();
   return Array.isArray(rows) ? rows[0] || null : null;
@@ -676,7 +589,7 @@ async function retryTransientOcrJob(jobId: string, userId: string, payload: Reco
     _ocrRetryCount: String(attempts + 1),
     ...(partialText.trim() ? { _resumePartialText: partialText } : {}),
   };
-  const response = await supabase(
+  const response = await neonJobStore(
     `${JOB_TABLE}?id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.ocr&status=eq.running`,
     {
       method: 'PATCH',
@@ -721,7 +634,7 @@ async function retryDeadlineDraftingJob(
   // The drafting handler checkpoints its chunk/reduction ledger directly in
   // the running job payload. The worker's local payload is an older snapshot;
   // rebuilding from it would overwrite the latest checkpoint on retry.
-  const currentResponse = await supabase(
+  const currentResponse = await neonJobStore(
     `${JOB_TABLE}?select=payload&id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.counter-brief&status=eq.running&limit=1`,
   );
   if (!currentResponse.ok) {
@@ -743,7 +656,7 @@ async function retryDeadlineDraftingJob(
 
   const nextPayload = { ...mergedPayload, _draftingRetryCount: String(attempts + 1) };
   delete nextPayload._resumePartialText;
-  const response = await supabase(
+  const response = await neonJobStore(
     `${JOB_TABLE}?id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.counter-brief&status=eq.running`,
     {
       method: 'PATCH',
@@ -774,7 +687,7 @@ async function retryDeadlineDraftingJob(
 }
 
 async function requeueDraftingStage(jobId: string, userId: string, partialText: string): Promise<void> {
-  const currentResponse = await supabase(
+  const currentResponse = await neonJobStore(
     `${JOB_TABLE}?select=payload,partial_result&id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.counter-brief&status=eq.running&limit=1`,
   );
   if (!currentResponse.ok) throw new Error(`تعذر استرجاع نقطة حفظ مرحلة الصياغة (${currentResponse.status}).`);
@@ -783,7 +696,7 @@ async function requeueDraftingStage(jobId: string, userId: string, partialText: 
   const latest = rows[0];
   const savedPayload = toPayload(latest.payload);
   const savedPartial = partialText || String(latest.partial_result || '');
-  const updated = await supabase(
+  const updated = await neonJobStore(
     `${JOB_TABLE}?id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.counter-brief&status=eq.running`,
     {
       method: 'PATCH',
@@ -1045,20 +958,6 @@ export default async function handler(req: any, res: any) {
         return res.status(200).json({ subscribed: true });
       }
       const { session } = await requireActiveSession(req);
-      if (requestBody?.action === 'prepare-ocr-upload') {
-        const jobId = String(requestBody?.jobId || '').trim();
-        const fileName = String(requestBody?.fileName || '').trim();
-        const mimeType = String(requestBody?.mimeType || '').toLowerCase();
-        const fileSize = Number(requestBody?.fileSize || 0);
-        if (!/^[0-9a-f-]{36}$/i.test(jobId)) return res.status(400).json({ error: 'معرّف المهمة غير صالح.' });
-        if (!fileName || !/\.(pdf|doc|docx|jpe?g|png|webp|bmp)$/i.test(fileName) || !Number.isFinite(fileSize) || fileSize < 1 || fileSize > MAX_OCR_FILE_BYTES) {
-          return res.status(413).json({ error: 'حجم الملف أو صيغته غير مدعومين. الحد الأقصى 50 ميجابايت.' });
-        }
-        const allowedMimeTypes = ['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'image/jpeg', 'image/png', 'image/webp', 'image/bmp', 'application/octet-stream'];
-        if (mimeType && !allowedMimeTypes.includes(mimeType)) return res.status(400).json({ error: 'نوع الملف غير مدعوم.' });
-        const upload = await createOcrUploadUrl(session.userId, jobId, fileName, mimeType || 'application/octet-stream');
-        return res.status(200).json(upload);
-      }
       if (requestBody?.action === 'enqueue-ocr-batch') {
         const rawIds = Array.isArray(requestBody?.jobIds) ? requestBody.jobIds : [];
         const jobIds = rawIds.map((value: unknown) => String(value || '').trim());
@@ -1099,7 +998,7 @@ export default async function handler(req: any, res: any) {
           const nextJobId = queuedJobs[index + 1]?.id;
           if (nextJobId) payload.nextJobId = nextJobId;
           else delete payload.nextJobId;
-          const updated = await supabase(
+          const updated = await neonJobStore(
             `${JOB_TABLE}?id=eq.${encodeURIComponent(queuedJobs[index].id)}&user_id=eq.${encodeURIComponent(session.userId)}&task_type=eq.ocr&status=eq.queued`,
             {
               method: 'PATCH',
@@ -1123,7 +1022,7 @@ export default async function handler(req: any, res: any) {
       if (requestBody?.action === 'cancel-ocr') {
         const jobId = String(requestBody?.jobId || '').trim();
         if (!/^[0-9a-f-]{36}$/i.test(jobId)) return res.status(400).json({ error: 'معرّف المهمة غير صالح.' });
-        const cancelled = await supabase(
+        const cancelled = await neonJobStore(
           `${JOB_TABLE}?id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(session.userId)}&task_type=eq.ocr&status=not.in.(completed,failed)`,
           {
             method: 'PATCH',
@@ -1140,7 +1039,7 @@ export default async function handler(req: any, res: any) {
         if (!cancelled.ok) return res.status(503).json({ error: 'تعذر إلغاء مهمة OCR على الخادم.' });
         const changedRows = await cancelled.json().catch(() => []);
         if (Array.isArray(changedRows) && changedRows.length) return res.status(200).json({ cancelled: true });
-        const existingResponse = await supabase(
+        const existingResponse = await neonJobStore(
           `${JOB_TABLE}?select=status,error&id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(session.userId)}&task_type=eq.ocr&limit=1`,
         );
         if (!existingResponse.ok) return res.status(503).json({ error: 'تعذر التحقق من حالة مهمة OCR.' });
@@ -1167,19 +1066,19 @@ export default async function handler(req: any, res: any) {
       
       scheduleBackground((async () => {
         try {
-          await supabase(`${JOB_TABLE}?task_type=neq.ocr&status=in.(completed,failed)&created_at=lt.${encodeURIComponent(new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString())}`, { method: 'DELETE' });
+          await neonJobStore(`${JOB_TABLE}?task_type=neq.ocr&status=in.(completed,failed)&created_at=lt.${encodeURIComponent(new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString())}`, { method: 'DELETE' });
         } catch {}
       })());
 
       const requestedId = String(requestBody?.jobId || '').trim();
       const id = /^[0-9a-f-]{36}$/i.test(requestedId) ? requestedId : crypto.randomUUID();
-      if (taskType === 'ocr' && payload.storagePath && !payload.storagePath.startsWith(`${session.userId}/${id}/`)) {
+      if (taskType === 'ocr' && payload.storagePath && !payload.storagePath.startsWith(`ocr/${session.userId}/${id}/`)) {
         return res.status(403).json({ error: 'ملف OCR لا يخص جلسة الحساب الحالية.' });
       }
       // Keep the stored task_type compatible with existing production DB constraints.
       // The actual handler for legal chat is recorded in payload._actualTaskType.
       const storedTaskType = taskType === 'legal-chat' ? 'refine' : taskType;
-      const insert = await supabase(JOB_TABLE, {
+      const insert = await neonJobStore(JOB_TABLE, {
         method: 'POST',
         headers: { Prefer: 'return=minimal' },
         signal: AbortSignal.timeout(taskType === 'ocr' ? 60_000 : 10_000),
@@ -1195,7 +1094,7 @@ export default async function handler(req: any, res: any) {
         }),
       });
       if (!insert.ok) {
-        const existingRes = await supabase(`${JOB_TABLE}?select=id,status&id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(session.userId)}&limit=1`);
+        const existingRes = await neonJobStore(`${JOB_TABLE}?select=id,status&id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(session.userId)}&limit=1`);
         if (existingRes.ok) {
           const existingRows = await existingRes.json();
           const existing = Array.isArray(existingRows) ? existingRows[0] : null;
@@ -1253,7 +1152,7 @@ export default async function handler(req: any, res: any) {
       const id = String(req?.query?.id || '').trim();
       if (!/^[0-9a-f-]{36}$/i.test(id)) return res.status(400).json({ error: 'معرّف المهمة غير صالح.' });
       const jobPath = `${JOB_TABLE}?select=id,status,payload,partial_result,result,error,created_at,updated_at,completed_at&id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(session.userId)}&limit=1`;
-      const result = await supabase(jobPath);
+      const result = await neonJobStore(jobPath);
       if (!result.ok) return res.status(503).json({ error: 'تعذر استرجاع حالة المهمة.' });
       const rows = await result.json();
       let job = Array.isArray(rows) ? rows[0] : null;
@@ -1268,7 +1167,7 @@ export default async function handler(req: any, res: any) {
       // after 60 seconds using a conditional timestamp claim, so polling can
       // repair a stalled queue without creating a second generation job.
       if (job.status === 'queued' && Number.isFinite(lastActivityAt) && Date.now() - lastActivityAt >= 60_000) {
-        const queuedAgain = await supabase(
+        const queuedAgain = await neonJobStore(
           `${JOB_TABLE}?id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(session.userId)}&status=eq.queued&updated_at=lt.${encodeURIComponent(new Date(Date.now() - 60_000).toISOString())}`,
           {
             method: 'PATCH',
@@ -1295,7 +1194,7 @@ export default async function handler(req: any, res: any) {
         // Do not convert an interrupted background task into a terminal failure.
         // Return it to the durable queue so the same stored payload can resume.
         try {
-          const requeued = await supabase(
+          const requeued = await neonJobStore(
             `${JOB_TABLE}?id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(session.userId)}&status=eq.running&updated_at=lt.${encodeURIComponent(new Date(Date.now() - JOB_STALE_TIMEOUT_MS).toISOString())}`,
             {
               method: 'PATCH',
@@ -1312,7 +1211,7 @@ export default async function handler(req: any, res: any) {
               await enqueueDurableAiJob(id);
             }
           }
-          const refreshed = await supabase(jobPath);
+          const refreshed = await neonJobStore(jobPath);
           const refreshedRows = await refreshed.json();
           job = Array.isArray(refreshedRows) ? refreshedRows[0] : job;
         } catch (recoveryError: any) {
