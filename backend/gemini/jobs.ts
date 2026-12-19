@@ -232,7 +232,7 @@ function safePayload(input: any, taskType: string) {
       const hasStoragePath = typeof input?.storagePath === 'string' && input.storagePath.length > 0;
       if (hasStoragePath) {
         payload.storagePath = String(input.storagePath);
-        if (!payload.storagePath.startsWith('ocr/') || payload.storagePath.split('/').length !== 4) {
+        if (!payload.storagePath.startsWith('ocr/') || payload.storagePath.split('/').length !== 3) {
           const error: any = new Error('مسار ملف OCR غير صالح.');
           error.statusCode = 400;
           throw error;
