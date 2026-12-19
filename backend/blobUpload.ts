@@ -19,7 +19,7 @@ export default async function blobUploadHandler(req:any,res:any){
     if((!isOcr&&!isVault)||!/^[a-zA-Z0-9._-]{1,120}$/.test(parts[2]))throw new Error('مسار رفع الملف غير مصرح به.');
     const ownerId=await getPrimaryOwnerId();
     const meta=isOcr?{purpose:'ocr',jobId:parts[1]}:{purpose:'legal-vault',itemId:parts[1],category:String(payload.category||'غير مصنف').slice(0,100),courtType:String(payload.courtType||'غير مصنف').slice(0,100),workType:String(payload.workType||'مستند عام').slice(0,100)};
-    return {allowedContentTypes:['application/pdf','application/msword','application/vnd.openxmlformats-officedocument.wordprocessingml.document','image/jpeg','image/png','image/webp','image/bmp','application/octet-stream'],addRandomSuffix:false,tokenPayload:JSON.stringify({ownerId,...meta})};
+    return {maximumSizeInBytes:isOcr?50*1024*1024:100*1024*1024,allowedContentTypes:['application/pdf','application/msword','application/vnd.openxmlformats-officedocument.wordprocessingml.document','image/jpeg','image/png','image/webp','image/bmp','application/octet-stream'],addRandomSuffix:false,tokenPayload:JSON.stringify({ownerId,...meta})};
    },
    onUploadCompleted:async({blob,tokenPayload}:any)=>{
     const meta=JSON.parse(tokenPayload||'{}');const sql=getNeonSql();

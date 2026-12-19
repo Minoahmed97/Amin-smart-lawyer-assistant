@@ -16,7 +16,7 @@ function headers(){const token=getSessionToken();return token?{Authorization:'Be
 export async function saveLegalVaultOriginalFile(file:File,userId:string,extractedText=''):Promise<LegalVaultOriginalFile>{
  const classified=classify(file.name,extractedText);const id='original_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,9);
  const pathname='vault/'+id+'/'+file.name.replace(/[^a-zA-Z0-9._-]/g,'_').slice(-120);
- const blob=await upload(pathname,file,{access:'private',handleUploadUrl:'/api/blob-upload',headers:headers(),contentType:file.type||'application/octet-stream',clientPayload:JSON.stringify(classified)});
+ const blob=await upload(pathname,file,{access:'private',handleUploadUrl:'/api/blob-upload',headers:headers(),contentType:file.type||'application/octet-stream',multipart:true,clientPayload:JSON.stringify(classified)});
  const record:LegalVaultOriginalFile={id,userId,fileName:file.name,mimeType:file.type||'application/octet-stream',size:file.size,createdAt:new Date().toISOString(),...classified,blob:new Blob([])};
  const token=getSessionToken();if(!token)throw new Error('جلسة الحساب غير متاحة؛ يرجى تسجيل الدخول من جديد.');
  const response=await fetch('/api/legal-vault-files',{method:'POST',headers:{...headers(),'Content-Type':'application/json'},body:JSON.stringify({id,pathname:blob.pathname,blobUrl:blob.url,fileName:file.name,mimeType:record.mimeType,size:file.size,createdAt:record.createdAt,...classified})});
