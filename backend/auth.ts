@@ -49,7 +49,9 @@ export function requireSession(req: any) {
 export async function requireActiveSession(req: any) {
   const session = requireSession(req);
   const configuredUsername = String(process.env.APP_LOGIN_USERNAME || '').trim();
-  if (!configuredUsername || session.username.toLowerCase() !== configuredUsername.toLowerCase()) {
+  const isInternalWorker = session.username === 'background-worker'
+    && /^Amin-AI-(?:Background|Durable-Queue)-Worker$/.test(String(req?.headers?.['user-agent'] || ''));
+  if (!isInternalWorker && (!configuredUsername || session.username.toLowerCase() !== configuredUsername.toLowerCase())) {
     const error: any = new Error('الجلسة غير مصرح لها باستخدام خدمات المحامي.');
     error.statusCode = 401;
     throw error;
