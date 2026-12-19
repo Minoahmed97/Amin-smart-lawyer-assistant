@@ -79,5 +79,5 @@ export async function updateBroadcastAnnouncement(
     console.warn('Server broadcast update error:', err);
   }
 
-  return { success: false, message: 'تعذر حفظ الإعلان على الخادم المركزي. تحقق من اتصال الخادم وبيانات Supabase.' };
+  return { success: false, message: 'تعذر حفظ الإعلان على الخادم المركزي. تحقق من اتصال الخادم بقاعدة Neon.' };
 }

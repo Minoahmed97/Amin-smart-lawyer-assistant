@@ -24,15 +24,7 @@ import {
   Megaphone,
 } from 'lucide-react';
 import { sanitizeGeminiKey } from '../config/centralKeys.ts';
-import {
-  getStoredSupabaseConfig,
-  saveSupabaseConfig,
-  clearSupabaseConfig,
-  testSupabaseConnection,
-  fetchCloudGeminiKeys,
-  deleteGeminiKeyFromSupabase,
-  SupabaseConfig,
-} from '../services/supabaseSyncService.ts';
+
 import {
   fetchCurrentBroadcast,
   updateBroadcastAnnouncement,
@@ -52,7 +44,7 @@ export const AdminApiModal: React.FC<AdminApiModalProps> = ({ isOpen, onClose })
   const [passwordInput, setPasswordInput] = useState<string>('');
   const [passwordError, setPasswordError] = useState<string>('');
   const [showPassword, setShowPassword] = useState<boolean>(false);
-  const [activeTab, setActiveTab] = useState<'keyStatus' | 'stats' | 'supabase' | 'broadcast'>('keyStatus');
+  const [activeTab, setActiveTab] = useState<'keyStatus' | 'stats' | 'broadcast'>('keyStatus');
 
   // Broadcast announcement states
   const [broadcastTitle, setBroadcastTitle] = useState<string>('تحديث قضائي عام 2026');
@@ -134,48 +126,6 @@ export const AdminApiModal: React.FC<AdminApiModalProps> = ({ isOpen, onClose })
     } finally {
       setIsAnalyticsLoading(false);
     }
-  };
-
-  // Supabase states
-  const [supabaseConfig, setSupabaseConfig] = useState<SupabaseConfig>(getStoredSupabaseConfig());
-  const [supabaseUrlInput, setSupabaseUrlInput] = useState<string>(supabaseConfig.url);
-  const [supabaseKeyInput, setSupabaseKeyInput] = useState<string>(supabaseConfig.anonKey);
-  const [supabaseTestLoading, setSupabaseTestLoading] = useState<boolean>(false);
-  const [supabaseMsg, setSupabaseMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-
-
-
-  const handleTestAndSaveSupabase = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!supabaseUrlInput.trim() || !supabaseKeyInput.trim()) {
-      setSupabaseMsg({ type: 'error', text: 'يرجى إدخال الرابط والمفتاح.' });
-      return;
-    }
-    setSupabaseTestLoading(true);
-    setSupabaseMsg(null);
-    try {
-      const testRes = await testSupabaseConnection(supabaseUrlInput, supabaseKeyInput);
-      if (!testRes.success) {
-        setSupabaseMsg({ type: 'error', text: testRes.message });
-        return;
-      }
-      saveSupabaseConfig(supabaseUrlInput, supabaseKeyInput);
-      setSupabaseConfig(getStoredSupabaseConfig());
-      setSupabaseMsg({ type: 'success', text: testRes.message });
-    } catch (err: any) {
-      setSupabaseMsg({ type: 'error', text: err?.message || 'تعذر الاتصال.' });
-    } finally {
-      setSupabaseTestLoading(false);
-    }
-  };
-
-  const handleDisconnectSupabase = () => {
-    if (!confirm('هل ترغب في فصل إعداد Supabase المحلي من هذه الواجهة؟')) return;
-    clearSupabaseConfig();
-    setSupabaseConfig(getStoredSupabaseConfig());
-    setSupabaseUrlInput('');
-    setSupabaseKeyInput('');
-    setSupabaseMsg({ type: 'success', text: 'تم فصل إعداد Supabase المحلي. اتصال الخادم المركزي يعتمد على متغيرات Vercel السرية.' });
   };
 
   const fetchKeysStatus = () => {
@@ -611,7 +561,7 @@ export const AdminApiModal: React.FC<AdminApiModalProps> = ({ isOpen, onClose })
           <>
             {/* Tabs */}
             <div className="bg-[#090d16] p-2.5 sm:p-3 border-b border-amber-900/50">
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 <button
                   type="button"
                   onClick={() => setActiveTab('keyStatus')}
@@ -623,22 +573,6 @@ export const AdminApiModal: React.FC<AdminApiModalProps> = ({ isOpen, onClose })
                 >
                   <Cpu className="w-4 h-4 flex-shrink-0 text-amber-400" />
                   <span className="truncate">المفاتيح والتدوير</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('supabase')}
-                  className={`flex items-center justify-center gap-1.5 sm:gap-2 px-2 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer border ${
-                    activeTab === 'supabase'
-                      ? 'bg-gradient-to-r from-emerald-600 to-teal-700 text-white border-emerald-400 shadow-md shadow-emerald-950/40'
-                      : 'bg-slate-900/90 text-slate-300 hover:bg-slate-800 hover:text-white border-slate-700/80'
-                  }`}
-                >
-                  <Cloud className="w-4 h-4 flex-shrink-0 text-emerald-400" />
-                  <span className="truncate">مزامنة السحابة</span>
-                  {supabaseConfig.isConnected && (
-                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                  )}
                 </button>
 
                 <button
@@ -1029,7 +963,7 @@ export const AdminApiModal: React.FC<AdminApiModalProps> = ({ isOpen, onClose })
                   <div className="border-b border-slate-700 pb-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                     <div>
                       <h4 className="text-violet-300 text-base font-bold flex items-center gap-2"><Zap className="w-5 h-5" />احتياطي OCR باستخدام Groq Vision</h4>
-                      <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">عند استنفاد حصة مفاتيح Gemini، يمكن تحويل استخراج الصور تلقائياً إلى Groq. المفتاح محفوظ على الخادم في إعدادات Supabase المركزية ولا يظهر كاملاً بعد الحفظ.</p>
+                      <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">عند استنفاد حصة مفاتيح Gemini، يمكن تحويل استخراج الصور تلقائياً إلى Groq. المفتاح محفوظ مشفراً على الخادم في Neon ولا يظهر كاملاً بعد الحفظ.</p>
                     </div>
                     <span className={`text-[11px] px-2.5 py-1 rounded-full border font-bold ${groqOCRFallbackStatus.enabled && groqOCRFallbackStatus.configured ? 'bg-emerald-950 text-emerald-300 border-emerald-600/50' : 'bg-slate-900 text-slate-300 border-slate-700'}`}>
                       {groqOCRFallbackStatus.enabled && groqOCRFallbackStatus.configured ? 'الاحتياطي مفعل' : groqOCRFallbackStatus.configured ? 'المفتاح محفوظ — متوقف' : 'غير مضبوط'}
@@ -1069,102 +1003,6 @@ export const AdminApiModal: React.FC<AdminApiModalProps> = ({ isOpen, onClose })
                   <p className="text-[11px] leading-relaxed text-amber-200/90">ملاحظة: نموذج Groq الاحتياطي المحدد للرؤية يدعم الصور. ملف PDF نفسه لا يتحول تلقائياً إلى صور بهذا المسار؛ عند نفاد Gemini قد يحتاج PDF إلى رفع صفحاته كصور. يظل رصيد المستخدم والتحقق من تسجيل الدخول معمولاً بهما.</p>
                 </div>
                 </>
-              )}
-
-              {activeTab === 'supabase' && (
-                <div className="space-y-5">
-                  <div className="bg-[#1e293b] p-5 rounded-2xl border-2 border-emerald-500/50 space-y-4 shadow-xl">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-700 pb-3">
-                      <div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <h4 className="text-emerald-400 text-base font-bold flex items-center gap-2">
-                            <Cloud className="w-5 h-5 text-emerald-400" />
-                            <span>مزامنة قاعدة البيانات السحابية (Supabase)</span>
-                          </h4>
-                          {supabaseConfig.isConnected ? (
-                            <span className="text-[11px] bg-emerald-950 text-emerald-300 border border-emerald-500/50 px-2.5 py-0.5 rounded-full font-bold flex items-center gap-1.5">
-                              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                              متصل بالسحابة
-                            </span>
-                          ) : (
-                            <span className="text-[11px] bg-slate-900 text-slate-400 border border-slate-700 px-2.5 py-0.5 rounded-full font-bold flex items-center gap-1.5">
-                              <span className="w-2 h-2 rounded-full bg-slate-500"></span>
-                              غير متصل
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">
-                          مزامنة مفاتيح Gemini والإعلانات وآراء المحامين تلقائياً.
-                        </p>
-                      </div>
-                      {supabaseConfig.isConnected && (
-                        <button
-                          type="button"
-                          onClick={handleDisconnectSupabase}
-                          className="px-3 py-1.5 bg-rose-950/70 hover:bg-rose-900 text-rose-300 rounded-lg text-xs font-bold border border-rose-700/60 flex items-center gap-1.5 cursor-pointer transition-all self-start sm:self-auto"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>فصل الاتصال</span>
-                        </button>
-                      )}
-                    </div>
-
-                    <form onSubmit={handleTestAndSaveSupabase} className="space-y-3">
-                      <div>
-                        <label className="block text-xs font-bold text-slate-200 mb-1">
-                          رابط المشروع (Supabase Project URL):
-                        </label>
-                        <input
-                          type="text"
-                          dir="ltr"
-                          placeholder="https://xxxxxxxxxxxxxxxxxxxx.supabase.co"
-                          value={supabaseUrlInput}
-                          onChange={(e) => setSupabaseUrlInput(e.target.value)}
-                          className="w-full px-3.5 py-2.5 bg-slate-900 text-emerald-300 border border-slate-700 rounded-xl text-xs font-mono outline-none focus:border-emerald-500"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-bold text-slate-200 mb-1">
-                          المفتاح العام (Supabase Anon Public Key):
-                        </label>
-                        <input
-                          type="password"
-                          dir="ltr"
-                          placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
-                          value={supabaseKeyInput}
-                          onChange={(e) => setSupabaseKeyInput(e.target.value)}
-                          className="w-full px-3.5 py-2.5 bg-slate-900 text-emerald-300 border border-slate-700 rounded-xl text-xs font-mono outline-none focus:border-emerald-500"
-                        />
-                      </div>
-                      {supabaseMsg && (
-                        <div
-                          className={`p-3 rounded-xl border text-xs leading-relaxed flex items-start gap-2 ${
-                            supabaseMsg.type === 'success'
-                              ? 'bg-emerald-950/70 border-emerald-500/80 text-emerald-200'
-                              : 'bg-rose-950/70 border-rose-500/80 text-rose-200'
-                          }`}
-                        >
-                          {supabaseMsg.type === 'success' ? (
-                            <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0 mt-0.5" />
-                          ) : (
-                            <AlertTriangle className="w-4 h-4 text-rose-400 flex-shrink-0 mt-0.5" />
-                          )}
-                          <span className="flex-1">{supabaseMsg.text}</span>
-                        </div>
-                      )}
-                      <div className="flex items-center gap-2 pt-1">
-                        <button
-                          type="submit"
-                          disabled={supabaseTestLoading}
-                          className="px-5 py-2.5 bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-500 hover:to-teal-600 text-white font-bold text-xs rounded-xl shadow-lg transition-all flex items-center gap-2 cursor-pointer disabled:opacity-60"
-                        >
-                          <Save className={`w-4 h-4 ${supabaseTestLoading ? 'animate-spin' : ''}`} />
-                          <span>{supabaseTestLoading ? 'جارٍ الاتصال...' : 'حفظ واختبار الاتصال'}</span>
-                        </button>
-                      </div>
-                    </form>
-                  </div>
-                </div>
               )}
 
               {activeTab === 'stats' && (
