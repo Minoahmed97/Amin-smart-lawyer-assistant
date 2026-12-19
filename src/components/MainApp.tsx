@@ -11,7 +11,6 @@ import { AdminApiModal } from './AdminApiModal.tsx';
 import { DraftingFormData, LegalCaseContext, LegalCaseResult, DeconstructionDraftingTransfer } from '../types.ts';
 import { listLegalCases, saveLegalCase, deleteLegalCase, LegalCaseRecord } from '../services/legalCaseService.ts';
 import { getAllLawModels } from '../utils/legalVaultService.ts';
-import { UserRole } from '../utils/deviceFingerprint.ts';
 import { persistentStorage } from '../utils/persistentStorage.ts';
 import { initAnalyticsTracking, stopAnalyticsTracking, recordAnalyticsEvent } from '../services/analyticsService.ts';
 import { enableCompletionPushNotifications } from '../services/aiService.ts';
@@ -23,8 +22,6 @@ interface MainAppProps {
 }
 
 export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
-  // This application is intentionally lawyer-only. There is no litigant/client role.
-  const userRole: UserRole = 'lawyer';
 
   // Theme Management (Executive Dark Judicial Palette by default)
   const [theme, setTheme] = useState<'warm-light' | 'dark'>(() => {
@@ -166,11 +163,6 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
     }, 650);
     return () => { active = false; window.clearTimeout(timer); };
   }, [userId, draftingData.caseContext]);
-
-
-  const handleChangeRoleRequest = () => {
-    setActiveTab('deconstruct');
-  };
 
   const handleTabChange = (targetTab: 'draft' | 'deconstruct' | 'qualify' | 'editor' | 'defenses' | 'vault' | 'community') => {
     if (targetTab === 'qualify') { setActiveTab('editor'); return; }
@@ -509,8 +501,6 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
         onOpenAdmin={() => setIsAdminOpen(true)}
         userName={userName}
         vaultModelsCount={vaultModelsCount}
-        userRole={userRole || 'lawyer'}
-        onChangeRole={handleChangeRoleRequest}
         theme={theme}
         onToggleTheme={toggleTheme}
         onLogout={onLogout}

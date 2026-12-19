@@ -14,7 +14,6 @@ import {
   LogOut,
   Bell,
 } from 'lucide-react';
-import { UserRole } from '../utils/deviceFingerprint.ts';
 
 
 interface BeforeInstallPromptEvent extends Event {
@@ -28,8 +27,6 @@ interface HeaderProps {
   onOpenAdmin?: () => void;
   userName?: string;
   vaultModelsCount?: number;
-  userRole?: UserRole;
-  onChangeRole?: () => void;
   theme?: 'warm-light' | 'dark';
   onToggleTheme?: () => void;
   onLogout?: () => void;
@@ -41,14 +38,11 @@ export const Header: React.FC<HeaderProps> = ({
   setActiveTab,
   userName = 'المحامي الممارس',
   vaultModelsCount = 0,
-  userRole = 'lawyer',
-  onChangeRole,
   theme = 'warm-light',
   onToggleTheme,
   onLogout,
   onEnableNotifications,
 }) => {
-  const isClient = false; // The platform is lawyer-only; litigant accounts are not supported.
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [isStandalone, setIsStandalone] = useState(false);
@@ -137,25 +131,11 @@ export const Header: React.FC<HeaderProps> = ({
               )}
             </button>
 
-            <button
-              onClick={onChangeRole}
-              className={`flex items-center gap-1.5 ${
-                isClient
-                  ? 'bg-emerald-950/40 hover:bg-emerald-900/50 border-emerald-500/50 text-emerald-200'
-                  : 'bg-amber-950/40 hover:bg-amber-900/50 border-amber-500/50 text-amber-200'
-              } px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer transition-colors shadow-sm`}
-              title="تغيير صفة المستخدم الحالية"
-            >
+            <div className="flex items-center gap-2 bg-amber-950/40 border border-amber-500/50 text-amber-200 px-2.5 py-1 rounded-lg text-xs font-semibold shadow-sm">
               <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-              <span id="lawyerName" className="truncate max-w-[150px] sm:max-w-[200px]">
-                {userName}
-              </span>
-              <span className={`text-[10px] ${
-                isClient ? 'bg-emerald-900/80 text-emerald-300' : 'bg-amber-900/80 text-amber-300'
-              } px-1.5 py-0.5 rounded mr-1 font-bold`}>
-                {isClient ? 'موكل' : 'محامٍ'}
-              </span>
-            </button>
+              <span id="lawyerName" className="truncate max-w-[150px] sm:max-w-[200px]">{userName}</span>
+              <span className="text-[10px] bg-amber-900/80 text-amber-300 px-1.5 py-0.5 rounded mr-1 font-bold">محامٍ</span>
+            </div>
           </div>
         </div>
       </div>
@@ -174,13 +154,11 @@ export const Header: React.FC<HeaderProps> = ({
                 للمحاكم المصرية والمحامين
               </span>
               <span className="text-[10px] sm:text-xs font-semibold px-2 py-0.5 rounded bg-[#b45309]/30 text-amber-200 border border-[#b45309]">
-                {isClient ? 'وضع الموكل' : 'وضع المحامي'}
+                وضع المحامي
               </span>
             </h1>
             <p className="text-[11px] sm:text-xs text-slate-300 font-medium">
-              {isClient
-                ? 'تحرير المستندات القانونية يدوياً وبمساعدة Gemini'
-                : 'تفكيك مذكرات الخصوم • إعداد المذكرات وصحف الدعاوى والطعون بالنقض'}
+              تفكيك مذكرات الخصوم • إعداد المذكرات وصحف الدعاوى والطعون بالنقض
             </p>
           </div>
         </div>
@@ -211,47 +189,30 @@ export const Header: React.FC<HeaderProps> = ({
                 className="absolute left-0 top-full mt-2 z-50 w-[min(92vw,360px)] max-h-[70vh] overflow-y-auto rounded-2xl border border-amber-500/30 bg-[#0f172a] p-2 shadow-2xl shadow-black/40"
               >
                 <div className="grid gap-1">
-                  {isClient ? (
-                    <>
-                      <button onClick={() => { setActiveTab('editor'); closeMenu(); }} className="header-menu-item" role="menuitem">
-                        <FileText className="w-4 h-4 text-emerald-300" /><span>محرر المستندات الذكي (Word + Gemini)</span>
-                      </button>
-                      <button onClick={() => { setActiveTab('community'); closeMenu(); }} className="header-menu-item" role="menuitem">
-                        <Megaphone className="w-4 h-4 text-amber-300" /><span>مجتمع المنظومة</span>
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <button onClick={() => { setActiveTab('deconstruct'); closeMenu(); }} className="header-menu-item" role="menuitem">
-                        <Crosshair className="w-4 h-4 text-amber-300" /><span>التفنيد والرد على المستندات</span>
-                      </button>
-                      <button onClick={() => { setActiveTab('vault'); closeMenu(); }} className="header-menu-item" role="menuitem">
-                        <FolderArchive className="w-4 h-4 text-amber-300" /><span>خزينة النماذج</span>
-                        {vaultModelsCount > 0 && <span className="mr-auto min-w-5 h-5 px-1 rounded-full bg-amber-400 text-slate-950 text-[10px] font-black flex items-center justify-center">{vaultModelsCount}</span>}
-                      </button>
-                      <button onClick={() => { setActiveTab('defenses'); closeMenu(); }} className="header-menu-item" role="menuitem">
-                        <BookOpen className="w-4 h-4 text-indigo-300" /><span>موسوعة الدفوع</span>
-                      </button>
-                      <button onClick={() => { setActiveTab('editor'); closeMenu(); }} className="header-menu-item" role="menuitem">
-                        <FileText className="w-4 h-4 text-emerald-300" /><span>محرر المستندات الذكي (Word + Gemini)</span>
-                      </button>
-                      <button onClick={() => { setActiveTab('community'); closeMenu(); }} className="header-menu-item" role="menuitem">
-                        <Megaphone className="w-4 h-4 text-amber-300" /><span>مجتمع المنظومة</span>
-                      </button>
-                    </>
-                  )}
+                  <>
+                    <button onClick={() => { setActiveTab('deconstruct'); closeMenu(); }} className="header-menu-item" role="menuitem">
+                      <Crosshair className="w-4 h-4 text-amber-300" /><span>التفنيد والرد على المستندات</span>
+                    </button>
+                    <button onClick={() => { setActiveTab('vault'); closeMenu(); }} className="header-menu-item" role="menuitem">
+                      <FolderArchive className="w-4 h-4 text-amber-300" /><span>خزينة النماذج</span>
+                      {vaultModelsCount > 0 && <span className="mr-auto min-w-5 h-5 px-1 rounded-full bg-amber-400 text-slate-950 text-[10px] font-black flex items-center justify-center">{vaultModelsCount}</span>}
+                    </button>
+                    <button onClick={() => { setActiveTab('defenses'); closeMenu(); }} className="header-menu-item" role="menuitem">
+                      <BookOpen className="w-4 h-4 text-indigo-300" /><span>موسوعة الدفوع</span>
+                    </button>
+                    <button onClick={() => { setActiveTab('editor'); closeMenu(); }} className="header-menu-item" role="menuitem">
+                      <FileText className="w-4 h-4 text-emerald-300" /><span>محرر المستندات الذكي (Word + Gemini)</span>
+                    </button>
+                    <button onClick={() => { setActiveTab('community'); closeMenu(); }} className="header-menu-item" role="menuitem">
+                      <Megaphone className="w-4 h-4 text-amber-300" /><span>مجتمع المنظومة</span>
+                    </button>
+                  </>
 
                   <div className="my-1 border-t border-slate-700/70" />
 
                   <button onClick={() => { onToggleTheme?.(); closeMenu(); }} className="header-menu-item" role="menuitem">
                     {theme === 'warm-light' ? <Moon className="w-4 h-4 text-amber-300" /> : <Sun className="w-4 h-4 text-amber-300" />}
                     <span>{theme === 'warm-light' ? 'الوضع الليلي' : 'الوضع النهاري'}</span>
-                  </button>
-
-                  <button onClick={onChangeRole} className="header-menu-item" role="menuitem">
-                    <Sparkles className="w-4 h-4 text-amber-400" />
-                    <span className="truncate">{userName}</span>
-                    <span className="mr-auto text-[10px] bg-amber-900/80 text-amber-300 px-1.5 py-0.5 rounded font-bold">محامٍ</span>
                   </button>
 
                   {!isStandalone && (
