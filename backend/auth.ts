@@ -95,12 +95,16 @@ export function requireSession(req: any) {
 
 export async function requireActiveSession(req: any) {
   const session = requireSession(req);
-  const res = await supabase(`platform_users?select=id,account_status&id=eq.${encodeURIComponent(session.userId)}&limit=1`);
-  if (!res.ok) throw new Error('تعذر التحقق من حالة الحساب.');
-  const user = (await res.json())?.[0];
-  if (!user || user.account_status !== 'active') { const err: any = new Error('الحساب غير نشط أو موقوف.'); err.statusCode = 403; throw err; }
-  // Credits, recharge, and trial balances do not control access to services.
-  return { session, user };
+  return {
+    session,
+    user: {
+      id: session.userId,
+      username: session.username,
+      display_name: session.username,
+      role: 'lawyer',
+      account_status: 'active',
+    },
+  };
 }
 
 /**
@@ -157,12 +161,11 @@ function isAiRateLimitExempt(session: { userId: string }): boolean {
  * all original account/credit checks remain intact; only aggregate limits are added.
  */
 export async function enforceAiCooldown(req: any, validatedSession?: { userId: string }) {
-  const session = validatedSession || (await requireActiveSession(req)).session;
-  if (!isAiRateLimitExempt(session)) {
-    await consumePersistentRateLimit('ai-global-10m', session.userId, 5, 10 * 60 * 1000, req);
-    await consumePersistentRateLimit('ai-global-24h', session.userId, 50, 24 * 60 * 60 * 1000, req);
-  }
-  return { session };
+  const session = validatedSession || requireSession(req);
+  // A single-owner deployment uses an in-process safety limiter; no personal
+  // activity or case data is written to a cloud database.
+  rateLimit(req, 'ai-global-10m', 20, 10 * 60 * 1000);
+  rateLimit(req, 'ai-global-24h', 200, 24 * 60 * 60 * 1000);
 }
 
 export function createAdminSession() {
@@ -318,47 +321,40 @@ export async function registerAccount(username: string, password: string, displa
   };
 }
 
-export async function loginAccount(username: string, password: string, deviceFingerprint: string) {
-  const cleanUsername = username.trim().toLowerCase();
-  assertPersonalOwner(cleanUsername);
-  const user = await findUser(cleanUsername);
-  // The unique owner username is the login allowlist. Do not reject the same
-  // authenticated account because a deployment UUID setting is stale.
-  if (user) assertPersonalOwner(user.username);
-  if (!user || !verifyPassword(password, user.password_hash)) {
-    throw new Error('اسم المستخدم أو كلمة المرور غير صحيح.');
+export async function loginAccount(username: string, password: string, _deviceFingerprint: string) {
+  const configuredUsername = String(process.env.APP_LOGIN_USERNAME || '').trim();
+  const configuredPassword = String(process.env.APP_LOGIN_PASSWORD || '');
+  const candidateUsername = String(username || '').trim();
+  const candidatePassword = String(password || '');
+  if (!configuredUsername || !configuredPassword) {
+    const error: any = new Error('يجب ضبط APP_LOGIN_USERNAME وAPP_LOGIN_PASSWORD في Vercel Environment Variables أولاً.');
+    error.statusCode = 503;
+    throw error;
   }
-  if (user.account_status === 'deleted') {
-    throw new Error('هذا الحساب محذوف ولا يمكن تسجيل الدخول إليه. إذا كان الحذف بالخطأ، يُرجى مراجعة الإدارة لاستعادته.');
+  const validUsername = constantTimeStringEqual(candidateUsername.toLowerCase(), configuredUsername.toLowerCase());
+  const validPassword = constantTimeStringEqual(candidatePassword, configuredPassword);
+  if (!validUsername || !validPassword) {
+    const error: any = new Error('اسم المستخدم أو كلمة المرور غير صحيح.');
+    error.statusCode = 401;
+    throw error;
   }
-  if (user.account_status !== 'active') {
-    throw new Error('هذا الحساب غير نشط حاليًا. يُرجى مراجعة مسؤول المنصة.');
-  }
+  const userId = crypto.createHash('sha256').update(`amin-personal-owner:${configuredUsername.toLowerCase()}`).digest('hex').slice(0, 32);
+  const normalizedId = `${userId.slice(0,8)}-${userId.slice(8,12)}-4${userId.slice(13,16)}-a${userId.slice(17,20)}-${userId.slice(20,32)}`;
   return {
-    token: createSession(user.id, user.username),
-    user: {
-      id: user.id,
-      username: user.username,
-      name: 'amin 1997',
-      role: 'lawyer',
-      status: user.account_status,
-    },
+    token: createSession(normalizedId, configuredUsername),
+    user: { id: normalizedId, username: configuredUsername, name: configuredUsername, role: 'lawyer', status: 'active' },
   };
 }
 
 export async function getCurrentAccount(req: any) {
   const session = requireSession(req);
-  const res = await supabase(`platform_users?select=id,username,display_name,role,account_status&id=eq.${encodeURIComponent(session.userId)}&limit=1`);
-  if (!res.ok) throw new Error('تعذر قراءة بيانات الحساب.');
-  const user = (await res.json())?.[0];
-  if (!user) throw new Error('الحساب غير موجود.');
-  return {
-    id: user.id,
-    username: user.username,
-    name: user.display_name,
-    role: user.role,
-    status: user.account_status,
-  };
+  const configuredUsername = String(process.env.APP_LOGIN_USERNAME || '').trim();
+  if (!configuredUsername || session.username.toLowerCase() !== configuredUsername.toLowerCase()) {
+    const error: any = new Error('جلسة الدخول غير صالحة لهذا التطبيق الشخصي.');
+    error.statusCode = 401;
+    throw error;
+  }
+  return { id: session.userId, username: configuredUsername, name: configuredUsername, role: 'lawyer', status: 'active' };
 }
 
 export async function consumeOperation(req: any, serviceName: string) {
@@ -406,10 +402,11 @@ export async function generateRechargeCode(req: any, credits: number, packageId?
 
 export async function listAccounts(req: any) {
   requireAdmin(req);
-  const ownerId = encodeURIComponent(getPersonalOwnerUserId());
-  const res = await supabase(`platform_users?select=id,username,display_name,role,account_status,last_seen_at,created_at,deleted_at&id=eq.${ownerId}&username=eq.${encodeURIComponent(getPersonalOwnerUsername())}&account_status=neq.deleted&order=created_at.desc`);
-  if (!res.ok) throw new Error('تعذر قراءة حسابات المنصة.');
-  return await res.json();
+  const username = String(process.env.APP_LOGIN_USERNAME || '').trim();
+  if (!username) return [];
+  const idHash = crypto.createHash('sha256').update(`amin-personal-owner:${username.toLowerCase()}`).digest('hex').slice(0, 32);
+  const id = `${idHash.slice(0,8)}-${idHash.slice(8,12)}-4${idHash.slice(13,16)}-a${idHash.slice(17,20)}-${idHash.slice(20,32)}`;
+  return [{ id, username, display_name: username, role: 'lawyer', account_status: 'active' }];
 }
 
 export async function adjustAccountBalance(req: any, userId: string, amount: number, mode: 'add' | 'set' = 'add') {

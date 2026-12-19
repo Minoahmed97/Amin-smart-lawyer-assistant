@@ -556,7 +556,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
               ))}
             </select>
             <span className="text-xs text-slate-400">
-              {caseStorageStatus === 'cloud' ? 'محفوظ سحابيًا' : caseStorageStatus === 'local' ? 'حفظ محلي مؤقت' : caseStorageStatus === 'loading' ? 'جارٍ تحميل الملفات…' : 'تعذر تحميل التخزين'}
+              {caseStorageStatus === 'local' ? 'محفوظ محليًا على هذا الجهاز' : caseStorageStatus === 'cloud' ? 'محفوظ محليًا على هذا الجهاز'  : caseStorageStatus === 'loading' ? 'جارٍ تحميل الملفات…' : 'تعذر تحميل التخزين'}
             </span>
             <span className="w-full text-[11px] text-slate-400">أنشئ أو اختر ملف قضية قبل إجراء التفنيد أو الصياغة أو التكييف؛ النتائج تُحفظ تلقائيًا بعد اكتمالها، ويمكنك الضغط على زر الحفظ لحفظ القضية والنتائج والمستندات فورًا.</span>
           </div>
