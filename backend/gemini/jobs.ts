@@ -13,6 +13,7 @@ import ocrHandler from '../ocr.ts';
 import { validateBase64Payload, limitBodyString } from '../security.ts';
 import { neonJobStore } from '../neonJobStore.ts';
 import { get, del } from '@vercel/blob';
+import { getNeonSql } from '../neon.ts';
 
 const TASK_HANDLERS: Record<string, (req: any, res: any) => any> = {
   'counter-brief': counterBriefHandler,
@@ -1093,6 +1094,7 @@ export default async function handler(req: any, res: any) {
           error: null,
         }),
       });
+      if (taskType === 'ocr' && payload.storagePath) { const sql=getNeonSql(); await sql`UPDATE app_private_files SET job_id=${id},updated_at=now() WHERE owner_id=${session.userId} AND blob_pathname=${payload.storagePath}`; }
       if (!insert.ok) {
         const existingRes = await neonJobStore(`${JOB_TABLE}?select=id,status&id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(session.userId)}&limit=1`);
         if (existingRes.ok) {

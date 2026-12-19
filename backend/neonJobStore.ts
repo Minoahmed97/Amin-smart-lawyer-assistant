@@ -29,17 +29,17 @@ export async function neonJobStore(path:string,init:RequestInit={}):Promise<any>
    const select=(params.get('select')||'*').split(',').map(x=>x.trim()).filter(x=>columns[x]||x==='*');
    const cols=isPush?'id,owner_id,endpoint,subscription,created_at,updated_at': 'id,owner_id,task_type,status,payload_encrypted,partial_result,result,error,created_at,updated_at,completed_at,progress,stage';
    const limit=Number(params.get('limit')||100); values.push(Math.min(500,Math.max(1,limit)));
-   const rows=await sql(`SELECT ${isPush?cols:cols} FROM ${isPush?PUSH:JOBS}${whereSql} ORDER BY created_at DESC LIMIT $${values.length}`,values);
+   const rows=await (sql as any).query(`SELECT ${isPush?cols:cols} FROM ${isPush?PUSH:JOBS}${whereSql} ORDER BY created_at DESC LIMIT $${values.length}`,values);
    return response(200,(rows as Row[]).map(r=>isPush?{...r,user_id:r.owner_id}:outputRow(r)));
   }
   if(method==='POST'){
    const body=typeof init.body==='string'?JSON.parse(init.body):{};
    if(isPush){
-    const rows=await sql(`INSERT INTO ${PUSH}(owner_id,endpoint,subscription,updated_at) VALUES($1,$2,$3::jsonb,now()) ON CONFLICT(endpoint) DO UPDATE SET subscription=EXCLUDED.subscription,updated_at=now() RETURNING id`,[ownerId,body.endpoint,JSON.stringify(body.subscription)]);
+    const rows=await (sql as any).query(`INSERT INTO ${PUSH}(owner_id,endpoint,subscription,updated_at) VALUES($1,$2,$3::jsonb,now()) ON CONFLICT(endpoint) DO UPDATE SET subscription=EXCLUDED.subscription,updated_at=now() RETURNING id`,[ownerId,body.endpoint,JSON.stringify(body.subscription)]);
     return response(201,rows);
    }
    const encrypted=encryptSecret(JSON.stringify(body.payload||{}));
-   const rows=await sql(`INSERT INTO ${JOBS}(id,owner_id,task_type,payload_encrypted,status,partial_result,result,error,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,now(),now()) RETURNING id,status`,[body.id,ownerId,body.task_type,encrypted,body.status||'queued',body.partial_result||'',body.result||'',body.error||null]);
+   const rows=await (sql as any).query(`INSERT INTO ${JOBS}(id,owner_id,task_type,payload_encrypted,status,partial_result,result,error,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,now(),now()) RETURNING id,status`,[body.id,ownerId,body.task_type,encrypted,body.status||'queued',body.partial_result||'',body.result||'',body.error||null]);
    return response(201,rows);
   }
   if(method==='PATCH'){
@@ -52,11 +52,11 @@ export async function neonJobStore(path:string,init:RequestInit={}):Promise<any>
    }
    if(!sets.length)return response(200,[]);
    sets.push('updated_at=now()');
-   const rows=await sql(`UPDATE ${isPush?PUSH:JOBS} SET ${sets.join(',')}${whereSql} RETURNING id`,vals);
+   const rows=await (sql as any).query(`UPDATE ${isPush?PUSH:JOBS} SET ${sets.join(',')}${whereSql} RETURNING id`,vals);
    return response(200,rows);
   }
   if(method==='DELETE'){
-   const rows=await sql(`DELETE FROM ${isPush?PUSH:JOBS}${whereSql} RETURNING id`,values);
+   const rows=await (sql as any).query(`DELETE FROM ${isPush?PUSH:JOBS}${whereSql} RETURNING id`,values);
    return response(200,rows);
   }
   return response(405,{error:'method not allowed'});
