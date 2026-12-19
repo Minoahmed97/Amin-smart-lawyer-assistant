@@ -1,4 +1,5 @@
 import { LawModelItem } from '../types.ts';
+import { getSessionToken } from '../services/authService.ts';
 
 export type { LawModelItem };
 
@@ -89,6 +90,31 @@ function getCachedVaultAnalysis(models: LawModelItem[], userId?: string): Cached
   return analysis;
 }
 
+async function sendVaultRequest(method:'GET'|'POST'|'DELETE',body?:any,id?:string){
+ const token=getSessionToken();if(!token)return null;
+ const headers:Record<string,string>={Authorization:`Bearer ${token}`};if(body)headers['Content-Type']='application/json';
+ const response=await fetch('/api/legal-vault'+(id?'?id='+encodeURIComponent(id):''),{method,headers,...(body?{body:JSON.stringify(body)}:{})});
+ const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data?.error||'تعذر مزامنة خزينة النماذج مع Neon.');return data;
+}
+function scheduleVaultSave(model:LawModelItem,userId?:string){
+ if(!getSessionToken())return;
+ void sendVaultRequest('POST',{models:[model]}).catch(error=>console.warn('Neon legal vault sync deferred:',error));
+}
+export async function syncLegalVaultWithNeon(userId?:string):Promise<void>{
+ const local=getAllLawModels(userId);
+ const data=await sendVaultRequest('GET');if(!data||!Array.isArray(data.models))return;
+ const server=data.models as LawModelItem[];
+ if(!server.length&&local.length){await sendVaultRequest('POST',{models:local});}
+ else if(local.length){
+  const serverIds=new Set(server.map(item=>item.id));
+  const missing=local.filter(item=>!serverIds.has(item.id));
+  if(missing.length)await sendVaultRequest('POST',{models:missing});
+ }
+ const latest=await sendVaultRequest('GET');
+ if(Array.isArray(latest?.models))localStorage.setItem(getScopedStorageKey(userId),JSON.stringify(latest.models));
+ invalidateVaultAnalysis(userId);
+}
+
 export function getAllLawModels(userId?: string): LawModelItem[] {
   const scopedKey = getScopedStorageKey(userId);
 
@@ -139,6 +165,7 @@ export function saveLawModel( model: Omit<LawModelItem, 'id' | 'createdAt'>, use
   try {
     localStorage.setItem(getScopedStorageKey(userId), JSON.stringify(updated));
     invalidateVaultAnalysis(userId);
+    scheduleVaultSave(newModel,userId);
   } catch (e) {
     console.warn('LocalStorage save error:', e);
   }
@@ -155,6 +182,7 @@ export function updateLawModel( id: string, updates: Partial<LawModelItem>, user
   try {
     localStorage.setItem(getScopedStorageKey(userId), JSON.stringify(current));
     invalidateVaultAnalysis(userId);
+    scheduleVaultSave(updatedItem,userId);
   } catch (e) {
     console.warn('LocalStorage update error:', e);
   }
@@ -167,6 +195,7 @@ export function deleteLawModel(id: string, userId?: string): void {
   try {
     localStorage.setItem(getScopedStorageKey(userId), JSON.stringify(updated));
     invalidateVaultAnalysis(userId);
+    if(getSessionToken()) void sendVaultRequest('DELETE',undefined,id).catch(error=>console.warn('Neon legal vault delete deferred:',error));
   } catch (e) {
     console.warn('LocalStorage delete error:', e);
   }
@@ -176,6 +205,7 @@ export function clearAllLawModels(userId?: string): void {
   try {
     localStorage.setItem(getScopedStorageKey(userId), JSON.stringify([]));
     invalidateVaultAnalysis(userId);
+    if(getSessionToken()) void sendVaultRequest('DELETE').catch(error=>console.warn('Neon legal vault clear deferred:',error));
   } catch (e) {
     console.warn('LocalStorage clear error:', e);
   }

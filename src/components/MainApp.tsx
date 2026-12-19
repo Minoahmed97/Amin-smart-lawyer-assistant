@@ -10,7 +10,7 @@ import { BroadcastBanner } from './BroadcastBanner.tsx';
 import { AdminApiModal } from './AdminApiModal.tsx';
 import { DraftingFormData, LegalCaseContext, LegalCaseResult, DeconstructionDraftingTransfer } from '../types.ts';
 import { listLegalCases, saveLegalCase, deleteLegalCase, LegalCaseRecord } from '../services/legalCaseService.ts';
-import { getAllLawModels } from '../utils/legalVaultService.ts';
+import { getAllLawModels, syncLegalVaultWithNeon } from '../utils/legalVaultService.ts';
 import { UserRole } from '../utils/deviceFingerprint.ts';
 import { persistentStorage } from '../utils/persistentStorage.ts';
 import { initAnalyticsTracking, stopAnalyticsTracking, recordAnalyticsEvent } from '../services/analyticsService.ts';
@@ -87,6 +87,8 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
   const [isAdminOpen, setIsAdminOpen] = useState<boolean>(false);
   const userId = user?.id || '';
   const userName = user?.name || user?.user_metadata?.full_name || user?.username || 'المستشار القانوني';
+
+  useEffect(() => { void syncLegalVaultWithNeon(userId).catch(error => console.warn('Neon legal vault hydration failed:', error)); }, [userId]);
 
   const [vaultModelsCount, setVaultModelsCount] = useState<number>(0);
 
