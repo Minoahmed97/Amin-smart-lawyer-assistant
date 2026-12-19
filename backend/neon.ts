@@ -1,0 +1,88 @@
+import { neon } from '@neondatabase/serverless';
+import crypto from 'node:crypto';
+
+type NeonSql = ReturnType<typeof neon>;
+let sqlClient: NeonSql | null = null;
+let ownerIdPromise: Promise<string> | null = null;
+
+export function getNeonSql(): NeonSql {
+  const connectionString = String(process.env.DATABASE_URL || '').trim();
+  if (!connectionString) {
+    const error: any = new Error('DATABASE_URL غير مضبوط على Vercel؛ تعذر الاتصال بقاعدة Neon.');
+    error.statusCode = 503;
+    throw error;
+  }
+  if (!sqlClient) sqlClient = neon(connectionString);
+  return sqlClient;
+}
+
+export async function getPrimaryOwnerId(): Promise<string> {
+  if (!ownerIdPromise) {
+    ownerIdPromise = (async () => {
+      const sql = getNeonSql();
+      const rows = await sql`SELECT id FROM app_owner WHERE owner_key = 'primary' LIMIT 1`;
+      const id = String((rows as any[])?.[0]?.id || '');
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+        throw new Error('سجل المالك الأساسي غير موجود في Neon. تحقق من تشغيل مخطط قاعدة البيانات.');
+      }
+      return id;
+    })().catch((error) => {
+      ownerIdPromise = null;
+      throw error;
+    });
+  }
+  return ownerIdPromise;
+}
+
+function encryptionKey(): Buffer {
+  const secret = String(process.env.APP_ENCRYPTION_KEY || '').trim();
+  if (secret.length < 32) {
+    const error: any = new Error('APP_ENCRYPTION_KEY غير مضبوط أو أقصر من 32 حرفاً على Vercel.');
+    error.statusCode = 503;
+    throw error;
+  }
+  return crypto.createHash('sha256').update(secret, 'utf8').digest();
+}
+
+export function encryptSecret(plainText: string): string {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', encryptionKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(String(plainText), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return ['v1', iv.toString('base64url'), tag.toString('base64url'), encrypted.toString('base64url')].join('.');
+}
+
+export function decryptSecret(value: string): string {
+  const [version, ivText, tagText, encryptedText] = String(value || '').split('.');
+  if (version !== 'v1' || !ivText || !tagText || !encryptedText) {
+    throw new Error('صيغة السر المشفر المخزن في Neon غير صالحة.');
+  }
+  const decipher = crypto.createDecipheriv('aes-256-gcm', encryptionKey(), Buffer.from(ivText, 'base64url'));
+  decipher.setAuthTag(Buffer.from(tagText, 'base64url'));
+  return Buffer.concat([
+    decipher.update(Buffer.from(encryptedText, 'base64url')),
+    decipher.final(),
+  ]).toString('utf8');
+}
+
+export function fingerprintSecret(value: string): string {
+  return crypto.createHmac('sha256', encryptionKey()).update(String(value), 'utf8').digest('hex');
+}
+
+export async function readEncryptedSetting(settingKey: string): Promise<string | null> {
+  const sql = getNeonSql();
+  const rows = await sql`SELECT encrypted_value FROM app_platform_settings WHERE setting_key = ${settingKey} LIMIT 1`;
+  const value = (rows as any[])?.[0]?.encrypted_value;
+  return typeof value === 'string' && value ? decryptSecret(value) : null;
+}
+
+export async function writeEncryptedSetting(settingKey: string, value: string): Promise<void> {
+  const sql = getNeonSql();
+  const encrypted = encryptSecret(value);
+  await sql`
+    INSERT INTO app_platform_settings (setting_key, encrypted_value, json_value, updated_at)
+    VALUES (${settingKey}, ${encrypted}, NULL, now())
+    ON CONFLICT (setting_key) DO UPDATE
+    SET encrypted_value = EXCLUDED.encrypted_value, json_value = NULL, updated_at = now()
+  `;
+}

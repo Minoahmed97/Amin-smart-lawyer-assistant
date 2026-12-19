@@ -28,7 +28,8 @@
     "@vercel/functions": "^2.2.13",
     "web-push": "^3.6.7",
     "pdfjs-dist": "5.4.394",
-    "@vercel/queue": "0.1.4"
+    "@vercel/queue": "0.1.4",
+    "@neondatabase/serverless": "^1.0.2"
   },
   "devDependencies": {
     "@types/react": "^19.3.0",
