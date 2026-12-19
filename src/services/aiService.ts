@@ -624,7 +624,7 @@ export async function runSavedPdfOcrTask(
   const sessionHeaders = getRequestHeaders();
   const sessionToken = sessionHeaders.Authorization || sessionHeaders.authorization || '';
   const pathname = `ocr/${jobId}/${file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-120)}`;
-  const blob = await upload(pathname, file, { access: 'private', handleUploadUrl: '/api/blob-upload', headers: sessionToken ? { Authorization: sessionToken } : {}, contentType: file.type || 'application/pdf', multipart: true, abortSignal: lifecycle?.signal });
+  const blob = await upload(pathname, file, { access: 'private', handleUploadUrl: '/api/blob-upload', headers: sessionToken ? { Authorization: sessionToken } : {}, contentType: file.type || 'application/pdf', multipart: true, clientPayload: JSON.stringify({ fileName: file.name, fileSize: file.size }), abortSignal: lifecycle?.signal });
   const text = await requestSavedJob(
     'ocr',
     { storagePath: String(blob.pathname), mimeType: file.type || 'application/pdf', fileName: file.name, recoveryScope: sanitizeStoragePart(storageScope) },
