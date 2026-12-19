@@ -18,8 +18,8 @@ export default async function handler(req:any,res:any){
   if(req.method==='POST'){
    const body=typeof req.body==='string'?JSON.parse(req.body):req.body||{};const id=String(body.id||'');const pathname=String(body.pathname||'');
    if(!/^original_[a-zA-Z0-9_-]{8,100}$/.test(id)||!pathname.startsWith('vault/'+id+'/'))return res.status(400).json({error:'بيانات الملف الأصلي غير صالحة.'});
-   const rows=await sql`UPDATE app_private_files SET metadata=metadata||${JSON.stringify({itemId:id,category:String(body.category||'غير مصنف').slice(0,100),courtType:String(body.courtType||'غير مصنف').slice(0,100),workType:String(body.workType||'مستند عام').slice(0,100)})}::jsonb,updated_at=now() WHERE owner_id=${session.userId} AND blob_pathname=${pathname} AND metadata->>'purpose'='legal-vault' RETURNING id`;
-   if(!(rows as any[]).length)return res.status(404).json({error:'لم يتم العثور على الملف المرفوع في Blob.'});
+   const meta={purpose:'legal-vault',itemId:id,category:String(body.category||'غير مصنف').slice(0,100),courtType:String(body.courtType||'غير مصنف').slice(0,100),workType:String(body.workType||'مستند عام').slice(0,100)};
+   const rows=await sql`INSERT INTO app_private_files(owner_id,job_id,file_name,mime_type,byte_size,blob_pathname,blob_url,status,metadata,updated_at) VALUES(${session.userId},NULL,${String(body.fileName||'document').slice(0,255)},${String(body.mimeType||'application/octet-stream')},${Number(body.size||0)},${pathname},${String(body.blobUrl||'')},'stored',${JSON.stringify(meta)}::jsonb,now()) ON CONFLICT(blob_pathname) DO UPDATE SET file_name=EXCLUDED.file_name,mime_type=EXCLUDED.mime_type,byte_size=EXCLUDED.byte_size,blob_url=EXCLUDED.blob_url,metadata=EXCLUDED.metadata,updated_at=now() RETURNING id`;
    return res.status(200).json({success:true});
   }
   if(req.method==='DELETE'){

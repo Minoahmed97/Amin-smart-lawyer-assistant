@@ -19,7 +19,7 @@ export async function saveLegalVaultOriginalFile(file:File,userId:string,extract
  const blob=await upload(pathname,file,{access:'private',handleUploadUrl:'/api/blob-upload',headers:headers(),contentType:file.type||'application/octet-stream',clientPayload:JSON.stringify(classified)});
  const record:LegalVaultOriginalFile={id,userId,fileName:file.name,mimeType:file.type||'application/octet-stream',size:file.size,createdAt:new Date().toISOString(),...classified,blob:new Blob([])};
  const token=getSessionToken();if(!token)throw new Error('جلسة الحساب غير متاحة؛ يرجى تسجيل الدخول من جديد.');
- const response=await fetch('/api/legal-vault-files',{method:'POST',headers:{...headers(),'Content-Type':'application/json'},body:JSON.stringify({id,pathname:blob.pathname,fileName:file.name,mimeType:record.mimeType,size:file.size,createdAt:record.createdAt,...classified})});
+ const response=await fetch('/api/legal-vault-files',{method:'POST',headers:{...headers(),'Content-Type':'application/json'},body:JSON.stringify({id,pathname:blob.pathname,blobUrl:blob.url,fileName:file.name,mimeType:record.mimeType,size:file.size,createdAt:record.createdAt,...classified})});
  if(!response.ok)throw new Error('تم رفع الملف لكن تعذر حفظ بياناته في Neon.');
  return record;
 }
@@ -31,7 +31,7 @@ export async function getLegalVaultOriginalFiles(_userId:string):Promise<LegalVa
 export async function downloadLegalVaultOriginalFile(id:string,_userId:string):Promise<void>{
  const response=await fetch('/api/legal-vault-files?id='+encodeURIComponent(id)+'&download=1',{headers:headers(),cache:'no-store'});
  if(!response.ok)throw new Error('تعذر تنزيل الملف الأصلي من Vercel Blob.');
- const blob=await response.blob();const name=response.headers.get('x-file-name')||'document';const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();window.setTimeout(()=>URL.revokeObjectURL(url),1000);
+ const blob=await response.blob();const rawName=response.headers.get('x-file-name')||'document';const name=decodeURIComponent(rawName);const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();window.setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 export async function deleteLegalVaultOriginalFile(id:string,_userId:string):Promise<void>{
  const response=await fetch('/api/legal-vault-files?id='+encodeURIComponent(id),{method:'DELETE',headers:headers()});const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data?.error||'تعذر حذف الملف الأصلي.');
