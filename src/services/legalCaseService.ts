@@ -39,10 +39,10 @@ async function withStore<T>(mode: IDBTransactionMode, action: (store: IDBObjectS
     return await new Promise<T>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, mode);
       const request = action(tx.objectStore(STORE_NAME));
-      let value: T;
+      let value: T | undefined;
       request.onsuccess = () => { value = request.result as T; };
       request.onerror = () => reject(request.error || new Error(fallback));
-      tx.oncomplete = () => resolve(value);
+      tx.oncomplete = () => resolve(value as T);
       tx.onerror = () => reject(tx.error || new Error(fallback));
       tx.onabort = () => reject(tx.error || new Error(fallback));
     });
@@ -51,8 +51,8 @@ async function withStore<T>(mode: IDBTransactionMode, action: (store: IDBObjectS
   }
 }
 
-async function migrateLegacyCases(): Promise<void> {
-  const legacy = persistentStorage.getJSON<LegalCaseRecord[]>(legacyKey('owner'), []);
+async function migrateLegacyCases(userId: string): Promise<void> {
+  const legacy = persistentStorage.getJSON<LegalCaseRecord[]>(legacyKey(userId), []);
   if (!Array.isArray(legacy) || !legacy.length) return;
   const existing = await withStore<LegalCaseRecord[]>('readonly', store => store.getAll(), 'تعذر فحص القضايا المحلية.');
   if (existing.length) return;
@@ -71,7 +71,7 @@ async function migrateLegacyCases(): Promise<void> {
 }
 
 export async function listLegalCases(_userId: string): Promise<{ cases: LegalCaseRecord[]; cloudAvailable: boolean }> {
-  await migrateLegacyCases();
+  await migrateLegacyCases(_userId);
   const rows = await withStore<LegalCaseRecord[]>('readonly', store => store.getAll(), 'تعذر استعادة ملفات القضايا من الجهاز.');
   return {
     cases: rows.sort((a, b) => Date.parse(b.updated_at || '') - Date.parse(a.updated_at || '')),

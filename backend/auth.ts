@@ -95,6 +95,12 @@ export function requireSession(req: any) {
 
 export async function requireActiveSession(req: any) {
   const session = requireSession(req);
+  const configuredUsername = String(process.env.APP_LOGIN_USERNAME || '').trim();
+  if (!configuredUsername || session.username.toLowerCase() !== configuredUsername.toLowerCase()) {
+    const error: any = new Error('الجلسة غير مصرح لها باستخدام خدمات المحامي.');
+    error.statusCode = 401;
+    throw error;
+  }
   return {
     session,
     user: {
@@ -257,68 +263,6 @@ async function releaseRegistrationGuard(guardKey: string): Promise<void> {
       method: 'DELETE',
     });
   } catch {}
-}
-
-export async function registerAccount(username: string, password: string, displayName: string, deviceFingerprint: string, req?: any) {
-  const cleanUsername = username.trim().toLowerCase();
-  const cleanName = displayName.trim() || cleanUsername;
-  if (!/^[a-zA-Z0-9_.-]{4,32}$/.test(cleanUsername)) {
-    throw new Error('اسم المستخدم يجب أن يكون من 4 إلى 32 حرفاً أو رقماً.');
-  }
-  if (password.length < 8) throw new Error('كلمة المرور يجب ألا تقل عن 8 أحرف.');
-  if (!/^EGY-[A-F0-9]+$/i.test(deviceFingerprint)) throw new Error('تعذر التحقق من الجهاز.');
-
-  if (await findUser(cleanUsername)) throw new Error('اسم المستخدم مستخدم بالفعل.');
-  const existingDevice = await findDevice(deviceFingerprint);
-  if (existingDevice) throw new Error('هذا الجهاز مرتبط بحساب بالفعل. لا يمكن إنشاء حساب ثانٍ من نفس الجهاز.');
-
-  // Persistent server-side guard: clearing localStorage or changing the
-  // username must not grant another free trial from the same browser/device.
-  const guardKey = req ? getRegistrationGuardKey(req, deviceFingerprint) : '';
-  if (guardKey && !(await claimRegistrationGuard(guardKey))) {
-    throw new Error('تم استخدام العرض المجاني من هذا الجهاز بالفعل. لا يمكن إنشاء حساب مجاني ثانٍ.');
-  }
-
-  const now = new Date().toISOString();
-  const expires = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString();
-  const row = {
-    username: cleanUsername,
-    display_name: cleanName,
-    password_hash: hashPassword(password),
-    device_fingerprint: deviceFingerprint,
-    role: 'lawyer',
-    credits: 0,
-    trial_operations_total: 20,
-    trial_operations_used: 0,
-    trial_started_at: now,
-    trial_expires_at: expires,
-    account_status: 'active',
-    created_at: now,
-    updated_at: now,
-  };
-
-  const res = await supabase('platform_users', {
-    method: 'POST',
-    headers: { Prefer: 'return=representation' },
-    body: JSON.stringify(row),
-  });
-  if (!res.ok) {
-    if (guardKey) await releaseRegistrationGuard(guardKey);
-    const err = await res.text();
-    throw new Error(`تعذر إنشاء الحساب (${res.status}): ${err.slice(0, 180)}`);
-  }
-  const created = (await res.json())?.[0];
-  if (!created?.id) throw new Error('لم يتم إنشاء الحساب بشكل صحيح.');
-  return {
-    token: createSession(created.id, cleanUsername),
-    user: {
-      id: created.id,
-      username: created.username,
-      name: created.display_name,
-      role: 'lawyer',
-      status: created.account_status,
-    },
-  };
 }
 
 export async function loginAccount(username: string, password: string, _deviceFingerprint: string) {

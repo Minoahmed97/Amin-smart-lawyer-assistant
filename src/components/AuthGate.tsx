@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import { LogIn, ShieldCheck } from 'lucide-react';
-import { getDeviceFingerprint } from '../utils/deviceFingerprint.ts';
 import { getSessionToken, clearSession, loginAccount, PlatformUser } from '../services/authService.ts';
 
 interface Props { onAuthenticated: (user: PlatformUser) => void; }
@@ -68,8 +67,7 @@ export const AuthGate: React.FC<Props> = ({ onAuthenticated }) => {
     setError('');
     setLoading(true);
     try {
-      const device = await getDeviceFingerprint();
-      const user = await loginAccount(username, password, device);
+      const user = await loginAccount(username, password);
       onAuthenticated(user);
     } catch (e: any) {
       setError(e?.message || 'تعذر تنفيذ العملية.');
@@ -103,7 +101,7 @@ export const AuthGate: React.FC<Props> = ({ onAuthenticated }) => {
         </div>
 
         <input value={username} onChange={e => setUsername(e.target.value)} placeholder="اسم المستخدم" autoComplete="off" name="personal-login-user" className="w-full bg-[#090d16] border border-slate-600 rounded-xl px-4 py-3 text-white outline-none focus:border-amber-400" />
-        <input value={password} onChange={e => setPassword(e.target.value)} placeholder="كلمة المرور (8 أحرف على الأقل)" type="password" autoComplete="new-password" name="personal-login-password" className="w-full bg-[#090d16] border border-slate-600 rounded-xl px-4 py-3 text-white outline-none focus:border-amber-400" />
+        <input value={password} onChange={e => setPassword(e.target.value)} placeholder="كلمة المرور" type="password" autoComplete="new-password" name="personal-login-password" className="w-full bg-[#090d16] border border-slate-600 rounded-xl px-4 py-3 text-white outline-none focus:border-amber-400" />
 
         {(error || sessionCheckError) && <div className="text-sm text-rose-200 bg-rose-950/50 border border-rose-500/50 rounded-xl p-3">{error || sessionCheckError}</div>}
 
