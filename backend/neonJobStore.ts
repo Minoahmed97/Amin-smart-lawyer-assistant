@@ -52,8 +52,8 @@ export async function neonJobStore(path:string,init:RequestInit={}):Promise<any>
    }
    if(!sets.length)return response(200,[]);
    sets.push('updated_at=now()');
-   const rows=await (sql as any).query(`UPDATE ${isPush?PUSH:JOBS} SET ${sets.join(',')}${whereSql} RETURNING id`,vals);
-   return response(200,rows);
+   const rows=await (sql as any).query(`UPDATE ${isPush?PUSH:JOBS} SET ${sets.join(',')}${whereSql} RETURNING *`,vals);
+   return response(200,(rows as Row[]).map(r=>isPush?{...r,user_id:r.owner_id}:outputRow(r)));
   }
   if(method==='DELETE'){
    const rows=await (sql as any).query(`DELETE FROM ${isPush?PUSH:JOBS}${whereSql} RETURNING id`,values);
