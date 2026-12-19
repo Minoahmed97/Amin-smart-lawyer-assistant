@@ -174,3 +174,12 @@ CREATE TABLE IF NOT EXISTS app_audit_events (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS app_audit_events_created_idx ON app_audit_events(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS app_schema_migrations (
+  version TEXT PRIMARY KEY,
+  applied_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  checksum TEXT
+);
+INSERT INTO app_schema_migrations(version, checksum)
+VALUES ('001_initial_schema', 'initial-central-neon-schema')
+ON CONFLICT (version) DO NOTHING;
