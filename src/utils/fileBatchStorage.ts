@@ -98,13 +98,23 @@ export async function getFileBatchItems(userId: string, scope: string): Promise<
   const database = await openDatabase();
   try {
     const rows = await new Promise<StoredFileBatchItem[]>((resolve, reject) => {
-      const transaction = database.transaction(STORE_NAME, 'readonly');
-      const request = transaction.objectStore(STORE_NAME).index('userScope').getAll(makeScopeKey(userId, scope));
-      request.onsuccess = () => resolve((request.result || []) as StoredFileBatchItem[]);
+      const transaction = database.transaction(STORE_NAME, 'readwrite');
+      const store = transaction.objectStore(STORE_NAME);
+      const request = store.getAll();
+      request.onsuccess = () => {
+        const scoped = ((request.result || []) as Array<StoredFileBatchItem & { userScope?: string }>)
+          .filter(item => item.scope === scope);
+        const migrated = scoped.map(item => {
+          if (item.userId === userId) return item;
+          const updated = { ...item, userId, userScope: makeScopeKey(userId, scope) };
+          store.put(updated);
+          return updated;
+        });
+        resolve(migrated);
+      };
       request.onerror = () => reject(request.error || new Error('تعذرت استعادة الملفات المحفوظة.'));
     });
     return rows
-      .filter((item) => item.userId === userId && item.scope === scope)
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.batchId.localeCompare(b.batchId) || a.order - b.order);
   } finally {
     database.close();

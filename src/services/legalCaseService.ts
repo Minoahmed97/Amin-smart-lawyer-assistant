@@ -52,15 +52,30 @@ async function withStore<T>(mode: IDBTransactionMode, action: (store: IDBObjectS
 }
 
 async function migrateLegacyCases(userId: string): Promise<void> {
-  const legacy = persistentStorage.getJSON<LegalCaseRecord[]>(legacyKey(userId), []);
-  if (!Array.isArray(legacy) || !legacy.length) return;
+  const legacyRows: LegalCaseRecord[] = [];
+  try {
+    const keys = new Set<string>([legacyKey(userId)]);
+    if (typeof localStorage !== 'undefined') {
+      for (let index = 0; index < localStorage.length; index += 1) {
+        const key = localStorage.key(index);
+        if (key?.startsWith('amin_legal_case_files_')) keys.add(key);
+      }
+    }
+    for (const key of keys) {
+      const rows = persistentStorage.getJSON<LegalCaseRecord[]>(key, []);
+      if (Array.isArray(rows)) legacyRows.push(...rows);
+    }
+  } catch {}
+  if (!legacyRows.length) return;
   const existing = await withStore<LegalCaseRecord[]>('readonly', store => store.getAll(), 'تعذر فحص القضايا المحلية.');
-  if (existing.length) return;
+  const existingIds = new Set(existing.map(row => row.case_id));
+  const missing = legacyRows.filter(row => row?.case_id && row?.case_data?.caseId === row.case_id && !existingIds.has(row.case_id));
+  if (!missing.length) return;
   const db = await openDatabase();
   try {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
-      for (const row of legacy) if (row?.case_id && row?.case_data?.caseId === row.case_id) tx.objectStore(STORE_NAME).put(row);
+      for (const row of missing) tx.objectStore(STORE_NAME).put(row);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error || new Error('تعذر نقل القضايا القديمة إلى التخزين المحلي الدائم.'));
       tx.onabort = () => reject(tx.error || new Error('تم إلغاء نقل القضايا القديمة.'));
