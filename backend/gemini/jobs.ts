@@ -1073,7 +1073,7 @@ export default async function handler(req: any, res: any) {
 
       const requestedId = String(requestBody?.jobId || '').trim();
       const id = /^[0-9a-f-]{36}$/i.test(requestedId) ? requestedId : crypto.randomUUID();
-      if (taskType === 'ocr' && payload.storagePath && !payload.storagePath.startsWith(`ocr/${session.userId}/${id}/`)) {
+      if (taskType === 'ocr' && payload.storagePath && !payload.storagePath.startsWith(`ocr/${id}/`)) {
         return res.status(403).json({ error: 'ملف OCR لا يخص جلسة الحساب الحالية.' });
       }
       // Keep the stored task_type compatible with existing production DB constraints.

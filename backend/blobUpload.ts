@@ -14,9 +14,9 @@ export default async function blobUploadHandler(req:any,res:any){
    onBeforeGenerateToken:async(pathname:string)=>{
     const {session}=await requireActiveSession(req);
     const parts=pathname.split('/');
-    if(parts.length!==4||parts[0]!=='ocr'||parts[1]!==session.userId||!/^[0-9a-f-]{36}$/i.test(parts[2])||!/^[a-zA-Z0-9._-]{1,120}$/.test(parts[3]))throw new Error('مسار رفع الملف غير مصرح به.');
+    if(parts.length!==3||parts[0]!=='ocr'||!/^[0-9a-f-]{36}$/i.test(parts[1])||!/^[a-zA-Z0-9._-]{1,120}$/.test(parts[2]))throw new Error('مسار رفع الملف غير مصرح به.');
     const ownerId=await getPrimaryOwnerId();
-    return {allowedContentTypes:['application/pdf','application/msword','application/vnd.openxmlformats-officedocument.wordprocessingml.document','image/jpeg','image/png','image/webp','image/bmp','application/octet-stream'],addRandomSuffix:false,tokenPayload:JSON.stringify({ownerId,jobId:parts[2]})};
+    return {allowedContentTypes:['application/pdf','application/msword','application/vnd.openxmlformats-officedocument.wordprocessingml.document','image/jpeg','image/png','image/webp','image/bmp','application/octet-stream'],addRandomSuffix:false,tokenPayload:JSON.stringify({ownerId,jobId:parts[1]})};
    },
    onUploadCompleted:async({blob,tokenPayload}:any)=>{
     const meta=JSON.parse(tokenPayload||'{}');const sql=getNeonSql();

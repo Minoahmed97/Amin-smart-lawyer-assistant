@@ -623,7 +623,7 @@ export async function runSavedPdfOcrTask(
   if (lifecycle?.signal?.aborted) throw Object.assign(new Error('تم إلغاء معالجة الملف.'), { name: 'AbortError' });
   const sessionHeaders = getRequestHeaders();
   const sessionToken = sessionHeaders.Authorization || sessionHeaders.authorization || '';
-  const pathname = `ocr/${userId || 'owner'}/${jobId}/${file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-120)}`;
+  const pathname = `ocr/${jobId}/${file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-120)}`;
   const blob = await upload(pathname, file, { access: 'private', handleUploadUrl: '/api/blob-upload', headers: sessionToken ? { Authorization: sessionToken } : {}, contentType: file.type || 'application/pdf', abortSignal: lifecycle?.signal });
   const text = await requestSavedJob(
     'ocr',
