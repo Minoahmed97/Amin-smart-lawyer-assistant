@@ -46,7 +46,7 @@ export async function neonJobStore(path:string,init:RequestInit={}):Promise<any>
    const body=typeof init.body==='string'?JSON.parse(init.body):{};
    const sets:string[]=[]; const vals=[...values];
    for(const [key,value] of Object.entries(body)){
-    const col=columns[key]; if(!col||col==='owner_id')continue;
+    const col=columns[key]; if(!col||col==='owner_id'||key==='updated_at')continue;
     vals.push(key==='payload'?encryptSecret(JSON.stringify(value)):key==='subscription'?JSON.stringify(value):value);
     sets.push(`${col} = $${vals.length}${key==='subscription'?'::jsonb':''}`);
    }
