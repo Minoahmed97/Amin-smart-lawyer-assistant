@@ -26,7 +26,7 @@ export function getRegistrationGuardKey(req: any, deviceFingerprint: string): st
 
 function isVerifiedPersonalOwnerRequest(req: any): boolean {
   try {
-    const ownerUsername = (process.env.PERSONAL_OWNER_USERNAME || 'amin1997').trim().toLowerCase();
+    const ownerUsername = (process.env.APP_LOGIN_USERNAME || '').trim().toLowerCase();
     const secret = (process.env.APP_ENCRYPTION_KEY || '').trim();
     if (!ownerUsername || secret.length < 32) return false;
 
