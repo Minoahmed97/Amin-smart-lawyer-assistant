@@ -61,8 +61,23 @@ export async function loginAdmin(pin:string,req?:any){
 }
 export async function loginAccount(username:string,password:string,_deviceFingerprint=''){
   const expectedUsername=getLoginUsername();const expectedPassword=getLoginPassword();
-  const valid=constantTimeEqual(String(username||'').trim().toLowerCase(),expectedUsername)&&constantTimeEqual(String(password||''),expectedPassword);
-  if(!valid)throw Object.assign(new Error('اسم المستخدم أو كلمة المرور غير صحيح.'),{statusCode:401});
+  const suppliedUsername=String(username||'').trim().toLowerCase();
+  const suppliedPassword=String(password||'');
+  const usernameMatches=constantTimeEqual(suppliedUsername,expectedUsername);
+  const passwordMatches=constantTimeEqual(suppliedPassword,expectedPassword);
+  if(!usernameMatches||!passwordMatches){
+    // Temporary safe diagnostics: never log credentials, hashes, or user-supplied values.
+    console.warn('[auth-login-diagnostic]',JSON.stringify({
+      marker:'central-neon-login-check-v1',
+      usernameConfigured:Boolean(process.env.APP_LOGIN_USERNAME),
+      passwordConfigured:Boolean(process.env.APP_LOGIN_PASSWORD),
+      usernameMatches,
+      passwordMatches,
+      usernameInputPresent:suppliedUsername.length>0,
+      passwordInputPresent:suppliedPassword.length>0,
+    }));
+    throw Object.assign(new Error('اسم المستخدم أو كلمة المرور غير صحيح.'),{statusCode:401});
+  }
   const ownerId=await getPrimaryOwnerId();
   return{token:createSession(ownerId,expectedUsername),user:{id:ownerId,username:expectedUsername,name:process.env.APP_LOGIN_DISPLAY_NAME||expectedUsername,role:'lawyer',status:'active'}};
 }
