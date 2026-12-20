@@ -660,6 +660,20 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
                   <span className="text-[11px] text-slate-400">
                     تشخيص القضية وتحديد الإجراء أو المستند الأنسب
                   </span>
+                  {analysisResult && (transferSections.sourceDocumentType || transferSections.documentType) && (
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {transferSections.sourceDocumentType && (
+                        <span className="rounded-lg border border-sky-500/30 bg-sky-950/40 px-2 py-1 text-[11px] text-sky-200">
+                          المستند محل الفحص: {transferSections.sourceDocumentType}
+                        </span>
+                      )}
+                      {(responseWorkType === '__custom__' ? customResponseWorkType.trim() : responseWorkType !== '__smart__' ? responseWorkType : transferSections.documentType) && (
+                        <span className="rounded-lg border border-emerald-500/30 bg-emerald-950/40 px-2 py-1 text-[11px] text-emerald-200">
+                          المستند المطلوب تنفيذه: {responseWorkType === '__custom__' ? (customResponseWorkType.trim() || transferSections.documentType) : responseWorkType !== '__smart__' ? responseWorkType : transferSections.documentType}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 
