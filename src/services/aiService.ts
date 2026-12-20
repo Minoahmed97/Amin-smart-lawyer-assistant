@@ -93,6 +93,10 @@ export function getDraftCaseFingerprint(input: any): string {
     defenses: String(input?.defenses || context?.defenses || ''),
     requests: String(input?.requests || context?.requests || ''),
     customInstructions: String(input?.customInstructions || ''),
+    executionMode: String(input?.executionMode || ''),
+    executionReport: String(input?.executionReport || ''),
+    sourceDocumentType: String(input?.sourceDocumentType || ''),
+    mandatoryRequests: String(input?.mandatoryRequests || ''),
     materials,
   });
   let hashA = 0x811c9dc5;
