@@ -289,7 +289,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
       selectedDocumentType: existingCase?.selectedDocumentType || '',
       sessionDate: existingCase?.sessionDate || '',
       defenses: existingCase?.defenses || '',
-      requests: existingCase?.requests || '',
+      requests: draftingRequests || existingCase?.requests || '',
       proceduralStage: existingCase?.proceduralStage || '',
       proceduralStageSource: existingCase?.proceduralStageSource || 'not_provided',
       clientGoals: clientGoals.trim() || existingCase?.clientGoals || '',
@@ -355,22 +355,29 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
   const handleTransferFromDeconstruct = (transfer: DeconstructionDraftingTransfer) => {
     const lockedCaseNature = transfer.caseNature?.trim() || '';
     const selectedResponseType = transfer.documentType?.trim() || '';
+    const sourceDocumentType = transfer.sourceDocumentType?.trim() || '';
+    const mandatoryRequests = transfer.mandatoryRequests?.trim() || '';
+    const draftingRequests = transfer.draftingRequests?.trim() || mandatoryRequests;
+    const executionReport = transfer.executionReport?.trim() || transfer.analysisContext?.trim() || '';
     const extractedFacts = transfer.facts?.trim() || [
       '[لم يتوافر حقل مستقل للوقائع المستخلصة؛ النص التالي مصدر أصلي يتضمن ادعاءات الخصم ويجب التحقق منه ولا يعد كله وقائع ثابتة]',
       transfer.sourceDocumentText?.trim() || '',
     ].filter(Boolean).join('\n\n');
     const draftingDefenses = transfer.defenses?.trim() || transfer.analysisContext?.trim() || '';
     const transferInstruction = [
-      'هذه المهمة انتقلت من التفنيد إلى الصياغة بعد فحص المستندات.',
+      'وضع المهمة: تنفيذ مباشر لتقرير التفنيد؛ لا تعِد تحليل المستند الأصلي ولا تعِد اختيار نوع المستند أو الاستراتيجية.',
+      sourceDocumentType
+        ? 'نوع المستند الأصلي الذي تم فحصه: "' + sourceDocumentType + '". لا تخلط بينه وبين المستند المطلوب إنشاؤه.'
+        : 'نوع المستند الأصلي كما صنفه التفنيد محفوظ في التقرير المرفق؛ لا تفترض أنه مذكرة.',
       lockedCaseNature
-        ? 'طبيعة النزاع التي حددها التفنيد: "' + lockedCaseNature + '". حافظ عليها ولا تستبدلها بنوع دعوى آخر دون توجيه صريح.'
-        : 'طبيعة النزاع غير محسومة صراحةً؛ استخلصها بحذر من الوقائع ولا تفترض غير الثابت.',
-      selectedResponseType
-        ? 'نوع المستند القضائي المطلوب حصراً: "' + selectedResponseType + '". أنشئ هذا النوع بذاته ولا تستبدله بنوع آخر.'
-        : 'لم يتحدد نوع المستند في حقل النقل؛ راجع نتيجة التفنيد في أوجه الدفاع وحدد النوع الملائم، ولا تفترض تلقائياً أنها مذكرة دفاع.',
-      'استخدم الوقائع في حقل الوقائع، واستخدم شرح النزاع والدفوع المقترحة في حقل أوجه الدفاع.',
-      'مهمة الصياغة هي إنشاء المستند القضائي المطلوب فقط؛ لا تنشئ تقرير تفنيد أو تقرير تحليل أو تعِد إخراج تقرير التفنيد داخل المستند.',
-      'افصل دائماً بين طبيعة الدعوى ونوع المستند المطلوب صياغته.',
+        ? 'طبيعة النزاع التي حددها التفنيد: "' + lockedCaseNature + '". حافظ عليها.'
+        : 'طبيعة النزاع غير محسومة صراحةً؛ لا تضف وصفاً غير ثابت.',
+      'نوع المستند القضائي المطلوب حصراً: "' + selectedResponseType + '". أنشئ هذا النوع بذاته ولا تستبدله.',
+      'التقرير التنفيذي المنقول هو مرجع القرار والتحليل والدفوع والتعليمات؛ استخدمه للتنفيذ ولا تُعد إخراج التقرير.',
+      'الطلبات الإلزامية التي أدخلها المحامي يجب نقلها حرفياً ودون حذف أو تغيير: ' + (mandatoryRequests || 'لم يحدد المحامي طلبات إلزامية.'),
+      'استخدم الوقائع المستخلصة في حقل الوقائع، والدفوع في حقل أوجه الدفاع، والطلبات المحددة في حقل الطلبات.',
+      'إذا كانت هناك طلبات مقترحة في التقرير ولم يحدد المحامي طلبات إلزامية، أدرج فقط ما يسنده الملف مع إبقاء أي طلب مشروط أو غير محسوم واضحاً.',
+      'أنشئ المستند المطلوب فقط، ولا تنشئ تقرير تفنيد أو تحليلاً جديداً أو استراتيجية بديلة.',
     ].join('\n');
 
     const capturedAt = new Date().toISOString();
@@ -440,6 +447,10 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
       sessionDate: caseContext.sessionDate,
       defenses: caseContext.defenses,
       requests: caseContext.requests,
+      executionMode: 'deconstruction-transfer',
+      executionReport,
+      sourceDocumentType,
+      mandatoryRequests,
       proceduralStage: caseContext.proceduralStage,
       proceduralStageSource: caseContext.proceduralStageSource,
       clientGoals: caseContext.clientGoals,
@@ -449,9 +460,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
       '[بيانات ملف القضية المنظمة]:',
       JSON.stringify(caseContextSummary, null, 2),
       ...(existingCase?.priorAnalysis || []).map((item) => '[تحليل سابق - ' + item.type + ']:\n' + item.content),
-      transfer.analysisContext?.trim()
-        ? '[نتائج التفنيد والتحليل السابق — مرجع لإعداد المستند المحدد فقط]:\n' + transfer.analysisContext.trim() + '\n\nاستخدم التحليل لتوجيه المستند المطلوب، مع التحقق من الوقائع والدفوع وعدم إخراج تقرير التفنيد مرة أخرى.'
-        : '',
+      '',
     ].filter(Boolean).join('\n\n');
 
     setDraftingData({
