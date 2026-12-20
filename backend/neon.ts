@@ -33,10 +33,13 @@ export async function getPrimaryOwnerId(): Promise<string> {
                    to_regclass('public.app_owner')::text AS app_owner_relation
           `;
           const info = (diagnostic as any[])?.[0] || {};
+          let connectionHost: string | null = null;
+          try { connectionHost = new URL(String(process.env.DATABASE_URL || '')).hostname || null; } catch {}
           console.error('[Neon connection diagnostic]', JSON.stringify({
             database: info.database_name || null,
             schema: info.schema_name || null,
             searchPath: info.search_path || null,
+            connectionHost,
             appOwnerRelation: info.app_owner_relation || null,
             originalErrorCode: error?.code || error?.cause?.code || null,
             originalErrorMessage: String(error?.message || '').slice(0, 180)
