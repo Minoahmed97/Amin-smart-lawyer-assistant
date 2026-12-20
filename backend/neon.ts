@@ -20,7 +20,7 @@ export async function getPrimaryOwnerId(): Promise<string> {
   if (!ownerIdPromise) {
     ownerIdPromise = (async () => {
       const sql = getNeonSql();
-      const rows = await sql`SELECT id FROM app_owner WHERE owner_key = 'primary' LIMIT 1`;
+      const rows = await sql`SELECT id FROM public.app_owner WHERE owner_key = 'primary' LIMIT 1`;
       const id = String((rows as any[])?.[0]?.id || '');
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
         throw new Error('سجل المالك الأساسي غير موجود في Neon. تحقق من تشغيل مخطط قاعدة البيانات.');
@@ -71,7 +71,7 @@ export function fingerprintSecret(value: string): string {
 
 export async function readEncryptedSetting(settingKey: string): Promise<string | null> {
   const sql = getNeonSql();
-  const rows = await sql`SELECT encrypted_value FROM app_platform_settings WHERE setting_key = ${settingKey} LIMIT 1`;
+  const rows = await sql`SELECT encrypted_value FROM public.app_platform_settings WHERE setting_key = ${settingKey} LIMIT 1`;
   const value = (rows as any[])?.[0]?.encrypted_value;
   return typeof value === 'string' && value ? decryptSecret(value) : null;
 }
@@ -80,7 +80,7 @@ export async function writeEncryptedSetting(settingKey: string, value: string): 
   const sql = getNeonSql();
   const encrypted = encryptSecret(value);
   await sql`
-    INSERT INTO app_platform_settings (setting_key, encrypted_value, json_value, updated_at)
+    INSERT INTO public.app_platform_settings (setting_key, encrypted_value, json_value, updated_at)
     VALUES (${settingKey}, ${encrypted}, NULL, now())
     ON CONFLICT (setting_key) DO UPDATE
     SET encrypted_value = EXCLUDED.encrypted_value, json_value = NULL, updated_at = now()
