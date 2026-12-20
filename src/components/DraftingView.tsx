@@ -103,6 +103,10 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
       requests: initialFormData?.requests || '',
       customInstructions: initialFormData?.customInstructions || '',
       caseAnalysisContext: initialFormData?.caseAnalysisContext || '',
+      executionMode: initialFormData?.executionMode,
+      executionReport: initialFormData?.executionReport || '',
+      sourceDocumentType: initialFormData?.sourceDocumentType || '',
+      mandatoryRequests: initialFormData?.mandatoryRequests || '',
       caseContext: initialFormData?.caseContext,
     };
   });
