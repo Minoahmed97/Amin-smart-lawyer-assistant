@@ -147,6 +147,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
   const [fontSize, setFontSize] = useState('18px');
   const [wordTemplates, setWordTemplates] = useState<LegalDocTemplate[]>([]);
   const [selectedTemplateId, setSelectedTemplateId] = useState(() => readEditorStorage(storageKey + '_template'));
+  const [approvedTemplateId, setApprovedTemplateId] = useState(() => readEditorStorage(storageKey + '_template_approved'));
   const [templatePreview, setTemplatePreview] = useState<EditorTemplatePreview | null>(null);
   const [isLoadingTemplate, setIsLoadingTemplate] = useState(false);
   const [sidebarSubject, setSidebarSubject] = useState(() => readEditorStorage(storageKey + '_sidebar_subject'));
@@ -335,11 +336,12 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
 
   const handleFormatPainter = () => { if (formatPainterActive && formatPainterStyle) applyFormatPainter(); else copyFormatToPainter(); };
   const applyTemplatePreview = () => {
-    if (!templatePreview || !selectedTemplateId) return;
-    // Selecting a template must never replace the user's current document with
-    // the template's old sample text. The original DOCX is retained separately
-    // and its body is replaced only during Word export.
-    setNotice('تم اعتماد قالب «' + templatePreview.title + '». لم نغيّر نصك الحالي. عند تنزيل Word سيُستخدم ملف القالب الأصلي بكامل تصميمه، ويُستبدل متنه القديم بنصك الحالي فقط.');
+    if (!templatePreview || !selectedTemplateId || isLoadingTemplate) return;
+    // Explicitly approve this exact template for export. Keep the user's live
+    // editor text untouched; the old sample text is replaced in the DOCX body.
+    setApprovedTemplateId(selectedTemplateId);
+    try { localStorage.setItem(storageKey + '_template_approved', selectedTemplateId); } catch {}
+    setNotice('تم اعتماد قالب «' + templatePreview.title + » للتصدير. سيبقى نصك الحالي كما هو في المحرر، وعند تنزيل Word سيحل محله داخل القالب الأصلي مع الحفاظ على الترويسة والهوامش والإطارات والجداول.');
   };
 
   const insertPageBreak = () => {
@@ -618,7 +620,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
         <input ref={fileInputRef} type="file" accept=".docx" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void importWord(file); event.currentTarget.value = ''; }}/>
         <div className={`mt-4 flex flex-wrap items-center gap-2 rounded-xl border p-3 ${theme === 'warm-light' ? 'border-slate-300 bg-slate-100' : 'border-slate-600 bg-slate-800'}`}>
           <label className="text-xs font-black" htmlFor="smart-editor-word-template">قالب المستند:</label>
-          <select id="smart-editor-word-template" value={selectedTemplateId} onChange={(event) => { setSelectedTemplateId(event.target.value); try { localStorage.setItem(storageKey + '_template', event.target.value); } catch {} }} className={`min-w-0 flex-1 rounded-lg border px-3 py-2 text-xs ${field}`}>
+          <select id="smart-editor-word-template" value={selectedTemplateId} onChange={(event) => { setSelectedTemplateId(event.target.value); setApprovedTemplateId(''); try { localStorage.setItem(storageKey + '_template', event.target.value); localStorage.removeItem(storageKey + '_template_approved'); } catch {} }} className={`min-w-0 flex-1 rounded-lg border px-3 py-2 text-xs ${field}`}>
             <option value="">مستند عادي بدون قالب</option>
             {wordTemplates.map((template) => <option key={template.id} value={template.id}>{template.title} — {template.workType}</option>)}
           </select>
@@ -633,7 +635,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
                 <div className="text-sm font-black">معاينة القالب المختار: {templatePreview.title}</div>
                 <p className="mt-1 text-[11px] text-slate-500">معاينة تقريبية لمحتوى القالب. ملف Word النهائي سيستخدم ملف DOCX الأصلي نفسه، بما فيه الترويسة والهوامش والإطارات والجداول والرأس والتذييل.</p>
               </div>
-              <button type="button" onClick={applyTemplatePreview} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white">اعتماد القالب للتصدير</button>
+              <button type="button" disabled={isLoadingTemplate || !templatePreview} onClick={applyTemplatePreview} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">{approvedTemplateId === selectedTemplateId && selectedTemplateId ? "تم اعتماد القالب ✓" : "اعتماد القالب للتصدير"}</button>
             </div>
             <div className="max-h-[440px] overflow-auto rounded-lg bg-[#e9edf2] p-3" dir="rtl">
               <div className="mx-auto min-h-[520px] w-full max-w-[794px] border border-slate-300 bg-white p-8 text-right text-black shadow-xl" style={{ fontFamily, fontSize, lineHeight: lineSpacing }}>
@@ -756,7 +758,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
           </div>
           <button
             type="button"
-            disabled={isLoadingTemplate || (Boolean(selectedTemplateId) && !templatePreview)}
+            disabled={isLoadingTemplate || (Boolean(selectedTemplateId) && (!templatePreview || approvedTemplateId !== selectedTemplateId))}
             onClick={() => {
               void exportEditorSnapshotToWord({
                 html: editorRef.current?.innerHTML || '',
@@ -774,7 +776,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
                 sidebarSubject,
                 sidebarSession,
                 sidebarRole,
-                templateApplied: Boolean(selectedTemplateId && templatePreview),
+                templateApplied: Boolean(selectedTemplateId && templatePreview && approvedTemplateId === selectedTemplateId),
               });
             }}
             className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-6 py-3 text-sm font-black text-white shadow-lg disabled:cursor-not-allowed disabled:opacity-50"
