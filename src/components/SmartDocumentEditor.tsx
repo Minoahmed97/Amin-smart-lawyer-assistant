@@ -351,43 +351,75 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
     const editor = editorRef.current;
     if (!templatePreview?.bodyHtml || !editor) return;
 
-    // A template supplies layout and paragraph styling only. Its example text must
-    // never replace the user's current document text.
+    const currentDoc = new DOMParser().parseFromString(editor.innerHTML, 'text/html');
+    const userParagraphs = (currentDoc.body.innerText || currentDoc.body.textContent || '')
+      .replace(/\r/g, '')
+      .split(/\n+/)
+      .map((value) => value.trim())
+      .filter(Boolean);
+
     const templateDoc = new DOMParser().parseFromString(templatePreview.bodyHtml, 'text/html');
-    const styleDonors = Array.from(templateDoc.body.querySelectorAll('p, h1, h2, h3, li')) as HTMLElement[];
-    const currentText = htmlToText(editor.innerHTML).trim();
-    if (!currentText) {
-      editor.innerHTML = '<p><br></p>';
-      const blank = editor.firstElementChild as HTMLElement | null;
-      const donor = styleDonors[0];
-      if (blank && donor) {
-        blank.style.textAlign = donor.style.textAlign || 'right';
-        blank.style.marginTop = donor.style.marginTop;
-        blank.style.marginBottom = donor.style.marginBottom;
-        blank.style.textIndent = donor.style.textIndent;
-        blank.style.lineHeight = donor.style.lineHeight;
-        blank.style.fontFamily = donor.style.fontFamily;
-        blank.style.fontSize = donor.style.fontSize;
-      }
-    } else {
-      const editableBlocks = Array.from(editor.querySelectorAll('p, h1, h2, h3, li')) as HTMLElement[];
-      editableBlocks.forEach((block, index) => {
-        const donor = styleDonors[Math.min(index, Math.max(0, styleDonors.length - 1))];
-        if (!donor) return;
-        // Copy paragraph presentation only; keep every character and inline node
-        // from the user's document intact.
-        for (const property of ['textAlign', 'marginTop', 'marginBottom', 'textIndent', 'lineHeight', 'fontFamily', 'fontSize', 'fontWeight'] as const) {
-          const value = donor.style[property];
-          if (value) block.style[property] = value;
-        }
-      });
+    const templateBlocks = Array.from(templateDoc.body.querySelectorAll('p, h1, h2, h3, h4, li')) as HTMLElement[];
+    const meaningfulTemplateBlocks = templateBlocks.filter((block) => (block.textContent || '').trim().length > 0);
+    if (!meaningfulTemplateBlocks.length) {
+      setNotice('القالب لا يحتوي على فقرات متن قابلة للاستبدال. اختر قالباً يحتوي على متن أو علامات مواضع واضحة.');
+      return;
     }
+
+    // Rebuild the body using the template's original paragraph nodes. This keeps
+    // paragraph alignment, indentation, spacing, borders, table cells and inline
+    // layout while replacing only the old sample text with the user's text.
+    const output = templateDoc.createDocumentFragment();
+    const root = templateDoc.body;
+    const bodyNodes = Array.from(root.childNodes);
+    let paragraphIndex = 0;
+    let insertedUserText = 0;
+    const applyTextToBlock = (block: HTMLElement, value: string) => {
+      const donorRun = block.querySelector('span, strong, b, em, i') as HTMLElement | null;
+      const run = donorRun ? donorRun.cloneNode(false) as HTMLElement : templateDoc.createElement('span');
+      run.textContent = value;
+      block.replaceChildren(run);
+    };
+
+    const walk = (node: Node): Node => {
+      if (node.nodeType !== Node.ELEMENT_NODE) return node.cloneNode(true);
+      const element = node as HTMLElement;
+      if (/^(P|H1|H2|H3|H4|LI)$/.test(element.tagName)) {
+        const value = userParagraphs[paragraphIndex];
+        const clone = element.cloneNode(true) as HTMLElement;
+        if (value !== undefined) {
+          applyTextToBlock(clone, value);
+          paragraphIndex += 1;
+          insertedUserText += 1;
+        } else {
+          // Keep empty template paragraphs when they carry spacing/layout,
+          // but remove the original sample text.
+          applyTextToBlock(clone, '');
+        }
+        return clone;
+      }
+      const clone = element.cloneNode(false) as HTMLElement;
+      Array.from(element.childNodes).forEach((child) => clone.appendChild(walk(child)));
+      return clone;
+    };
+
+    bodyNodes.forEach((node) => output.appendChild(walk(node)));
+    if (userParagraphs.length > insertedUserText) {
+      const donor = meaningfulTemplateBlocks[meaningfulTemplateBlocks.length - 1];
+      for (const value of userParagraphs.slice(insertedUserText)) {
+        const extra = donor.cloneNode(true) as HTMLElement;
+        applyTextToBlock(extra, value);
+        output.appendChild(extra);
+      }
+    }
+
+    editor.replaceChildren(...Array.from(output.childNodes).map((node) => document.importNode(node, true)));
     savedRangeRef.current = null;
     setSelectedText('');
     persistHtml();
-    setNotice(currentText
-      ? 'تم تطبيق تنسيق القالب على نصك الحالي مع الاحتفاظ بكامل محتواه. لم يتم إدراج نص القالب القديم.'
-      : 'تم تجهيز صفحة فارغة بتنسيق القالب. اكتب نصك الجديد داخلها؛ لم يتم إدراج النص النموذجي القديم.');
+    setNotice(userParagraphs.length
+      ? 'تم إحلال نصك محل النص النموذجي مع الاحتفاظ ببنية القالب وتنسيق فقراته ومربعاته. تمت إضافة فقرات بنفس تنسيق آخر فقرة عند زيادة النص.'
+      : 'تم تحميل بنية القالب وتنسيق فقراته ومربعاته. اكتب نصك داخل المتن؛ لن يظهر النص النموذجي القديم.');
   };
 
   const insertPageBreak = () => {
