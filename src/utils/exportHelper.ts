@@ -395,7 +395,7 @@ async function prepareDocxTemplateBlob(templateBlob: Blob): Promise<Blob> {
   if (!body) throw new Error('لم يتم العثور على متن داخل قالب Word.');
   const getText = (element: Element) => Array.from(element.getElementsByTagNameNS(ns, 't')).map((node) => node.textContent || '').join('').trim();
   const paragraphs = Array.from(body.getElementsByTagNameNS(ns, 'p'));
-  const existingAnchor = paragraphs.find((paragraph) => getText(paragraph) === '[[AMIN_BODY_START]');
+  const existingAnchor = paragraphs.find((paragraph) => getText(paragraph) === '[[AMIN_BODY_START]]');
   const existingEnd = paragraphs.find((paragraph) => getText(paragraph) === '[[AMIN_BODY_END]]' && paragraph.parentNode === existingAnchor?.parentNode);
   let anchor = existingAnchor || null;
 
@@ -481,8 +481,6 @@ async function makeTemplateDocxBlob(content: string, templateBlob: Blob, templat
   if (!documentEntry) throw new Error('قالب وورد لا يحتوي على ملف document.xml صالح.');
   const xmlDoc = new DOMParser().parseFromString(await documentEntry.async('text'), 'application/xml');
   if (xmlDoc.getElementsByTagName('parsererror').length) throw new Error('ملف Word يحتوي على XML غير صالح.');
-  const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-  const body = xmlDoc.getElementsByTagNameNS(ns, 'body')[0];
   // Template mode intentionally preserves the DOCX's own section/page margins.
   const updatedXml = replaceDocxBodyXml(new XMLSerializer().serializeToString(xmlDoc), content, templateId, options);
   zip.file('word/document.xml', updatedXml);
