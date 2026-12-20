@@ -328,16 +328,14 @@ function replaceDocxBodyXml(documentXml: string, content: string, templateId: st
   if (!endAnchor) throw new Error('القالب لا يحتوي على علامة نهاية موثوقة للمتن؛ أوقفنا التصدير حتى لا يبقى النص القديم بعد النص الجديد.');
   const startMarker = localParagraphs.find((paragraph) => getText(paragraph) === '[[AMIN_BODY_START]]');
   if (!startMarker) throw new Error('علامة بداية متن القالب غير موجودة.');
-  // Remove only the marked body range and the hidden style donors. The surrounding
-  // table/cells and all header/footer/page-layout parts remain byte-for-byte intact.
-  [startMarker, ...localParagraphs.filter((paragraph) => /^\[\[AMIN_STYLE_[A-Z_]+\]\]$/.test(getText(paragraph)))].forEach((paragraph) => {
-    if (paragraph.parentNode === parentNode) paragraph.remove();
-  });
+  // Resolve the complete range BEFORE removing either marker. The start marker
+  // is the same node as "anchor"; removing it first makes indexOf(anchor) return -1.
   const siblings = Array.from(parentNode.childNodes);
-  const startIndex = siblings.indexOf(anchor);
+  const startIndex = siblings.indexOf(startMarker);
   const endIndex = siblings.indexOf(endAnchor);
   if (startIndex < 0 || endIndex <= startIndex) throw new Error('موضع نهاية المتن غير صالح في القالب.');
-  const protectedLayoutInsideBody = siblings.slice(startIndex, endIndex + 1).some((node) => {
+  const bodyRange = siblings.slice(startIndex, endIndex + 1);
+  const protectedLayoutInsideBody = bodyRange.some((node) => {
     if (node.nodeType !== Node.ELEMENT_NODE) return false;
     const element = node as Element;
     return element.localName === 'tbl' ||
@@ -346,8 +344,15 @@ function replaceDocxBodyXml(documentXml: string, content: string, templateId: st
       element.getElementsByTagNameNS(ns, 'txbxContent').length > 0;
   });
   if (protectedLayoutInsideBody) throw new Error('تم إيقاف التصدير لحماية إطار أو مربع نص أو هامش جانبي داخل القالب. أعد اختيار القالب حتى يُحدد نطاق المتن وحده.');
-  siblings.slice(startIndex, endIndex + 1).forEach((node) => {
+  // Remove only the verified body range, including its markers and hidden style
+  // donors. All nodes outside it (letterhead, sidebars, page borders, headers,
+  // footers and section settings) remain untouched.
+  bodyRange.forEach((node) => {
     if (node.parentNode === parentNode) parentNode.removeChild(node);
+  });
+  // Clean up any style donors that were placed outside the body range.
+  localParagraphs.filter((paragraph) => /^\[\[AMIN_STYLE_[A-Z_]+\]\]$/.test(getText(paragraph))).forEach((paragraph) => {
+    if (paragraph.parentNode === parentNode) paragraph.remove();
   });
   // Remove leftover template tokens even when Word split a marker across several runs.
   const markerParagraphs = Array.from(xmlDoc.getElementsByTagNameNS(ns, 'p'));
