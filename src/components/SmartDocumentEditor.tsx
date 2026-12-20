@@ -8,6 +8,7 @@ import { getLegalDocTemplate, getLegalDocTemplates, saveLegalDocTemplate, type L
 
 interface SmartDocumentEditorProps {
   userId: string;
+  officeName?: string;
   theme: 'warm-light' | 'dark';
   initialDocument: { content: string; title: string; revision: number };
   onOpenDrafting?: () => void;
@@ -25,8 +26,8 @@ const htmlToText = (value: string) => {
 const sanitizeDocumentHtml = (value: string): string => {
   const source = value.replace(/^```(?:html)?\s*/i, '').replace(/\s*```$/, '');
   const doc = new DOMParser().parseFromString(source, 'text/html');
-  const allowedTags = new Set(['P','DIV','SPAN','BR','STRONG','B','EM','I','U','S','H1','H2','H3','H4','UL','OL','LI','TABLE','THEAD','TBODY','TR','TH','TD','BLOCKQUOTE','HR']);
-  const allowedStyles = new Set(['text-align','direction','font-family','font-size','font-weight','font-style','text-decoration','border','border-top','border-bottom','border-left','border-right','padding','margin','background-color','width','height','vertical-align']);
+  const allowedTags = new Set(['P','DIV','SPAN','BR','STRONG','B','EM','I','U','S','SUB','SUP','MARK','H1','H2','H3','H4','UL','OL','LI','TABLE','THEAD','TBODY','TR','TH','TD','BLOCKQUOTE','HR']);
+  const allowedStyles = new Set(['text-align','direction','font-family','font-size','font-weight','font-style','text-decoration','border','border-top','border-bottom','border-left','border-right','padding','margin','background-color','width','height','vertical-align','line-height','text-indent','break-before','page-break-before']);
   const clean = (element: Element) => {
     Array.from(element.attributes).forEach((attribute) => {
       const name = attribute.name.toLowerCase();
@@ -38,6 +39,8 @@ const sanitizeDocumentHtml = (value: string): string => {
         if (declarations.length) element.setAttribute('style', declarations.join(';')); else element.removeAttribute('style');
       } else if (['colspan','rowspan'].includes(name) && ['TD','TH'].includes(element.tagName)) {
         if (!/^\d{1,2}$/.test(attribute.value)) element.removeAttribute(name);
+      } else if (name === 'data-page-break' && element.tagName === 'DIV' && attribute.value === 'true') {
+        element.setAttribute(name, 'true');
       } else if (name !== 'data-legal-shape') element.removeAttribute(name);
     });
     Array.from(element.children).forEach((child) => {
@@ -48,6 +51,19 @@ const sanitizeDocumentHtml = (value: string): string => {
     if (allowedTags.has(child.tagName)) clean(child); else child.replaceWith(...Array.from(child.childNodes));
   });
   return doc.body.innerHTML.trim() || textToHtml(value);
+};
+const stripTemplateOfficeHeader = (value: string): string => {
+  const doc = new DOMParser().parseFromString(value || '', 'text/html');
+  const officePattern = /(?:مكتب\s+(?:الأستاذ|الاستاذ|المحامي)|اسم\s+المكتب|عنوان\s+المكتب|هاتف|تليفون|موبايل|فاكس|بريد\s+الكتروني|www\.|https?:\/\/|01[0125]\d{8})/i;
+  const legalOpening = /^(?:بسم الله|باسم الشعب|انه في يوم|مذكرة|صحيفة|اعلان|انذار|امام محكم|محكمة|في الدعوى|الدعوى رقم|بناء على طلب|الموضوع|الوقائع|بدفاع|اسباب الطعن)/;
+  for (const element of Array.from(doc.body.children)) {
+    const text = (element.textContent || '').replace(/\s+/g, ' ').trim();
+    if (legalOpening.test(text)) break;
+    const imageOnly = !text && Boolean(element.querySelector('img,svg'));
+    if (officePattern.test(text) || imageOnly || !text) element.remove();
+    else break;
+  }
+  return doc.body.innerHTML.trim() || '<p><br></p>';
 };
 const resultHtml = (value: string): string => {
   const cleaned = sanitizeDocumentHtml(value);
@@ -108,13 +124,14 @@ interface EditorTemplatePreview {
   kind: EditorTemplateKind;
   officeText: string;
   basmala: string;
-  logoDataUrl?: string;
+  title: string;
+  bodyHtml: string;
 }
 const readEditorStorage = (key: string): string => {
   try { return localStorage.getItem(key) || ''; } catch { return ''; }
 };
 
-export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId, theme, initialDocument, onOpenDrafting, onOpenVault }) => {
+export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId, officeName = 'المستشار القانوني', theme, initialDocument, onOpenDrafting, onOpenVault }) => {
   const editorRef = useRef<HTMLDivElement>(null);
   const paperWorkspaceRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -150,6 +167,12 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
   const [sidebarRole, setSidebarRole] = useState(() => readEditorStorage(storageKey + '_sidebar_role'));
   const [paperZoom, setPaperZoom] = useState(0.38);
   const [fitPaperZoom, setFitPaperZoom] = useState(0.38);
+  const [showRuler, setShowRuler] = useState(true);
+  const [showPageGuides, setShowPageGuides] = useState(true);
+  const [pageMarginCm, setPageMarginCm] = useState(2.5);
+  const [firstLineIndentCm, setFirstLineIndentCm] = useState(0);
+  const [lineSpacing, setLineSpacing] = useState('2');
+  const [pageCount, setPageCount] = useState(1);
 
   useEffect(() => {
     const workspace = paperWorkspaceRef.current;
@@ -167,6 +190,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
 
   const persistHtml = () => {
     const html = editorRef.current?.innerHTML || '';
+    setPageCount(Math.max(1, Math.ceil((editorRef.current?.scrollHeight || 1123) / 1143)));
     try {
       localStorage.setItem(storageKey, html);
       localStorage.setItem(storageKey + '_template', selectedTemplateId);
@@ -215,11 +239,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
         const xml = new DOMParser().parseFromString(xmlText, 'application/xml');
         if (xml.getElementsByTagName('parsererror').length) throw new Error('تعذر قراءة بنية ملف القالب.');
         const wNs = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-        const vNs = 'urn:schemas-microsoft-com:vml';
-        const textOf = (element: Element) => Array.from(element.getElementsByTagNameNS(wNs, 't')).map((node) => node.textContent || '').join(' ').replace(/\s+/g, ' ').trim();
-        const shapeTexts = Array.from(xml.getElementsByTagNameNS(vNs, 'shape'))
-          .map((shape) => textOf(shape).replace(/\[\[AMIN_[^\]]+\]\]/g, '').replace(/\s+/g, ' ').trim());
-        const officeText = shapeTexts.find((value) => /مكتب/.test(value) && !/الموضوع/.test(value)) || shapeTexts.find((value) => /مكتب/.test(value)) || '';
+        const allText = Array.from(xml.getElementsByTagNameNS(wNs, 't')).map((node) => node.textContent || '').join(' ');
         const templateLabel = [template.workType, template.title, template.fileName].join(' ');
         const kind: EditorTemplateKind = /إعلان|اعلان|إنذار|انذار/.test(templateLabel)
           ? 'announcement'
@@ -228,19 +248,18 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
             : /مذكر|دفاع/.test(templateLabel)
               ? 'memo'
               : 'other';
-        const allText = Array.from(xml.getElementsByTagNameNS(wNs, 't')).map((node) => node.textContent || '').join(' ');
-        const basmala = allText.includes('بسم الله الرحمن الرحيم') ? 'بسم الله الرحمن الرحيم' : 'بسم الله الرحمن الرحيم';
-        let logoDataUrl: string | undefined;
-        const logoPath = Object.keys(zip.files).find((path) => /^word\/media\/image\d+\.(png|jpe?g)$/i.test(path));
-        if (logoPath) {
-          const extension = logoPath.split('.').pop()?.toLowerCase();
-          const encoded = await zip.file(logoPath)?.async('base64');
-          if (encoded) logoDataUrl = 'data:' + (extension === 'png' ? 'image/png' : 'image/jpeg') + ';base64,' + encoded;
-        }
+        const converted = await mammoth.convertToHtml({ arrayBuffer: await template.blob.arrayBuffer() });
+        const bodyHtml = stripTemplateOfficeHeader(sanitizeDocumentHtml(converted.value || ''));
         if (!active) return;
-        setTemplatePreview({ kind, officeText: officeText || 'مكتب المحامي', basmala, logoDataUrl });
+        setTemplatePreview({
+          kind,
+          officeText: officeName || 'مكتب المحامي',
+          basmala: allText.includes('بسم الله الرحمن الرحيم') ? 'بسم الله الرحمن الرحيم' : 'بسم الله الرحمن الرحيم',
+          title: template.title,
+          bodyHtml,
+        });
         try { localStorage.setItem(storageKey + '_template', selectedTemplateId); } catch {}
-        setNotice('تم تحميل شكل القالب. الترويسة ثابتة، ومتن المستند والهامش الجانبي قابلان للتحرير قبل التصدير.');
+        setNotice('تمت معاينة متن النموذج بعد استبعاد ترويسة المكتب المرجعي. يمكنك تعديل المعاينة ثم إدراجها في صفحة التحرير.');
       } catch (error: any) {
         if (active) {
           setTemplatePreview(null);
@@ -252,7 +271,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
     };
     void loadPreview();
     return () => { active = false; };
-  }, [selectedTemplateId, userId, storageKey]);
+  }, [selectedTemplateId, userId, storageKey, officeName]);
 
   const runFormat = (commandName: string, value?: string) => {
     const editor = editorRef.current;
@@ -264,6 +283,32 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
       selection?.addRange(savedRangeRef.current);
     }
     document.execCommand(commandName, false, value);
+    persistHtml();
+  };
+
+  const applyTemplatePreview = () => {
+    if (!templatePreview?.bodyHtml || !editorRef.current) return;
+    editorRef.current.innerHTML = resultHtml(templatePreview.bodyHtml);
+    persistHtml();
+    setNotice('تم إدراج متن النموذج في المستند. الترويسة الحالية ثابتة، ويمكنك تحرير جميع فقرات المتن الآن.');
+  };
+
+  const insertPageBreak = () => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    editor.focus();
+    const selection = window.getSelection();
+    const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+    const breakNode = document.createElement('div');
+    breakNode.setAttribute('data-page-break', 'true');
+    breakNode.style.cssText = 'break-before:page;page-break-before:always;height:24px;margin:18px 0;border-top:2px dashed #94a3b8;';
+    breakNode.innerHTML = '<br>';
+    if (range && editor.contains(range.commonAncestorContainer)) {
+      range.deleteContents();
+      range.insertNode(breakNode);
+    } else {
+      editor.appendChild(breakNode);
+    }
     persistHtml();
   };
 
@@ -517,9 +562,26 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
             {wordTemplates.map((template) => <option key={template.id} value={template.id}>{template.title} — {template.workType}</option>)}
           </select>
           {isLoadingTemplate && <span className="text-xs text-amber-500">جارٍ تجهيز المعاينة...</span>}
-          {selectedTemplateId && templatePreview && <span className="w-full text-[11px] leading-5 text-emerald-600">ستظهر الترويسة الثابتة داخل الصفحة، ويمكنك تحرير المتن والهامش قبل التصدير.</span>}
+          {selectedTemplateId && templatePreview && <span className="w-full text-[11px] leading-5 text-emerald-600">القالب المختار: {templatePreview.title}. أُخفيت ترويسة النموذج الأصلي، وستظهر ترويسة الحساب الحالي.</span>}
           {!wordTemplates.length && <div className="flex w-full flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500"><span>لا توجد قوالب Word محفوظة في خزينة هذا المتصفح بعد.</span>{onOpenVault && <button type="button" onClick={onOpenVault} className="rounded-lg border border-amber-500/50 px-3 py-1.5 font-bold text-amber-600">فتح خزينة القوالب</button>}</div>}
         </div>
+        {templatePreview?.bodyHtml && (
+          <section className={`mt-3 rounded-xl border p-3 ${theme === 'warm-light' ? 'border-slate-300 bg-slate-50' : 'border-slate-600 bg-slate-900'}`}>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-sm font-black">معاينة القالب المختار: {templatePreview.title}</div>
+                <p className="mt-1 text-[11px] text-slate-500">هذه معاينة لمتن النموذج بعد استبعاد ترويسة المكتب المرجعي. يمكنك تعديلها هنا قبل إدراجها في المستند.</p>
+              </div>
+              <button type="button" onClick={applyTemplatePreview} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white">إدراج المتن في المحرر</button>
+            </div>
+            <div className="max-h-[440px] overflow-auto rounded-lg bg-[#e9edf2] p-3" dir="rtl">
+              <div className="mx-auto min-h-[520px] w-full max-w-[794px] border border-slate-300 bg-white p-8 text-right text-black shadow-xl" style={{ fontFamily, fontSize, lineHeight: lineSpacing }}>
+                <div className="mb-5 border-b-2 border-dotted border-black pb-3 text-center text-sm font-bold">مكتب الأستاذ/ {officeName} — المحامي</div>
+                <div contentEditable suppressContentEditableWarning onBlur={(event) => setTemplatePreview((current) => current ? { ...current, bodyHtml: event.currentTarget.innerHTML } : current)} dangerouslySetInnerHTML={{ __html: templatePreview.bodyHtml }} className="min-h-[460px] outline-none"/>
+              </div>
+            </div>
+          </section>
+        )}
         <div className={`mt-4 flex flex-wrap items-center gap-2 rounded-xl border p-2 ${theme === 'warm-light' ? 'border-slate-300 bg-slate-100' : 'border-slate-600 bg-slate-800'}`}>
           <button type="button" title="عريض" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('bold')} className={`rounded-md border p-2 ${theme === 'warm-light' ? 'border-slate-300 bg-white text-slate-900 hover:bg-slate-200' : 'border-slate-500 bg-slate-900 text-slate-100 hover:bg-slate-700'}`}><Bold size={16}/></button>
           <button type="button" title="مائل" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('italic')} className="rounded-md border bg-white p-2 text-slate-800"><Italic size={16}/></button>
@@ -529,6 +591,18 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
           <button type="button" title="ضبط" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('justifyFull')} className="rounded-md border bg-white p-2 text-slate-800"><AlignJustify size={16}/></button>
           <button type="button" title="قائمة نقطية" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('insertUnorderedList')} className="rounded-md border bg-white p-2 text-slate-800"><List size={16}/></button>
           <button type="button" title="قائمة مرقمة" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('insertOrderedList')} className="rounded-md border bg-white p-2 text-slate-800"><ListOrdered size={16}/></button>
+          <button type="button" title="تسطير" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('underline')} className="rounded-md border bg-white px-2 py-2 text-xs font-black text-slate-800">U̲</button>
+          <button type="button" title="يتوسطه خط" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('strikeThrough')} className="rounded-md border bg-white px-2 py-2 text-xs font-black text-slate-800">S̶</button>
+          <button type="button" title="تمييز النص" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('hiliteColor', '#fff2a8')} className="rounded-md border bg-white px-2 py-2 text-xs font-black text-slate-800">تمييز</button>
+          <button type="button" title="لون النص" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('foreColor', '#9f1239')} className="rounded-md border bg-white px-2 py-2 text-xs font-black text-slate-800">لون</button>
+          <button type="button" title="حرف سفلي" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('subscript')} className="rounded-md border bg-white px-2 py-2 text-xs font-black text-slate-800">x₂</button>
+          <button type="button" title="حرف علوي" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('superscript')} className="rounded-md border bg-white px-2 py-2 text-xs font-black text-slate-800">x²</button>
+          <button type="button" title="إزالة التنسيق" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('removeFormat')} className="rounded-md border bg-white px-2 py-2 text-xs font-black text-slate-800">إزالة التنسيق</button>
+          <button type="button" title="محاذاة لليسار" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('justifyLeft')} className="rounded-md border bg-white px-2 py-2 text-xs font-black text-slate-800">يسار</button>
+          <button type="button" title="زيادة المسافة البادئة" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('indent')} className="rounded-md border bg-white px-2 py-2 text-xs font-black text-slate-800">زيادة المسافة</button>
+          <button type="button" title="تقليل المسافة البادئة" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('outdent')} className="rounded-md border bg-white px-2 py-2 text-xs font-black text-slate-800">تقليل المسافة</button>
+          <button type="button" title="إدراج جدول 2×2" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('insertHTML', '<table><tbody><tr><td> </td><td> </td></tr><tr><td> </td><td> </td></tr></tbody></table><p><br></p>')} className="rounded-md border bg-white px-2 py-2 text-xs font-black text-slate-800">جدول</button>
+          <button type="button" title="فاصل صفحة" onMouseDown={(e) => e.preventDefault()} onClick={insertPageBreak} className="rounded-md border bg-white px-2 py-2 text-xs font-black text-slate-800">فاصل صفحة</button>
           <select aria-label="نوع الخط" value={fontFamily} onChange={(e) => { setFontFamily(e.target.value); if (savedRangeRef.current) runFormat('fontName', e.target.value); else if (editorRef.current) { editorRef.current.style.fontFamily = e.target.value; persistHtml(); } }} className={`rounded-md border px-2 py-2 text-xs ${theme === 'warm-light' ? 'border-slate-300 bg-white text-slate-900' : 'border-slate-500 bg-slate-900 text-slate-100'}`}><option>Traditional Arabic</option><option>Arial</option><option>Amiri</option><option>Cairo</option></select>
           <select aria-label="حجم الخط" value={fontSize} onChange={(e) => { setFontSize(e.target.value); const sizeMap: Record<string, string> = { '16px': '3', '18px': '4', '20px': '5', '22px': '6', '24px': '7' }; if (savedRangeRef.current) runFormat('fontSize', sizeMap[e.target.value] || '4'); else if (editorRef.current) { editorRef.current.style.fontSize = e.target.value; persistHtml(); } }} className="rounded-md border bg-white px-2 py-2 text-xs text-slate-900"><option value="16px">16</option><option value="18px">18</option><option value="20px">20</option><option value="22px">22</option><option value="24px">24</option></select>
           <button type="button" title="تراجع" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('undo')} className="rounded-md border bg-white p-2 text-slate-800"><Undo2 size={16}/></button>
@@ -539,6 +613,21 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
           <button type="button" title="إدراج خط فاصل" onMouseDown={(e) => e.preventDefault()} onClick={() => insertShape('line')} className={`rounded-md border px-2 py-2 text-xs font-semibold ${theme === 'warm-light' ? 'border-slate-300 bg-white text-slate-900 hover:bg-slate-200' : 'border-slate-500 bg-slate-900 text-slate-100 hover:bg-slate-700'}`}>خط فاصل</button>
           <button type="button" title="إدراج مربع ملاحظة" onMouseDown={(e) => e.preventDefault()} onClick={() => insertShape('note')} className={`rounded-md border px-2 py-2 text-xs font-semibold ${theme === 'warm-light' ? 'border-amber-400 bg-amber-50 text-amber-950 hover:bg-amber-100' : 'border-amber-500 bg-amber-950 text-amber-100 hover:bg-amber-900'}`}>مربع ملاحظة</button>
         </div>
+        <div className={`mt-3 flex flex-wrap items-center gap-3 rounded-xl border p-3 text-xs ${theme === 'warm-light' ? 'border-slate-300 bg-slate-50' : 'border-slate-600 bg-slate-900'}`}>
+          <label className="flex items-center gap-2 font-bold">الهامش
+            <input aria-label="الهامش بالسنتيمتر" type="range" min="1" max="4" step="0.25" value={pageMarginCm} onChange={(event) => setPageMarginCm(Number(event.target.value))}/>
+            <span className="w-8 tabular-nums">{pageMarginCm.toFixed(2)}</span>
+          </label>
+          <label className="flex items-center gap-2 font-bold">مسافة أول السطر
+            <input aria-label="مسافة بادئة لأول السطر" type="range" min="0" max="2" step="0.25" value={firstLineIndentCm} onChange={(event) => setFirstLineIndentCm(Number(event.target.value))}/>
+            <span className="w-8 tabular-nums">{firstLineIndentCm.toFixed(2)}</span>
+          </label>
+          <label className="flex items-center gap-2 font-bold">تباعد السطور
+            <select value={lineSpacing} onChange={(event) => setLineSpacing(event.target.value)} className="rounded border bg-white px-2 py-1 text-slate-900"><option value="1.15">مفرد</option><option value="1.5">1.5</option><option value="2">مزدوج</option><option value="2.5">2.5</option></select>
+          </label>
+          <button type="button" onClick={() => setShowRuler((value) => !value)} className="rounded border px-2 py-1 font-bold">{showRuler ? 'إخفاء المسطرة' : 'إظهار المسطرة'}</button>
+          <button type="button" onClick={() => setShowPageGuides((value) => !value)} className="rounded border px-2 py-1 font-bold">{showPageGuides ? 'إخفاء حدود الصفحات' : 'إظهار حدود الصفحات'}</button>
+        </div>
         <div className="mt-3">
           <input value={title} onChange={(e) => setTitle(e.target.value)} className={`w-full rounded-lg border px-3 py-2 text-sm font-bold ${field}`} placeholder="عنوان المستند"/>
         </div>
@@ -546,6 +635,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
           <div className="flex items-center gap-2 text-xs font-bold">
             <span className="rounded-md bg-slate-700 px-3 py-2">ورقة مستند بالطول</span>
             <span className="text-slate-300">تكبير وتصغير الورقة</span>
+            <span className="rounded-md bg-slate-800 px-2 py-2 text-[11px] font-bold">{pageCount} صفحة تقريباً</span>
           </div>
           <div className="flex items-center gap-2">
             <button type="button" aria-label="تصغير الورقة" onClick={() => setPaperZoom((value) => Math.max(0.25, Number((value - 0.05).toFixed(2))))} className="h-9 w-9 rounded-md bg-slate-700 text-lg font-black">−</button>
@@ -555,25 +645,25 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
           </div>
         </div>
         <div ref={paperWorkspaceRef} className="-mx-4 w-[calc(100%+2rem)] overflow-x-hidden overflow-y-auto rounded-b-xl border-x border-b border-slate-300 bg-[#e9edf2] p-0 sm:mx-0 sm:w-full sm:p-2" style={{ touchAction: 'pan-y', colorScheme: 'light' }}>
-          <div style={{ width: '100%', height: `${1123 * paperZoom}px`, position: 'relative', overflow: 'visible' }}>
+          {showRuler && <div className="relative mx-auto mb-2 h-8" style={{ width: '100%', maxWidth: '794px', transform: `scale(${paperZoom})`, transformOrigin: 'top center', marginBottom: `${8 * paperZoom}px` }}><div className="absolute inset-x-0 bottom-0 h-5 border-b border-slate-500 bg-slate-100" dir="ltr">{Array.from({ length: 21 }, (_, index) => <div key={index} className="absolute bottom-0 h-full border-l border-slate-400" style={{ left: `${index * 5}%` }}><span className="absolute -top-0.5 left-1 text-[8px] text-slate-600">{index}</span></div>)}</div></div>}
+          <div style={{ width: '100%', height: `${Math.max(1123, pageCount * 1143) * paperZoom}px`, position: 'relative', overflow: 'visible' }}>
             <div
-              className={`absolute left-1/2 top-0 min-h-[1123px] w-[794px] overflow-visible text-right text-slate-950 shadow-2xl ${templatePreview ? 'border-[4px] border-double border-slate-900 bg-white' : 'border border-slate-400 bg-white'}`}
+              className="absolute left-1/2 top-0 min-h-[1123px] w-[794px] overflow-visible border border-slate-400 bg-white text-right text-slate-950 shadow-2xl"
               dir="rtl"
               lang="ar"
-              style={{ fontFamily, fontSize, color: '#000000', opacity: 1, visibility: 'visible', WebkitTextFillColor: '#000000', backgroundColor: '#ffffff', colorScheme: 'light', transform: `translateX(-50%) scale(${paperZoom})`, transformOrigin: 'top center' }}
+              style={{ fontFamily, fontSize, color: '#000000', opacity: 1, visibility: 'visible', WebkitTextFillColor: '#000000', backgroundColor: '#ffffff', colorScheme: 'light', transform: `translateX(-50%) scale(${paperZoom})`, transformOrigin: 'top center', backgroundImage: showPageGuides ? 'repeating-linear-gradient(to bottom, #ffffff 0px, #ffffff 1121px, #94a3b8 1122px, #94a3b8 1124px, #e9edf2 1125px, #e9edf2 1143px)' : 'none', backgroundSize: '100% 1143px' }}
             >
           {templatePreview && templatePreview.kind !== 'announcement' && (
-            <div contentEditable={false} className="relative mx-2 mt-3 flex min-h-[176px] items-center justify-between gap-2 rounded-[34px] border-[5px] border-dotted border-black px-4 py-3">
-              <div className="min-w-0 flex-1 whitespace-pre-wrap text-center text-[13px] font-bold leading-7">{templatePreview.officeText}</div>
-              <div className="absolute left-1/2 top-2 -translate-x-1/2 text-center text-lg font-semibold">{templatePreview.basmala}</div>
-              {templatePreview.logoDataUrl && <img src={templatePreview.logoDataUrl} alt="شعار المكتب" className="h-20 w-20 shrink-0 object-contain" />}
+            <div contentEditable={false} className="relative mx-8 mt-6 flex min-h-[112px] items-center justify-center rounded-[28px] border-[3px] border-dotted border-black px-4 py-3">
+              <div className="min-w-0 whitespace-pre-wrap text-center text-[15px] font-bold leading-7">مكتب الأستاذ/ {officeName} — المحامي</div>
+              <div className="absolute left-1/2 top-2 -translate-x-1/2 text-center text-base font-semibold">{templatePreview.basmala}</div>
             </div>
           )}
           {templatePreview?.kind === 'announcement' && (
             <>
               <div contentEditable={false} className="pt-7 text-center text-2xl font-semibold">{templatePreview.basmala}</div>
               <aside className="absolute bottom-4 left-3 top-[70px] flex h-[856px] w-[188px] flex-col gap-3 overflow-hidden border-2 border-black bg-white p-2 text-center text-[13px] leading-6">
-                <div contentEditable={false} className="whitespace-pre-wrap border-b border-black pb-2 font-bold">{templatePreview.officeText.split('الموضوع')[0]}</div>
+                <div contentEditable={false} className="whitespace-pre-wrap border-b border-black pb-2 font-bold">مكتب الأستاذ/ {officeName} — المحامي</div>
                 <div className="font-bold">الموضوع</div>
                 <input aria-label="موضوع الهامش" value={sidebarSubject} onChange={(event) => { setSidebarSubject(event.target.value); try { localStorage.setItem(storageKey + '_sidebar_subject', event.target.value); } catch {} }} placeholder="موضوع الإعلان" className="w-full border-b border-slate-400 bg-transparent px-1 py-1 text-center text-xs outline-none"/>
                 <div className="font-bold">الجلسة</div>
@@ -593,8 +683,8 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
             onInput={persistHtml}
             onMouseUp={captureSelection}
             onKeyUp={captureSelection}
-            className={`min-h-[1100px] text-right leading-[2] !text-black !opacity-100 [&_*]:!text-black [&_*]:!opacity-100 [&_*]:!visible [&_*]:![-webkit-text-fill-color:#000000] outline-none focus:outline-none ${templatePreview?.kind === 'announcement' ? 'ml-[205px] mr-3 mt-8 px-3 py-3' : templatePreview ? 'mx-5 mt-6 px-4 py-4' : 'min-h-[1100px] px-[2.5cm] py-[1.8cm]'}`}
-            style={{ fontFamily, fontSize, color: '#000000', opacity: 1, visibility: 'visible', WebkitTextFillColor: '#000000', direction: 'rtl', unicodeBidi: 'plaintext', textAlign: 'right', whiteSpace: 'pre-wrap', backgroundColor: '#ffffff', colorScheme: 'light' }}
+            className={`min-h-[1100px] text-right !text-black !opacity-100 [&_*]:!text-black [&_*]:!opacity-100 [&_*]:!visible [&_*]:![-webkit-text-fill-color:#000000] outline-none focus:outline-none ${templatePreview?.kind === 'announcement' ? 'ml-[205px] mr-3 mt-8' : 'mt-4'}`}
+            style={{ fontFamily, fontSize, lineHeight: lineSpacing, textIndent: `${firstLineIndentCm}cm`, padding: `${pageMarginCm}cm`, color: '#000000', opacity: 1, visibility: 'visible', WebkitTextFillColor: '#000000', direction: 'rtl', unicodeBidi: 'plaintext', textAlign: 'right', whiteSpace: 'pre-wrap', backgroundColor: 'transparent', colorScheme: 'light' }}
           />
             </div>
           </div>
@@ -620,13 +710,15 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
                 html: editorRef.current?.innerHTML || '',
                 baseTitle: title,
                 userId,
+                officeName,
+                pageMarginCm,
                 templateId: selectedTemplateId || undefined,
                 fontFamily,
                 fontSize,
                 templateKind: templatePreview?.kind,
-                officeText: templatePreview?.officeText,
+                officeText: officeName,
+                officeName,
                 basmala: templatePreview?.basmala,
-                logoDataUrl: templatePreview?.logoDataUrl,
                 sidebarSubject,
                 sidebarSession,
                 sidebarRole,

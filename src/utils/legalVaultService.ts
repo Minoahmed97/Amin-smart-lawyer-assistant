@@ -442,7 +442,7 @@ function deriveStyleProfile(content: string, includeStructure: boolean): string 
 
   if (includeStructure) {
     const sectionLabels: Array<[RegExp, string]> = [
-      [/^(?:محكمة|لدى محكمة|السيد الأستاذ|إلى السيد|الى السيد|السيد رئيس)/, 'ترويسة أو مخاطبة رسمية'],
+      [/^(?:محكمة|لدى محكمة|السيد الأستاذ|إلى السيد|الى السيد|السيد رئيس)/, 'افتتاح قضائي من دون بيانات المكتب'],
       [/^(?:الموضوع|بشأن موضوع|موضوع الطلب)/, 'عرض موضوع المستند'],
       [/^(?:الوقائع|وقائع الدعوى|موجز الوقائع|تتحصل الوقائع)/, 'عرض الوقائع'],
       [/^(?:الدفاع|أوجه الدفاع|الدفوع|الأسباب|أسباب الطلب|من حيث)/, 'عرض الأسباب أو الدفوع'],
@@ -538,6 +538,15 @@ ${courtLine}
 - صحة القضية الحالية وطلبات المحامي تتقدم على التشابه الأسلوبي؛ لا تختلق واقعة أو سنداً قانونياً.`;
 }
 
+function stripLeadingOfficeLetterhead(value: string): string {
+  const lines = String(value || '').replace(/\r/g, '').split('\n');
+  const start = /^(?:بسم الله|باسم الشعب|انه في يوم|مذكرة|صحيفة|اعلان|انذار|امام محكم|محكمة|في الدعوى|الدعوى رقم|بناء على طلب|الموضوع|الوقائع|بدفاع|اسباب الطعن)/;
+  const office = /(?:مكتب\s+(?:الأستاذ|الاستاذ|المحامي)|اسم المكتب|عنوان المكتب|هاتف|تليفون|موبايل|فاكس|البريد الالكتروني|www\.|https?:\/\/|01[0125]\d{8})/i;
+  const firstBody = lines.findIndex((line) => start.test(normalizeVaultText(line)));
+  if (firstBody >= 0) return lines.slice(firstBody).join('\n').trim();
+  return lines.filter((line, index) => index > 14 || !office.test(line)).join('\n').trim();
+}
+
 export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | string, userId?: string): string {
   let criteria: LawVaultSearchCriteria = {};
   if (typeof searchCriteria === 'string') criteria = { courtType: searchCriteria };
@@ -557,14 +566,14 @@ export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | 
 [لا يوجد نموذج يحتوي على نص قابل للاستخدام في خزنة هذا الحساب. اكتب وفق المعلومات الحالية فقط.]`;
   }
 
-  const content = String(best.model.content || '').trim();
+  const content = stripLeadingOfficeLetterhead(String(best.model.content || '').trim()) || String(best.model.content || '').trim();
   const excerpt = content.length <= 5200
     ? content
     : [
         content.slice(0, 2400),
-        '[مقتطف من متن النموذج المرجعي]',
+        '[مقتطف من متن النموذج المرجعي الواحد]',
         content.slice(Math.max(2400, Math.floor(content.length / 2) - 500), Math.max(2400, Math.floor(content.length / 2) - 500) + 1000),
-        '[الخاتمة والتوقيع من النموذج المرجعي]',
+        '[جزء من خاتمة متن النموذج المرجعي دون بيانات المكتب أو التوقيع]',
         content.slice(-1200),
       ].join('\n\n');
   const styleProfile = deriveStyleProfile(content, true);
@@ -572,13 +581,13 @@ export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | 
   const typeLine = requestedType ? `نوع المستند المطلوب: ${requestedType}.` : 'يُحدد نوع المستند من طلب المستخدم ووقائعه.';
   const familyLine = requestedLegalFamily ? `الفرع القانوني الأقرب: ${requestedLegalFamily}.` : 'يراعى الفرع القانوني الثابت من وقائع المهمة.';
   const courtLine = criteria.courtType ? `المحكمة أو الجهة: ${criteria.courtType}.` : 'تراعى جهة القضاء المحددة في المهمة.';
-  const referenceBlock = `[النموذج المرجعي المختار${metadata ? `: ${metadata}` : ''}]\n${excerpt}${content.length > excerpt.length ? '\n[عينة منتقاة من بداية النموذج ووسطه وخاتمته.]' : ''}`;
+  const referenceBlock = `[النموذج المرجعي المختار — عينة واحدة فقط${metadata ? `: ${metadata}` : ''}]\n${excerpt}${content.length > excerpt.length ? '\n[مقتطفات من متن العينة الواحدة فقط.]' : ''}`;
 
   return `[بصمة أسلوب المحامي — مرجع فعلي من خزنة هذا الحساب]
 ${typeLine}
 ${familyLine}
 ${courtLine}
-تمت مقارنة جميع نماذج الحساب واختيار الأقرب للمهمة. النموذج التالي مرجع للأسلوب والبناء فقط، وليس مصدراً لوقائع القضية الحالية.
+تمت مقارنة نماذج الحساب واختيار نموذج واحد فقط: المطابق لنوع المستند إن وجد، وإلا الأقرب في الفرع القضائي أو نوع المستند. النموذج مرجع للأسلوب والبناء فقط، وليس مصدراً لوقائع القضية الحالية.
 
 [ملامح الأسلوب المستخلصة]
 ${styleProfile}
@@ -586,10 +595,10 @@ ${styleProfile}
 ${referenceBlock}
 
 [قواعد تطبيق المرجع]
-- حافظ على الديباجة والترويسة وبصمة المحامي وتسلسل الأقسام والعبارات وطريقة عرض الحجج والطلبات والخاتمة بقدر ملاءمتها لنوع العمل الحالي.
-- استفد من بنية النموذج، ولا تنقل منه تحليلاً أو دفعاً أو طلباً إلا إذا سنده ملف القضية الحالية.
-- لا تنقل أسماء أو وقائع أو تواريخ أو أرقاماً أو مستندات أو طلبات تخص القضية المرجعية.
-- استخدم بيانات المكتب والتوقيع الثابتة إذا كانت واضحة، ولا تخترع بيانات.
+- تعلّم طريقة المحامي في ترتيب الدفوع، وبناء كل دفع من الواقعة إلى الدليل ثم القاعدة القانونية والتطبيق والنتيجة، والانتقال المنطقي بين الدفوع، والروابط التعبيرية وطول الفقرات والعناوين.
+- لا تنسخ ترويسة النموذج أو اسم المكتب أو المحامي أو الشعار أو العناوين أو أرقام الاتصال أو البريد أو التوقيع؛ استخدم بيانات الحساب الحالي فقط.
+- النموذج المرجعي الواحد مصدر للأسلوب والتسلسل والبنية الملائمة فحسب؛ لا تنقل منه وقائع أو أسماء أطراف أو تواريخ أو أرقام قضايا أو مبالغ أو مستندات أو دفوعاً أو طلبات أو سندات قانونية تخص قضية أخرى.
+- نوع المستند الحالي ووقائعه واستراتيجية المحامي وطلباته المحددة لها الأولوية. إذا كان النموذج الأقرب مختلف النوع، فاستفد من أسلوبه فقط ولا تفرض هيكله على المستند الحالي.
 - صحة القضية الحالية وطلبات المحامي تتقدم على التشابه الأسلوبي؛ لا تختلق واقعة أو سنداً قانونياً.
 - إذا اختلف نوع المستند الحالي عن النموذج، فاحتفظ بالبصمة وعدّل الهيكل بالقدر اللازم دون تحويله إلى نوع آخر.`;
 }

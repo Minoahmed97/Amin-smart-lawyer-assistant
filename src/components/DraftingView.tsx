@@ -48,6 +48,7 @@ const sanitizeDraftJobUserId = (value: string | null | undefined): string =>
 
 interface DraftingViewProps {
   initialFormData?: Partial<DraftingFormData>;
+  officeName?: string;
   userId: string;
   onSwitchTab?: (tab: 'draft' | 'deconstruct' | 'qualify' | 'editor' | 'defenses' | 'vault' | 'community') => void;
   onOpenInEditor?: (content: string, title?: string) => void;
@@ -58,6 +59,7 @@ interface DraftingViewProps {
 
 export const DraftingView: React.FC<DraftingViewProps> = ({
   initialFormData,
+  officeName,
   userId,
   onSwitchTab,
   onOpenInEditor,
@@ -663,6 +665,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     const briefTitle = formData.briefType || 'مذكرة_قضائية';
     void exportLegalDocToWord(generatedDocument, briefTitle, {
       userId,
+      officeName,
       templateMode,
       templateId: selectedTemplateId || undefined,
       courtType: formData.courtType,

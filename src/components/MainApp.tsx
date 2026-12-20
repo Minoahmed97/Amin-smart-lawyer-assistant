@@ -664,6 +664,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
 
             <div style={{ display: activeTab === 'deconstruct' && aiWorkMode === 'drafting' ? 'block' : 'none' }}>
               <DraftingView
+                officeName={userName}
                 initialFormData={draftingData}
                 userId={userId}
                 onCaseContextChange={(context) => setDraftingData((prev) => ({ ...prev, caseContext: context }))}
@@ -676,6 +677,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
 
             <div style={{ display: activeTab === 'editor' ? 'block' : 'none' }}>
               <SmartDocumentEditor
+                officeName={userName}
                 userId={userId}
                 theme={theme}
                 initialDocument={editorInitialDocument}

@@ -3,6 +3,8 @@ import { chooseBestLegalDocTemplate, classifyLegalDocument, getLegalDocTemplate,
 
 export interface LegalWordExportOptions {
   userId?: string;
+  officeName?: string;
+  pageMarginCm?: number;
   templateMode?: 'auto' | 'manual';
   templateId?: string;
   courtType?: string;
@@ -259,6 +261,15 @@ function replaceLegacyDocxBodyXml(documentXml: string, content: string, xmlDoc: 
   if (!created.some((paragraph) => paragraph.parentNode)) throw new Error('لم يتم إدراج المحتوى الجديد في القالب؛ أوقف التصدير.');
   return serialized;
 }
+function createTemplatePageBreak(xmlDoc: XMLDocument, ns: string): Element {
+  const paragraph = xmlDoc.createElementNS(ns, 'w:p');
+  const run = xmlDoc.createElementNS(ns, 'w:r');
+  const br = xmlDoc.createElementNS(ns, 'w:br');
+  br.setAttribute('w:type', 'page');
+  run.appendChild(br);
+  paragraph.appendChild(run);
+  return paragraph;
+}
 function replaceDocxBodyXml(documentXml: string, content: string, templateId: string, options: LegalWordExportOptions): string {
   const parser = new DOMParser();
   const xmlDoc = parser.parseFromString(documentXml, 'application/xml');
@@ -304,7 +315,9 @@ function replaceDocxBodyXml(documentXml: string, content: string, templateId: st
   };
   const parentNode = anchor.parentNode;
   if (!parentNode) throw new Error('تعذر تحديد موضع متن المستند في القالب.');
-  const newParagraphs = lines.map((line) => createTemplateParagraph(getStyleSource(line), line, xmlDoc, ns));
+  const newParagraphs = lines.map((line) => line === '[[AMIN_PAGE_BREAK]]'
+    ? createTemplatePageBreak(xmlDoc, ns)
+    : createTemplateParagraph(getStyleSource(line), line, xmlDoc, ns));
   newParagraphs.forEach((paragraph) => parentNode.insertBefore(paragraph, anchor));
   const sidebarValues: Record<string, string> = {
     '[[AMIN_SIDEBAR_SUBJECT]]': [options.sidebarSubject || options.caseTitle || options.workType || 'إجراء قضائي', options.caseNumber ? 'رقم ' + options.caseNumber : ''].filter(Boolean).join(' — ').slice(0, 90),
@@ -369,23 +382,39 @@ function cloneTemplateMarker(source: Element, marker: string, xmlDoc: XMLDocumen
   setTemplateMarkerText(paragraph, marker, xmlDoc, ns);
   return paragraph;
 }
-async function prepareDocxTemplateBlob(templateBlob: Blob): Promise<Blob> {
+async function prepareDocxTemplateBlob(templateBlob: Blob, officeName?: string): Promise<Blob> {
   const zip = await JSZip.loadAsync(templateBlob);
+  const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  const donorHeaderPattern = /(?:مكتب\s+(?:الأستاذ|الاستاذ|المحامي)|اسم\s+المكتب|عنوان\s+المكتب|هاتف|تليفون|موبايل|فاكس|البريد\s+الالكتروني|www\.|https?:\/\/|01[0125]\d{8})/i;
+  const currentOffice = String(officeName || 'المحامي').replace(/[\r\n]+/g, ' ').trim();
+  const currentOfficeLine = 'مكتب الأستاذ/ ' + currentOffice + ' — المحامي';
+
+  // Clear donor office details and logo paragraphs from separate header/footer parts.
+  for (const path of Object.keys(zip.files).filter((name) => /^word\/(?:header|footer)\d+\.xml$/i.test(name))) {
+    const entry = zip.file(path);
+    if (!entry) continue;
+    const part = new DOMParser().parseFromString(await entry.async('text'), 'application/xml');
+    if (part.getElementsByTagName('parsererror').length) continue;
+    Array.from(part.getElementsByTagNameNS(ns, 'p')).forEach((paragraph) => {
+      const text = Array.from(paragraph.getElementsByTagNameNS(ns, 't')).map((node) => node.textContent || '').join(' ').trim();
+      const hasLogo = paragraph.getElementsByTagNameNS(ns, 'drawing').length > 0 || paragraph.getElementsByTagNameNS(ns, 'pict').length > 0;
+      if ((donorHeaderPattern.test(text) && text !== currentOfficeLine) || hasLogo) paragraph.parentNode?.removeChild(paragraph);
+    });
+    zip.file(path, new XMLSerializer().serializeToString(part));
+  }
+
   const entry = zip.file('word/document.xml');
   if (!entry) throw new Error('ملف Word المختار لا يحتوي على مستند DOCX صالح.');
   const xmlDoc = new DOMParser().parseFromString(await entry.async('text'), 'application/xml');
   if (xmlDoc.getElementsByTagName('parsererror').length) throw new Error('تعذر قراءة بنية قالب Word الأصلي.');
-  const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
   const body = xmlDoc.getElementsByTagNameNS(ns, 'body')[0];
   if (!body) throw new Error('لم يتم العثور على متن داخل قالب Word.');
-  const direct = Array.from(body.children) as Element[];
-  const paragraphs = direct.filter((element) => element.localName === 'p');
-  const getText = (paragraph: Element) => Array.from(paragraph.getElementsByTagNameNS(ns, 't')).map((node) => node.textContent || '').join('').trim();
+  const getText = (element: Element) => Array.from(element.getElementsByTagNameNS(ns, 't')).map((node) => node.textContent || '').join('').trim();
+  const paragraphs = Array.from(body.children).filter((element) => element.localName === 'p');
   const existingAnchor = paragraphs.find((paragraph) => getText(paragraph) === '[[AMIN_BODY_START]]');
   const existingEnd = paragraphs.find((paragraph) => getText(paragraph) === '[[AMIN_BODY_END]]');
-  if (existingAnchor && existingEnd) return templateBlob;
-
   let anchor = existingAnchor || null;
+
   if (!anchor) {
     const headerPattern = /بسم\s+الله|إن\s+الحكم\s+إلا\s+لله|مكتب|المحام[ىي]|ميدان\s+السيد\s+البدوي|طنطا|012\d{8,}/;
     const startPattern = /^(مذكر|صحيف|امام\s+محكم|في\s+الدعوى\s+رقم|الدعوى\s+رقم|انه\s+في\s+يوم|محضر\s+اعلان|اعلان|انذار|تظلم|مقدمه|بدفاع|السيد\s+المستشار|الوقائع|الموضوع|طلبات|اسباب\s+الطعن|طلب)/;
@@ -397,15 +426,73 @@ async function prepareDocxTemplateBlob(templateBlob: Blob): Promise<Blob> {
           paragraph.getElementsByTagNameNS(ns, 'txbxContent').length) return false;
       return startPattern.test(normalizeTemplateText(value));
     }) || null;
-    if (!anchor) {
-      throw new Error('لم أستطع تحديد بداية المتن في هذا القالب بأمان. لم أغيّر تصميمه ولم أُصدر نسخة تقريبية. اختر قالبًا يحتوي على علامة [[AMIN_BODY_START]] في أول فقرة قابلة للاستبدال.');
-    }
+    if (!anchor) throw new Error('لم أستطع تحديد بداية المتن في هذا القالب بأمان. اختر قالبًا يحتوي على بداية متن قضائي واضحة.');
   }
 
+  // Remove donor office elements only before the real legal body. Keep Basmala,
+  // the court address, the document title and all legal opening material.
+  const directBeforeClean = Array.from(body.children) as Element[];
+  const anchorIndexBeforeClean = directBeforeClean.indexOf(anchor);
+  directBeforeClean.slice(0, anchorIndexBeforeClean < 0 ? directBeforeClean.length : anchorIndexBeforeClean).forEach((element) => {
+    const text = getText(element);
+    const hasGraphic = element.getElementsByTagNameNS(ns, 'drawing').length > 0 ||
+      element.getElementsByTagNameNS(ns, 'pict').length > 0 ||
+      element.getElementsByTagNameNS(ns, 'txbxContent').length > 0;
+    if (text === currentOfficeLine) return;
+    if (donorHeaderPattern.test(text) || (hasGraphic && !text)) element.parentNode?.removeChild(element);
+  });
+
+  const alreadyHasCurrentHeader = Array.from(body.children).some((element) => getText(element as Element) === currentOfficeLine);
+  if (!alreadyHasCurrentHeader) {
+    const p = xmlDoc.createElementNS(ns, 'w:p');
+    const pPr = xmlDoc.createElementNS(ns, 'w:pPr');
+    const jc = xmlDoc.createElementNS(ns, 'w:jc');
+    jc.setAttribute('w:val', 'center');
+    pPr.appendChild(jc);
+    const spacing = xmlDoc.createElementNS(ns, 'w:spacing');
+    spacing.setAttribute('w:after', '160');
+    pPr.appendChild(spacing);
+    const border = xmlDoc.createElementNS(ns, 'w:pBdr');
+    const bottom = xmlDoc.createElementNS(ns, 'w:bottom');
+    bottom.setAttribute('w:val', 'dotted');
+    bottom.setAttribute('w:sz', '8');
+    bottom.setAttribute('w:space', '5');
+    bottom.setAttribute('w:color', '000000');
+    border.appendChild(bottom);
+    pPr.appendChild(border);
+    p.appendChild(pPr);
+    const run = xmlDoc.createElementNS(ns, 'w:r');
+    const rPr = xmlDoc.createElementNS(ns, 'w:rPr');
+    rPr.appendChild(xmlDoc.createElementNS(ns, 'w:b'));
+    rPr.appendChild(xmlDoc.createElementNS(ns, 'w:bCs'));
+    rPr.appendChild(xmlDoc.createElementNS(ns, 'w:rtl'));
+    const fonts = xmlDoc.createElementNS(ns, 'w:rFonts');
+    fonts.setAttribute('w:ascii', 'Traditional Arabic');
+    fonts.setAttribute('w:hAnsi', 'Traditional Arabic');
+    fonts.setAttribute('w:cs', 'Traditional Arabic');
+    rPr.appendChild(fonts);
+    run.appendChild(rPr);
+    const textNode = xmlDoc.createElementNS(ns, 'w:t');
+    textNode.textContent = currentOfficeLine;
+    run.appendChild(textNode);
+    p.appendChild(run);
+    body.insertBefore(p, body.firstChild);
+  }
+
+  if (existingAnchor && existingEnd) {
+    zip.file('word/document.xml', new XMLSerializer().serializeToString(xmlDoc));
+    return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+  }
+
+  const direct = Array.from(body.children) as Element[];
   const anchorIndex = direct.indexOf(anchor);
-  if (anchorIndex < 0) throw new Error('بداية المتن ليست في موضع فقرة Word مباشر؛ لا يمكن تجهيز هذا القالب بأمان.');
-  const candidates = paragraphs.slice(paragraphs.indexOf(anchor) + 1)
-    .filter((paragraph) => getText(paragraph) && !/^\[\[AMIN_(BODY|STYLE)_/.test(getText(paragraph)));
+  const candidates = direct.filter((element) =>
+    element.localName === 'p' &&
+    element !== anchor &&
+    direct.indexOf(element) > anchorIndex &&
+    getText(element) &&
+    !/^\[\[AMIN_(BODY|STYLE)_/.test(getText(element))
+  );
   const styleSources: Record<string, Element> = {};
   for (const paragraph of candidates) {
     const value = getText(paragraph);
@@ -436,18 +523,28 @@ async function prepareDocxTemplateBlob(templateBlob: Blob): Promise<Blob> {
   });
 
   const endMarker = cloneTemplateMarker(anchor, '[[AMIN_BODY_END]]', xmlDoc, ns);
-  const sectionProperties = direct.find((element) => element.localName === 'sectPr') || null;
-  body.insertBefore(endMarker, sectionProperties);
+  const sectPr = direct.find((element) => element.localName === 'sectPr') || null;
+  body.insertBefore(endMarker, sectPr);
   zip.file('word/document.xml', new XMLSerializer().serializeToString(xmlDoc));
   return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
 }
-
 async function makeTemplateDocxBlob(content: string, templateBlob: Blob, templateId: string, options: LegalWordExportOptions): Promise<Blob> {
-  const zip = await JSZip.loadAsync(templateBlob);
+  const preparedTemplate = await prepareDocxTemplateBlob(templateBlob, options.officeName);
+  const zip = await JSZip.loadAsync(preparedTemplate);
   const documentEntry = zip.file('word/document.xml');
   if (!documentEntry) throw new Error('قالب وورد لا يحتوي على ملف document.xml صالح.');
-  const originalXml = await documentEntry.async('string');
-  const updatedXml = replaceDocxBodyXml(originalXml, content, templateId, options);
+  const xmlDoc = new DOMParser().parseFromString(await documentEntry.async('text'), 'application/xml');
+  if (xmlDoc.getElementsByTagName('parsererror').length) throw new Error('ملف Word يحتوي على XML غير صالح.');
+  const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  const body = xmlDoc.getElementsByTagNameNS(ns, 'body')[0];
+  const marginCm = Number(options.pageMarginCm);
+  if (body && Number.isFinite(marginCm) && marginCm > 0) {
+    const marginTwips = String(Math.round(marginCm * 567));
+    Array.from(body.getElementsByTagNameNS(ns, 'pgMar')).forEach((margin) => {
+      ['top','right','bottom','left'].forEach((edge) => margin.setAttribute('w:' + edge, marginTwips));
+    });
+  }
+  const updatedXml = replaceDocxBodyXml(new XMLSerializer().serializeToString(xmlDoc), content, templateId, options);
   zip.file('word/document.xml', updatedXml);
   return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
 }
@@ -477,6 +574,7 @@ function htmlToWordParagraphs(html: string): string {
   if (!sourceBlocks.length) sourceBlocks.push(doc.body);
   return sourceBlocks.map((block) => {
     const blockTag = block.tagName.toLowerCase();
+    if (block.getAttribute('data-page-break') === 'true') return '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
     if (blockTag === 'hr') return '<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="12" w:space="4" w:color="64748B"/></w:pBdr></w:pPr></w:p>';
     if (blockTag === 'table') {
       const rows = Array.from(block.querySelectorAll('tr')).map((row) => {
@@ -546,6 +644,8 @@ export interface EditorWordSnapshot {
   fontSize?: string;
   templateKind?: 'memo' | 'petition' | 'announcement' | 'other';
   officeText?: string;
+  officeName?: string;
+  pageMarginCm?: number;
   basmala?: string;
   logoDataUrl?: string;
   sidebarSubject?: string;
@@ -571,7 +671,7 @@ function createWordLogoDrawing(): string {
 }
 
 function createOfficeHeader(snapshot: EditorWordSnapshot, hasLogo: boolean): string {
-  const office = (snapshot.officeText || '').trim();
+  const office = (snapshot.officeName || snapshot.officeText || '').trim();
   const basmala = (snapshot.basmala || 'بسم الله الرحمن الرحيم').trim();
   const basmalaParagraph = wordParagraph(basmala, 'center', true);
   if (snapshot.templateKind === 'announcement') return basmalaParagraph;
@@ -597,7 +697,7 @@ function createAnnouncementSidebar(snapshot: EditorWordSnapshot): string {
     '<w:tr><w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/></w:tcPr>' +
     wordParagraph(label, 'center', true) + wordParagraph(value || 'ــــــــــــــــ', 'center') + '</w:tc></w:tr>'
   ).join('');
-  const officeHeading = wordParagraph(snapshot.officeText || 'مكتب المحامي', 'center', true);
+  const officeHeading = wordParagraph(snapshot.officeName || snapshot.officeText || 'مكتب المحامي', 'center', true);
   const lawyerHeading = wordParagraph('المحامي', 'center', true);
   return officeHeading + '<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblBorders>' +
     '<w:top w:val="single" w:sz="12" w:color="000000"/><w:left w:val="single" w:sz="12" w:color="000000"/><w:bottom w:val="single" w:sz="12" w:color="000000"/><w:right w:val="single" w:sz="12" w:color="000000"/>' +
@@ -619,13 +719,15 @@ export async function exportEditorSnapshotToWord(snapshot: EditorWordSnapshot): 
     if (snapshot.templateApplied && snapshot.templateId && snapshot.userId) {
       const template = await getLegalDocTemplate(snapshot.templateId, snapshot.userId);
       if (!template) throw new Error('القالب الأصلي غير موجود في خزينة هذا المتصفح. أعد حفظه ثم اختره مرة أخرى.');
-      const preparedTemplate = await prepareDocxTemplateBlob(template.blob);
+      const preparedTemplate = await prepareDocxTemplateBlob(template.blob, snapshot.officeName);
       const templateText = htmlToTemplateText(html);
       if (!templateText.trim()) throw new Error('اكتب محتوى المستند قبل التحميل.');
       // Always use the uploaded reference document's own style samples.
       // Do not substitute a built-in memo/petition/announcement profile based on its filename.
       const blob = await makeTemplateDocxBlob(templateText, preparedTemplate, template.id, {
         userId: snapshot.userId,
+        officeName: snapshot.officeName,
+        pageMarginCm: snapshot.pageMarginCm,
         templateId: snapshot.templateId,
         sidebarSubject: snapshot.sidebarSubject,
         sidebarSession: snapshot.sidebarSession,
@@ -676,7 +778,7 @@ export async function exportEditorSnapshotToWord(snapshot: EditorWordSnapshot): 
     const documentXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
       '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
       '<w:body>' + headerXml + bodyContent +
-      '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="360" w:footer="360" w:gutter="0"/>' +
+      '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="' + Math.round((Number(snapshot.pageMarginCm) || 2) * 567) + '" w:right="' + Math.round((Number(snapshot.pageMarginCm) || 2) * 567) + '" w:bottom="' + Math.round((Number(snapshot.pageMarginCm) || 2) * 567) + '" w:left="' + Math.round((Number(snapshot.pageMarginCm) || 2) * 567) + '" w:header="360" w:footer="360" w:gutter="0"/>' +
       pageBorders + '</w:sectPr></w:body></w:document>';
     zip.folder('word')!.file('document.xml', documentXml);
     const size = Math.max(20, Math.min(40, Math.round(Number.parseFloat(snapshot.fontSize || '18') * 1.5)));
@@ -744,6 +846,10 @@ function htmlToTemplateText(html: string): string {
   const blocks: string[] = [];
   const visit = (element: Element) => {
     const tag = element.tagName.toLowerCase();
+    if (element.getAttribute('data-page-break') === 'true') {
+      blocks.push('[[AMIN_PAGE_BREAK]]');
+      return;
+    }
     if (tag === 'table') {
       Array.from(element.querySelectorAll('tr')).forEach((row) => {
         const cells = Array.from(row.children).filter((cell) => ['TD', 'TH'].includes(cell.tagName));
@@ -774,7 +880,7 @@ function htmlToTemplateText(html: string): string {
   return blocks.join('\n');
 }
 /** Export editor HTML as a real Office Open XML .docx file. */
-export async function exportRichLegalDocToWord(html: string, baseTitle = 'مستند_قانوني', options: Pick<LegalWordExportOptions, 'userId' | 'templateId' | 'sidebarSubject' | 'sidebarSession' | 'sidebarRole'> = {}): Promise<void> {
+export async function exportRichLegalDocToWord(html: string, baseTitle = 'مستند_قانوني', options: Pick<LegalWordExportOptions, 'userId' | 'officeName' | 'pageMarginCm' | 'templateId' | 'sidebarSubject' | 'sidebarSession' | 'sidebarRole'> = {}): Promise<void> {
   if (!html?.trim()) return;
   if (options.userId && options.templateId) {
     try {
@@ -792,6 +898,8 @@ export async function exportRichLegalDocToWord(html: string, baseTitle = 'مست
             : template.id;
       const blob = await makeTemplateDocxBlob(templateText, template.blob, templateProfile, {
         userId: options.userId,
+        officeName: options.officeName,
+        pageMarginCm: options.pageMarginCm,
         templateId: options.templateId,
         sidebarSubject: options.sidebarSubject,
         sidebarSession: options.sidebarSession,
@@ -838,9 +946,8 @@ export async function exportLegalDocToWord(content: string, baseTitle = 'صيا�
           workType: options.workType || inferred.workType,
           facts: `${content.slice(0, 12000)}\n${options.facts || ''}`,
         });
-        // In automatic mode, a saved template should not be silently ignored just because
-        // metadata scoring found no exact match (e.g. "مذكرة مدني" vs "مذكرة بدفاع").
-        if (!template && templates.length) template = templates[0];
+        // Never force an unrelated first template. If no suitable one matches,
+        // the lawyer can choose a specific template manually.
       }
       if (template) {
         const templateProfileSource = `${template.workType || ''} ${template.title || ''} ${template.fileName || ''}`;
@@ -857,7 +964,7 @@ export async function exportLegalDocToWord(content: string, baseTitle = 'صيا�
       }
       window.alert(options.templateMode === 'manual'
         ? 'تعذر العثور على القالب المختار أو لا يوجد قالب محفوظ صالح. لم يتم تنزيل مستند عام بدلًا منه.'
-        : 'لم يتم العثور على قالب Word محفوظ لهذا الحساب. احفظ قالبًا أولًا ثم أعد التصدير.');
+        : 'لم يتم العثور على قالب مناسب تلقائيًا. اختَر قالبًا يدويًا مناسبًا أو صدّر دون قالب.');
       return;
     } catch (error) {
       console.error('Template-based Word export failed:', error);
