@@ -687,6 +687,50 @@ async function retryDeadlineDraftingJob(
   return true;
 }
 
+async function retryDeadlineDeconstructionJob(
+  jobId: string, userId: string, payload: Record<string, string>, partialText: string, error: unknown,
+): Promise<boolean> {
+  const message = String((error as any)?.message || error || '');
+  const status = Number((error as any)?.statusCode || (error as any)?.status || (message.match(/"(?:code|status)"\\s*:\\s*(\\d{3})/i) || message.match(/(?:HTTP|statusCode|code)[^0-9]{0,8}(408|425|429|500|502|503|504)/i) || [])[1] || 0);
+  const retryable = [408, 425, 429, 500, 502, 503, 504].includes(status) ||
+    /deadline.?exceeded|deadline expired|انتهى الوقت المتاح|انتهت المهلة|timed?\\s*out|high demand|service unavailable|temporarily unavailable|fetch failed|econnreset|socket hang up/i.test(message);
+  const attempts = Math.max(0, Number(payload._deconstructRetryCount || 0));
+  if (!retryable || attempts >= 4) return false;
+
+  const nextPayload: Record<string, string> = {
+    ...payload,
+    _deconstructRetryCount: String(attempts + 1),
+    ...(partialText.trim() ? { _resumePartialText: partialText } : {}),
+  };
+  const response = await neonJobStore(
+    `${JOB_TABLE}?id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.deconstruct&status=eq.running`,
+    {
+      method: 'PATCH',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({
+        status: 'queued',
+        error: 'توقف التوليد مؤقتاً قبل اكتمال التفنيد؛ تم حفظ النص وإعادة المهمة لاستكماله تلقائياً.',
+        payload: nextPayload,
+        partial_result: partialText,
+        updated_at: new Date().toISOString(),
+      }),
+    },
+  );
+  if (!response.ok) throw new Error(`تعذر حفظ نقطة استكمال التفنيد (${response.status}).`);
+  const rows = await response.json().catch(() => []);
+  if (!Array.isArray(rows) || !rows.length) return false;
+  try {
+    await enqueueDurableAiJob(jobId);
+  } catch (queueError: any) {
+    scheduleBackground(dispatchQueuedJob(jobId));
+    console.warn('Deconstruction continuation delivery deferred:', safeDiagnosticMessage(queueError?.message || queueError));
+  }
+  console.info('[deconstruct-resume] checkpoint queued', {
+    jobId, retryCount: attempts + 1, savedOutputCharacters: partialText.length,
+  });
+  return true;
+}
+
 async function requeueDraftingStage(jobId: string, userId: string, partialText: string): Promise<void> {
   const currentResponse = await neonJobStore(
     `${JOB_TABLE}?select=payload,partial_result&id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.counter-brief&status=eq.running&limit=1`,
@@ -858,6 +902,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
       const error = streamError || `تعذر إكمال المهمة (HTTP ${fakeRes.statusCode}).`;
       phase = 'persist-handler-failure';
       if (taskType === 'counter-brief' && !reviewFailed && await retryDeadlineDraftingJob(jobId, userId, payload, fullText, error)) return;
+      if (taskType === 'deconstruct' && await retryDeadlineDeconstructionJob(jobId, userId, payload, fullText, error)) return;
       console.error('AI job handler returned failure:', JSON.stringify({ jobId, taskType, phase, statusCode: fakeRes.statusCode, error: safeDiagnosticMessage(error), hasPartialResult: Boolean(fullText.trim()) }));
       if (taskType === 'ocr') {
         if (await retryTransientOcrJob(jobId, userId, payload, fullText, error)) return;
@@ -896,6 +941,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
     try {
       phase = 'persist-caught-failure';
       if (taskType === 'counter-brief' && await retryDeadlineDraftingJob(jobId, userId, payload, fullText, message)) return;
+      if (taskType === 'deconstruct' && await retryDeadlineDeconstructionJob(jobId, userId, payload, fullText, message)) return;
       if (taskType === 'ocr') {
         if (await retryTransientOcrJob(jobId, userId, payload, fullText, message)) return;
         const finalized = await finalizeOcrJob(jobId, userId, {
