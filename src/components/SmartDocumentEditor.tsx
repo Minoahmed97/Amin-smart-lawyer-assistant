@@ -321,17 +321,73 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
     if (!editor || !range || !formatPainterStyle || !editor.contains(range.commonAncestorContainer) || range.collapsed) { setNotice('حدد النص المراد تنسيقه أولاً.'); return; }
     const selection = window.getSelection(); if (!selection) return;
     editor.focus(); selection.removeAllRanges(); selection.addRange(range);
-    const wrapper = document.createElement('span'); Object.assign(wrapper.style, formatPainterStyle);
-    try { const contents = range.extractContents(); wrapper.appendChild(contents); range.insertNode(wrapper); const next = document.createRange(); next.selectNodeContents(wrapper); selection.removeAllRanges(); selection.addRange(next); savedRangeRef.current = next.cloneRange(); persistHtml(); setFormatPainterActive(false); setNotice('تم تطبيق التنسيق على النص المحدد.'); }
-    catch { setNotice('تعذر تطبيق التنسيق على هذا التحديد. حاول تحديد النص مرة أخرى.'); }
+    const wrapper = document.createElement('span');
+    const textStyle = { ...formatPainterStyle };
+    const paragraphStyle = { textAlign: textStyle.textAlign, lineHeight: textStyle.lineHeight };
+    delete (textStyle as any).textAlign;
+    delete (textStyle as any).lineHeight;
+    Object.assign(wrapper.style, textStyle);
+    try {
+      const contents = range.extractContents();
+      wrapper.appendChild(contents);
+      range.insertNode(wrapper);
+      const block = wrapper.parentElement?.closest('p, div, li, h1, h2, h3') as HTMLElement | null;
+      if (block && editor.contains(block)) Object.assign(block.style, paragraphStyle);
+      const next = document.createRange();
+      next.selectNodeContents(wrapper);
+      selection.removeAllRanges();
+      selection.addRange(next);
+      savedRangeRef.current = next.cloneRange();
+      persistHtml();
+      setFormatPainterActive(false);
+      setNotice('تم تطبيق تنسيق الخط والفقرة على النص المحدد.');
+    } catch {
+      setNotice('تعذر تطبيق التنسيق على هذا التحديد. حدد نصاً داخل فقرة واحدة ثم حاول مرة أخرى.');
+    }
   };
 
   const handleFormatPainter = () => { if (formatPainterActive && formatPainterStyle) applyFormatPainter(); else copyFormatToPainter(); };
   const applyTemplatePreview = () => {
-    if (!templatePreview?.bodyHtml || !editorRef.current) return;
-    editorRef.current.innerHTML = resultHtml(templatePreview.bodyHtml);
+    const editor = editorRef.current;
+    if (!templatePreview?.bodyHtml || !editor) return;
+
+    // A template supplies layout and paragraph styling only. Its example text must
+    // never replace the user's current document text.
+    const templateDoc = new DOMParser().parseFromString(templatePreview.bodyHtml, 'text/html');
+    const styleDonors = Array.from(templateDoc.body.querySelectorAll('p, h1, h2, h3, li')) as HTMLElement[];
+    const currentText = htmlToText(editor.innerHTML).trim();
+    if (!currentText) {
+      editor.innerHTML = '<p><br></p>';
+      const blank = editor.firstElementChild as HTMLElement | null;
+      const donor = styleDonors[0];
+      if (blank && donor) {
+        blank.style.textAlign = donor.style.textAlign || 'right';
+        blank.style.marginTop = donor.style.marginTop;
+        blank.style.marginBottom = donor.style.marginBottom;
+        blank.style.textIndent = donor.style.textIndent;
+        blank.style.lineHeight = donor.style.lineHeight;
+        blank.style.fontFamily = donor.style.fontFamily;
+        blank.style.fontSize = donor.style.fontSize;
+      }
+    } else {
+      const editableBlocks = Array.from(editor.querySelectorAll('p, h1, h2, h3, li')) as HTMLElement[];
+      editableBlocks.forEach((block, index) => {
+        const donor = styleDonors[Math.min(index, Math.max(0, styleDonors.length - 1))];
+        if (!donor) return;
+        // Copy paragraph presentation only; keep every character and inline node
+        // from the user's document intact.
+        for (const property of ['textAlign', 'marginTop', 'marginBottom', 'textIndent', 'lineHeight', 'fontFamily', 'fontSize', 'fontWeight'] as const) {
+          const value = donor.style[property];
+          if (value) block.style[property] = value;
+        }
+      });
+    }
+    savedRangeRef.current = null;
+    setSelectedText('');
     persistHtml();
-    setNotice('تم إدراج متن النموذج في المستند. الترويسة الحالية ثابتة، ويمكنك تحرير جميع فقرات المتن الآن.');
+    setNotice(currentText
+      ? 'تم تطبيق تنسيق القالب على نصك الحالي مع الاحتفاظ بكامل محتواه. لم يتم إدراج نص القالب القديم.'
+      : 'تم تجهيز صفحة فارغة بتنسيق القالب. اكتب نصك الجديد داخلها؛ لم يتم إدراج النص النموذجي القديم.');
   };
 
   const insertPageBreak = () => {
@@ -354,17 +410,29 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
   };
 
   const captureSelection = () => {
+    const editor = editorRef.current;
     const selection = window.getSelection();
-    if (!selection || !selection.rangeCount || !editorRef.current?.contains(selection.anchorNode)) {
-      setSelectedText('');
-      savedRangeRef.current = null;
-      return;
-    }
-    const range = selection.getRangeAt(0).cloneRange();
-    const text = selection.toString();
-    savedRangeRef.current = text.trim() ? range : null;
-    setSelectedText(text.trim());
+    if (!editor || !selection || !selection.rangeCount) return;
+    const range = selection.getRangeAt(0);
+    const anchorInside = editor.contains(selection.anchorNode);
+    const focusInside = editor.contains(selection.focusNode);
+    if (!anchorInside || !focusInside || range.collapsed) return;
+    savedRangeRef.current = range.cloneRange();
+    setSelectedText(selection.toString().trim());
   };
+
+  useEffect(() => {
+    const syncEditorSelection = () => {
+      const editor = editorRef.current;
+      const selection = window.getSelection();
+      if (!editor || !selection || !selection.rangeCount || selection.isCollapsed) return;
+      if (!editor.contains(selection.anchorNode) || !editor.contains(selection.focusNode)) return;
+      savedRangeRef.current = selection.getRangeAt(0).cloneRange();
+      setSelectedText(selection.toString().trim());
+    };
+    document.addEventListener('selectionchange', syncEditorSelection);
+    return () => document.removeEventListener('selectionchange', syncEditorSelection);
+  }, []);
 
   const importWord = async (file: File) => {
     try {
@@ -734,6 +802,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
             lang="ar"
             onInput={persistHtml}
             onMouseUp={captureSelection}
+            onTouchEnd={captureSelection}
             onKeyUp={captureSelection}
             className={`min-h-[1100px] text-right !text-black !opacity-100 [&_*]:!text-black [&_*]:!opacity-100 [&_*]:!visible [&_*]:![-webkit-text-fill-color:#000000] outline-none focus:outline-none ${templatePreview?.kind === 'announcement' ? 'ml-[205px] mr-3 mt-8' : 'mt-4'}`}
             style={{ fontFamily, fontSize, lineHeight: lineSpacing, textIndent: `${firstLineIndentCm}cm`, padding: `${pageMarginCm}cm`, paddingInlineStart: `${paragraphStartCm}cm`, paddingInlineEnd: `${paragraphEndCm}cm`, color: '#000000', opacity: 1, visibility: 'visible', WebkitTextFillColor: '#000000', direction: 'rtl', unicodeBidi: 'plaintext', textAlign: 'right', whiteSpace: 'pre-wrap', backgroundColor: 'transparent', colorScheme: 'light' }}
