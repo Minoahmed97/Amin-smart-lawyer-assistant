@@ -281,15 +281,20 @@ function replaceDocxBodyXml(documentXml: string, content: string, templateId: st
   const direct = Array.from(body.children) as Element[];
   const sectPr = direct.find((element) => element.localName === 'sectPr') || null;
   const getText = (element: Element) => Array.from(element.getElementsByTagNameNS(ns, 't')).map((node) => node.textContent || '').join('').trim();
-  const paragraphs = direct.filter((element) => element.localName === 'p');
+  const paragraphs = Array.from(body.getElementsByTagNameNS(ns, 'p'));
   const anchor = paragraphs.find((paragraph) => getText(paragraph) === '[[AMIN_BODY_START]]');
   if (!anchor) return replaceLegacyDocxBodyXml(documentXml, content, xmlDoc, body, direct, sectPr, ns);
+  const parentNode = anchor.parentNode;
+  if (!parentNode) throw new Error('موضع متن القالب غير صالح.');
+  const localParagraphs = Array.from(parentNode.childNodes).filter((node): node is Element =>
+    node.nodeType === Node.ELEMENT_NODE && (node as Element).localName === 'p'
+  );
   const styleSources: Record<string, Element> = {};
-  paragraphs.forEach((paragraph) => {
+  localParagraphs.forEach((paragraph) => {
     const marker = getText(paragraph).match(/^\[\[AMIN_STYLE_([A-Z_]+)\]\]$/);
     if (marker && !styleSources[marker[1]]) styleSources[marker[1]] = paragraph;
   });
-  const anchorIndex = direct.indexOf(anchor);
+  const anchorIndex = Array.from(parentNode.childNodes).indexOf(anchor);
   const headerText = direct.slice(0, anchorIndex).flatMap((element) => Array.from(element.getElementsByTagNameNS(ns, 't')).map((node) => normalizeTemplateText(node.textContent || ''))).filter((value) => value.length >= 8);
   let lines = content.replace(/\r\n?/g, '\n').split('\n');
   while (lines.length) {
@@ -314,8 +319,6 @@ function replaceDocxBodyXml(documentXml: string, content: string, templateId: st
     if (kind === 'INTRO') return styleSources.INTRO || styleSources.BODY || anchor;
     return styleSources.BODY || anchor;
   };
-  const parentNode = anchor.parentNode;
-  if (!parentNode) throw new Error('تعذر تحديد موضع متن المستند في القالب.');
   const newParagraphs = lines.map((line) => line === '[[AMIN_PAGE_BREAK]]'
     ? createTemplatePageBreak(xmlDoc, ns)
     : createTemplateParagraph(getStyleSource(line), line, xmlDoc, ns));
@@ -327,22 +330,17 @@ function replaceDocxBodyXml(documentXml: string, content: string, templateId: st
   };
   const allParagraphs = Array.from(xmlDoc.getElementsByTagNameNS(ns, 'p'));
   Object.entries(sidebarValues).forEach(([token, value]) => allParagraphs.forEach((paragraph) => replaceTokenInParagraph(paragraph, token, value, ns)));
-  const endAnchor = paragraphs.find((paragraph) => getText(paragraph) === '[[AMIN_BODY_END]]');
+  const endAnchor = paragraphs.find((paragraph) => getText(paragraph) === '[[AMIN_BODY_END]]' && paragraph.parentNode === parentNode);
   if (endAnchor) {
-    const startIndex = direct.indexOf(anchor);
-    const endIndex = direct.indexOf(endAnchor);
+    const siblings = Array.from(parentNode.childNodes);
+    const startIndex = siblings.indexOf(anchor);
+    const endIndex = siblings.indexOf(endAnchor);
     if (startIndex < 0 || endIndex <= startIndex) throw new Error('موضع نهاية المتن غير صالح في القالب.');
-    direct.slice(startIndex, endIndex + 1).forEach((element) => {
-      const elementText = getText(element);
-      const containsFloatingDesign =
-        element.getElementsByTagNameNS(ns, 'drawing').length > 0 ||
-        element.getElementsByTagNameNS(ns, 'pict').length > 0 ||
-        element.getElementsByTagNameNS(ns, 'txbxContent').length > 0;
-      const containsSidebarToken = /\[\[AMIN_SIDEBAR_/.test(elementText);
-      if (!containsFloatingDesign && !containsSidebarToken && element.parentNode === body) element.remove();
+    siblings.slice(startIndex, endIndex + 1).forEach((node) => {
+      if (node.parentNode === parentNode) parentNode.removeChild(node);
     });
   } else {
-    paragraphs.forEach((paragraph) => {
+    localParagraphs.forEach((paragraph) => {
       const text = getText(paragraph);
       if (text === '[[AMIN_BODY_START]]' || /^\[\[AMIN_STYLE_[A-Z_]+\]\]$/.test(text)) paragraph.remove();
     });
@@ -415,9 +413,9 @@ async function prepareDocxTemplateBlob(templateBlob: Blob, officeName?: string):
   const body = xmlDoc.getElementsByTagNameNS(ns, 'body')[0];
   if (!body) throw new Error('لم يتم العثور على متن داخل قالب Word.');
   const getText = (element: Element) => Array.from(element.getElementsByTagNameNS(ns, 't')).map((node) => node.textContent || '').join('').trim();
-  const paragraphs = Array.from(body.children).filter((element) => element.localName === 'p');
-  const existingAnchor = paragraphs.find((paragraph) => getText(paragraph) === '[[AMIN_BODY_START]]');
-  const existingEnd = paragraphs.find((paragraph) => getText(paragraph) === '[[AMIN_BODY_END]]');
+  const paragraphs = Array.from(body.getElementsByTagNameNS(ns, 'p'));
+  const existingAnchor = paragraphs.find((paragraph) => getText(paragraph) === '[[AMIN_BODY_START]');
+  const existingEnd = paragraphs.find((paragraph) => getText(paragraph) === '[[AMIN_BODY_END]' && paragraph.parentNode === existingAnchor?.parentNode);
   let anchor = existingAnchor || null;
 
   if (!anchor) {
@@ -429,9 +427,16 @@ async function prepareDocxTemplateBlob(templateBlob: Blob, officeName?: string):
       if (paragraph.getElementsByTagNameNS(ns, 'drawing').length ||
           paragraph.getElementsByTagNameNS(ns, 'pict').length ||
           paragraph.getElementsByTagNameNS(ns, 'txbxContent').length) return false;
-      return startPattern.test(normalizeTemplateText(value));
+      const normalized = normalizeTemplateText(value);
+      return startPattern.test(normalized) || /^(بناء على طلب|بناء على|انه في يوم|انذار رسمي|محضر اعلان|الموضوع|الوقائع|مذكرة بدفاع|صحيفة دعوى)/.test(normalized);
+    }) || paragraphs.find((paragraph) => {
+      const value = getText(paragraph);
+      return value.length > 45 && !headerPattern.test(value) &&
+        !paragraph.getElementsByTagNameNS(ns, 'drawing').length &&
+        !paragraph.getElementsByTagNameNS(ns, 'pict').length &&
+        !paragraph.getElementsByTagNameNS(ns, 'txbxContent').length;
     }) || null;
-    if (!anchor) throw new Error('لم أستطع تحديد بداية المتن في هذا القالب بأمان. اختر قالبًا يحتوي على بداية متن قضائي واضحة.');
+    if (!anchor) throw new Error('لم أستطع تحديد بداية المتن في هذا القالب بأمان. اختر قالبًا يحتوي على متن واضح.');
   }
 
   // Remove donor office elements only before the real legal body. Keep Basmala,
@@ -489,14 +494,15 @@ async function prepareDocxTemplateBlob(templateBlob: Blob, officeName?: string):
     return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
   }
 
-  const direct = Array.from(body.children) as Element[];
-  const anchorIndex = direct.indexOf(anchor);
-  const candidates = direct.filter((element) =>
-    element.localName === 'p' &&
-    element !== anchor &&
-    direct.indexOf(element) > anchorIndex &&
-    getText(element) &&
-    !/^\[\[AMIN_(BODY|STYLE)_/.test(getText(element))
+  const anchorParent = anchor.parentNode;
+  if (!anchorParent) throw new Error('تعذر تحديد حاوية متن القالب.');
+  const localChildren = Array.from(anchorParent.childNodes);
+  const anchorIndex = localChildren.indexOf(anchor);
+  const candidates = localChildren.slice(anchorIndex + 1).filter((element): element is Element =>
+    element.nodeType === Node.ELEMENT_NODE &&
+    (element as Element).localName === 'p' &&
+    getText(element as Element) &&
+    !/^\[\[AMIN_(BODY|STYLE)_/.test(getText(element as Element))
   );
   const styleSources: Record<string, Element> = {};
   for (const paragraph of candidates) {
@@ -516,20 +522,19 @@ async function prepareDocxTemplateBlob(templateBlob: Blob, officeName?: string):
   }
 
   const startMarker = cloneTemplateMarker(anchor, '[[AMIN_BODY_START]]', xmlDoc, ns);
-  body.insertBefore(startMarker, anchor);
+  anchorParent.insertBefore(startMarker, anchor);
   const styleOrder = ['TITLE','RECIPIENT','PARTY','SEPARATOR','CASE_META','GREET','DATE','HEADING','BODY','LIST','REQUEST','CLOSING','SIGNATURE','INTRO'];
   let insertAfter: Node = startMarker;
   styleOrder.forEach((kind) => {
     const source = styleSources[kind];
     if (!source) return;
     const marker = cloneTemplateMarker(source, '[[AMIN_STYLE_' + kind + ']]', xmlDoc, ns);
-    body.insertBefore(marker, insertAfter.nextSibling);
+    anchorParent.insertBefore(marker, insertAfter.nextSibling);
     insertAfter = marker;
   });
 
   const endMarker = cloneTemplateMarker(anchor, '[[AMIN_BODY_END]]', xmlDoc, ns);
-  const sectPr = direct.find((element) => element.localName === 'sectPr') || null;
-  body.insertBefore(endMarker, sectPr);
+  anchorParent.insertBefore(endMarker, anchor.nextSibling);
   zip.file('word/document.xml', new XMLSerializer().serializeToString(xmlDoc));
   return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
 }
