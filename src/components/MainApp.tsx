@@ -460,6 +460,14 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
     ].filter(Boolean).join('\n\n');
 
     setDraftingData({
+      caseTitle: caseContext.caseTitle || '',
+      courtType: caseContext.court || '',
+      circuit: caseContext.circuit || '',
+      caseNumber: caseContext.caseNumber || '',
+      clientName: caseContext.clientName || '',
+      clientRole: caseContext.clientRole || '',
+      opponentName: caseContext.opponentName || '',
+      sessionDate: caseContext.sessionDate || '',
       facts: extractedFacts,
       defenses: draftingDefenses,
       requests: caseContext.requests,
