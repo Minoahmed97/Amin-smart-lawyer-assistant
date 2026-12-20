@@ -39,13 +39,19 @@ function getBearer(req:any){const value=String(req?.headers?.authorization||'');
 export function requireSession(req:any){
   const session=readSession(getBearer(req));
   if(!session){const error:any=new Error('انتهت جلسة الحساب. يرجى تسجيل الدخول من جديد.');error.statusCode=401;throw error;}
-  if(session.username.toLowerCase()!==getLoginUsername()){const error:any=new Error('الجلسة لا تخص الحساب المصرح به لهذه النسخة.');error.statusCode=403;throw error;}
   return session;
 }
 export async function requireActiveSession(req:any){
   const session=requireSession(req);const ownerId=await getPrimaryOwnerId();
   if(session.userId!==ownerId){const error:any=new Error('الجلسة غير مرتبطة بسجل المالك الأساسي في Neon. يرجى تسجيل الدخول من جديد.');error.statusCode=401;throw error;}
-  return{session,user:{id:ownerId,username:session.username,display_name:process.env.APP_LOGIN_DISPLAY_NAME||session.username,role:'lawyer',account_status:'active'}};
+  const sql=getNeonSql();
+  const rows=await sql`SELECT username FROM app_login_credentials WHERE owner_id=${ownerId} AND is_enabled=true LIMIT 1`;
+  const storedUsername=String((rows as any[])[0]?.username||'');
+  const usernameMatches=storedUsername
+    ? session.username.toLowerCase()===storedUsername
+    : session.username.toLowerCase()===getLoginUsername();
+  if(!usernameMatches){const error:any=new Error('بيانات الجلسة لا تطابق حساب Neon الحالي. يرجى تسجيل الدخول من جديد.');error.statusCode=401;throw error;}
+  return{session,user:{id:ownerId,username:storedUsername||session.username,display_name:process.env.APP_LOGIN_DISPLAY_NAME||storedUsername||session.username,role:'lawyer',account_status:'active'}};
 }
 export function createAdminSession(){if(!String(process.env.PLATFORM_ADMIN_PIN||'').trim())throw Object.assign(new Error('PLATFORM_ADMIN_PIN غير مضبوط على Vercel.'),{statusCode:503});return createSession('admin','admin',30*60*1000);}
 export function requireAdmin(req:any){
@@ -59,35 +65,58 @@ export async function loginAdmin(pin:string,req?:any){
   if(!valid)throw Object.assign(new Error('رمز المرور الإداري غير صحيح.'),{statusCode:401});
   return{token:createAdminSession()};
 }
+async function deriveLoginPassword(password:string,salt:string){
+  return await new Promise<Buffer>((resolve,reject)=>{
+    crypto.scrypt(password,Buffer.from(salt,'hex'),64,{N:32768,r:8,p:1,maxmem:128*1024*1024},(error,derived)=>{
+      if(error)reject(error);else resolve(derived as Buffer);
+    });
+  });
+}
+function safeHexEqual(a:string,b:string){
+  if(!/^[a-f0-9]{128}$/i.test(a)||!/^[a-f0-9]{128}$/i.test(b))return false;
+  return crypto.timingSafeEqual(Buffer.from(a,'hex'),Buffer.from(b,'hex'));
+}
+export async function bootstrapAccountCredentials(pin:string,username:string,password:string,req?:any){
+  const configuredPin=String(process.env.PLATFORM_ADMIN_PIN||'').trim();
+  if(!configuredPin)throw Object.assign(new Error('PLATFORM_ADMIN_PIN غير مضبوط على Vercel.'),{statusCode:503});
+  const validPin=constantTimeEqual(typeof pin==='string'?pin.trim():'',configuredPin);
+  if(req)rateLimit(req,'login-bootstrap',5,15*60*1000,{failure:!validPin});
+  if(!validPin)throw Object.assign(new Error('رمز إدارة المنصة غير صحيح.'),{statusCode:401});
+  const cleanUsername=String(username||'').trim().toLowerCase();
+  const cleanPassword=String(password||'');
+  if(!/^[a-z0-9][a-z0-9._-]{2,63}$/.test(cleanUsername))throw Object.assign(new Error('اسم المستخدم يجب أن يتكون من 3 إلى 64 حرفاً إنجليزياً أو رقماً، ويمكن استخدام النقطة والشرطة.'),{statusCode:400});
+  if(cleanPassword.length<8||cleanPassword.length>256)throw Object.assign(new Error('كلمة المرور يجب أن تكون بين 8 و256 حرفاً.'),{statusCode:400});
+  const ownerId=await getPrimaryOwnerId();const sql=getNeonSql();
+  const existing=await sql`SELECT id FROM app_login_credentials WHERE owner_id=${ownerId} LIMIT 1`;
+  if((existing as any[]).length)throw Object.assign(new Error('تم إعداد بيانات الدخول في Neon بالفعل؛ التهيئة لمرة واحدة مغلقة.'),{statusCode:409});
+  const salt=crypto.randomBytes(32).toString('hex');
+  const hash=(await deriveLoginPassword(cleanPassword,salt)).toString('hex');
+  const rows=await sql`INSERT INTO app_login_credentials(owner_id,username,password_hash,password_salt,password_kdf,password_kdf_params,is_enabled,initialized_at,password_updated_at,updated_at)
+    VALUES(${ownerId},${cleanUsername},${hash},${salt},'scrypt',${JSON.stringify({N:32768,r:8,p:1,keylen:64})}::jsonb,true,now(),now(),now())
+    ON CONFLICT DO NOTHING RETURNING username`;
+  if(!(rows as any[]).length)throw Object.assign(new Error('تعذر إتمام التهيئة؛ قد تكون بيانات الدخول أُنشئت بالفعل. أعد تحميل الصفحة.'),{statusCode:409});
+  return{success:true,message:'تم إعداد تسجيل الدخول الآمن في Neon. يمكنك الآن تسجيل الدخول بالبيانات التي أدخلتها.'};
+}
 export async function loginAccount(username:string,password:string,_deviceFingerprint=''){
-  const expectedUsername=getLoginUsername();const expectedPassword=getLoginPassword();
   const suppliedUsername=String(username||'').trim().toLowerCase();
   const suppliedPassword=String(password||'');
-  const usernameMatches=constantTimeEqual(suppliedUsername,expectedUsername);
-  const passwordMatches=constantTimeEqual(suppliedPassword,expectedPassword);
-  if(!usernameMatches||!passwordMatches){
-    // Temporary safe diagnostics: never log credentials, hashes, or user-supplied values.
-    console.warn('[auth-login-diagnostic]',JSON.stringify({
-      marker:'central-neon-login-check-v1',
-      usernameConfigured:Boolean(process.env.APP_LOGIN_USERNAME),
-      passwordConfigured:Boolean(process.env.APP_LOGIN_PASSWORD),
-      usernameMatches,
-      passwordMatches,
-      usernameInputPresent:suppliedUsername.length>0,
-      passwordInputPresent:suppliedPassword.length>0,
-      suppliedPasswordLength:suppliedPassword.length,
-      configuredPasswordLength:expectedPassword.length,
-      configuredPasswordLooksLikeHex32:/^[a-f0-9]{32}$/i.test(expectedPassword),
-      suppliedPasswordUtf8Bytes:Buffer.byteLength(suppliedPassword,'utf8'),
-      configuredPasswordUtf8Bytes:Buffer.byteLength(expectedPassword,'utf8'),
-      suppliedHasEdgeWhitespace:/^\s|\s$/.test(suppliedPassword),
-      configuredHasEdgeWhitespace:/^\s|\s$/.test(expectedPassword),
-      suppliedHasInvisibleOrControlChars:/[\u0000-\u001F\u007F\u00A0\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/u.test(suppliedPassword),
-      configuredHasInvisibleOrControlChars:/[\u0000-\u001F\u007F\u00A0\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/u.test(expectedPassword),
-    }));
-    throw Object.assign(new Error('اسم المستخدم أو كلمة المرور غير صحيح.'),{statusCode:401});
+  const ownerId=await getPrimaryOwnerId();const sql=getNeonSql();
+  const rows=await sql`SELECT username,password_hash,password_salt,password_kdf,password_kdf_params FROM app_login_credentials WHERE owner_id=${ownerId} AND is_enabled=true LIMIT 1`;
+  const credential=(rows as any[])[0];
+  let valid=false;let expectedUsername='';
+  if(credential){
+    expectedUsername=String(credential.username||'');
+    const params=credential.password_kdf_params||{};
+    if(credential.password_kdf==='scrypt'&&Number(params.N)===32768&&Number(params.r)===8&&Number(params.p)===1&&Number(params.keylen)===64){
+      const candidate=(await deriveLoginPassword(suppliedPassword,String(credential.password_salt||''))).toString('hex');
+      valid=suppliedUsername===expectedUsername&&safeHexEqual(candidate,String(credential.password_hash||''));
+    }
+  }else{
+    expectedUsername=getLoginUsername();
+    const expectedPassword=getLoginPassword();
+    valid=constantTimeEqual(suppliedUsername,expectedUsername)&&constantTimeEqual(suppliedPassword,expectedPassword);
   }
-  const ownerId=await getPrimaryOwnerId();
+  if(!valid)throw Object.assign(new Error('اسم المستخدم أو كلمة المرور غير صحيح.'),{statusCode:401});
   return{token:createSession(ownerId,expectedUsername),user:{id:ownerId,username:expectedUsername,name:process.env.APP_LOGIN_DISPLAY_NAME||expectedUsername,role:'lawyer',status:'active'}};
 }
 export async function registerAccount(){throw Object.assign(new Error('إنشاء الحسابات معطل في النسخة الشخصية.'),{statusCode:403});}
@@ -96,12 +125,12 @@ export async function getCurrentAccount(req:any){
   return{id:user.id,username:user.username,name:user.display_name,role:'lawyer',status:'active'};
 }
 export async function consumeOperation(req:any,serviceName:string){
-  requireSession(req);if(!serviceName||String(serviceName).length>120)throw new Error('اسم الخدمة غير صالح.');
+  await requireActiveSession(req);if(!serviceName||String(serviceName).length>120)throw new Error('اسم الخدمة غير صالح.');
   return{success:true,remainingCredits:0,trialRemaining:0,message:`تم تنفيذ خدمة ${serviceName} بنجاح.`};
 }
 export async function redeemCode(){throw Object.assign(new Error('الشحن وأكواد الشحن غير متاحة في النسخة الحالية.'),{statusCode:403});}
 export async function generateRechargeCode(){requireAdmin({headers:{'x-admin-session':''}});throw Object.assign(new Error('أكواد الشحن غير مدعومة في هذه النسخة.'),{statusCode:403});}
-export async function listAccounts(req:any){requireAdmin(req);const ownerId=await getPrimaryOwnerId();return[{id:ownerId,username:getLoginUsername(),display_name:process.env.APP_LOGIN_DISPLAY_NAME||getLoginUsername(),role:'lawyer',account_status:'active'}];}
+export async function listAccounts(req:any){requireAdmin(req);const ownerId=await getPrimaryOwnerId();const sql=getNeonSql();const rows=await sql`SELECT username FROM app_login_credentials WHERE owner_id=${ownerId} AND is_enabled=true LIMIT 1`;const username=String((rows as any[])[0]?.username||getLoginUsername());return[{id:ownerId,username,display_name:process.env.APP_LOGIN_DISPLAY_NAME||username,role:'lawyer',account_status:'active'}];}
 export async function adjustAccountBalance(){throw Object.assign(new Error('الأرصدة وإدارتها غير متاحة في النسخة الحالية.'),{statusCode:403});}
 export async function deleteAccount(){throw Object.assign(new Error('حذف الحساب الأساسي غير متاح.'),{statusCode:403});}
 
