@@ -396,6 +396,10 @@ export default async function handler(req: any, res: any) {
       requests,
       customInstructions,
       caseAnalysisContext,
+      executionMode,
+      executionReport,
+      sourceDocumentType,
+      mandatoryRequests,
       caseContext,
       vaultContext,
       _resumePartialText,
@@ -411,9 +415,14 @@ export default async function handler(req: any, res: any) {
     limitBodyString(facts, 900000, 'الوقائع');
     limitBodyString(vaultContext, 30000, 'سياق الخزانة');
     limitBodyString(caseAnalysisContext, 150000, 'سياق التحليل القانوني السابق');
-    // Prepare a complete legal dossier from all current drafting sources.
-    // The source texts are processed in full; no character-based truncation is used here.
-    const legalDossier = await prepareLegalIntelligenceReport(
+    const directExecution = executionMode === 'deconstruction-transfer';
+    if (directExecution) {
+      limitBodyString(executionReport, 260000, 'تقرير التفنيد المنقول للتنفيذ');
+      limitBodyString(mandatoryRequests, 12000, 'الطلبات الإلزامية');
+    }
+    // Free drafting keeps its independent legal-analysis stage. A transfer from
+    // deconstruction skips this second analysis and uses the completed report.
+    const legalDossier = directExecution ? '' : await prepareLegalIntelligenceReport(
       'صياغة المستند القضائي المطلوب من ملف القضية وبيانات المحامي',
       [
         { label: 'وقائع القضية', text: facts },
@@ -433,21 +442,27 @@ export default async function handler(req: any, res: any) {
       '';
     const workTypeInstruction = finalWorkType
       ? `نوع المستند المطلوب من المحامي: ${finalWorkType}. التزم بهذا النوع.`
-      : 'نوع المستند غير محدد مسبقاً: حدّد داخلياً أنسب نوع مستند قانوني للرد على المادة المنقولة (مذكرة رد/دفاع، عريضة/صحيفة دعوى، صحيفة طعن، حافظة مستندات، إنذار أو غير ذلك) بناءً على الغرض والطلبات والوقائع، ولا تفترض تلقائياً أنها مذكرة دفاع.';
+      : directExecution
+        ? 'نوع المستند محدد في تقرير التفنيد؛ نفّذه كما ورد ولا تستبدله أو تعِد اختياره.'
+        : 'نوع المستند غير محدد مسبقاً: حلل الوقائع والمرحلة والغرض وحدد النوع الأنسب، ولا تفترض تلقائياً أنها مذكرة دفاع. إذا لم تحدد طلبات إلزامية، استخلص الطلبات الضرورية التي تسندها الوقائع والقواعد القانونية والمرحلة، وافصل أي طلب غير محسوم بوصفه اقتراحاً يحتاج اعتماد المحامي.';
 
-    // Pack long inputs locally; avoid duplicate raw payloads and extra Gemini calls.
-    const draftingFactsContext = legalDossier;
-    const draftingPriorAnalysisContext = '';
-    const draftingVaultContext = '';
-    const draftingDefensesContext = '';
-    const draftingRequestsContext = '';
-    const draftingInstructionsContext = '';
+    // In direct execution mode, the deconstruction report is the decision record.
+    // The execution stage formats and drafts; it does not repeat that analysis.
+    const draftingFactsContext = directExecution ? facts : legalDossier;
+    const draftingPriorAnalysisContext = directExecution ? String(executionReport || '') : '';
+    const draftingVaultContext = directExecution ? String(vaultContext || '') : '';
+    const draftingDefensesContext = directExecution ? String(defenses || '') : '';
+    const draftingRequestsContext = directExecution ? String(requests || '') : '';
+    const draftingInstructionsContext = directExecution ? String(customInstructions || '') : '';
     const draftingAnalysisDeadline = Date.now() + 270000;
 
     const legalResearch = /(?:بحث\s+(?:قانوني|عن|في)|تحقق\s+(?:من|من صحة)|مصادر\s+(?:رسمية|موثوقة)|أحكام\s+(?:النقض|الإدارية العليا)|المحكمة\s+الإدارية\s+العليا|رقم\s+طعن|رقم\s+الطعن|مبدأ\s+قضائي|سابقة\s+قضائية|نص\s+المادة|المادة\s+رقم|قانون\s+رقم|آخر\s+تعديل|أحدث\s+تعديل)/i.test([facts, defenses, requests, customInstructions].filter(Boolean).join(' '));
 
-    const draftingOnlyInstruction = `[حدود مهمة الصياغة القانونية]
-هذه المهمة مخصصة لإنشاء نوع المستند القضائي المطلوب فقط. لا تنشئ تقرير تفنيد أو تقرير تحليل مستقل أو ملخصاً يحل محل المستند. استخدم التحليل السابق وأوجه الدفاع كمدخلات داخلية لتكوين المستند، ولا تُعد إخراجها في صورة تقرير منفصل.`;
+    const draftingOnlyInstruction = directExecution
+      ? `[تنفيذ مباشر لتقرير التفنيد — دون إعادة تحليل]
+هذه المهمة هي المرحلة التنفيذية التالية مباشرة لتقرير التفنيد. التقرير المنقول هو سجل القرار والتحليل المعتمد لهذه المرحلة، وقد حسم بالفعل فهم المستند والوقائع والدفوع ونوع المستند المطلوب والاستراتيجية. لا تُعد تشغيل تحليل للمستند الأصلي، ولا تُعد تصنيف نوعه أو اختيار نوع مستند بديل، ولا تُخرج تقريراً جديداً أو استراتيجية بديلة. نفّذ المستند المحدد حصراً مستعيناً بالوقائع والدفوع والطلبات والبيانات المنقولة. يجوز فقط التحقق من الاتساق الداخلي ومنع إدراج معلومة متعارضة أو غير مسندة؛ ولا تعِد التفكير من البداية أو توسع النطاق.`
+      : `[حدود مهمة الصياغة القانونية الحرة]
+هذه مهمة صياغة حرة مستقلة: حلل الوقائع والملف والمرحلة والغرض أولاً، وحدد النوع والطلبات الملائمة إذا لم يحددها المحامي، ثم أنشئ المستند المطلوب فقط. لا تنشئ تقرير تفنيد مستقلاً ولا ملخصاً يحل محل المستند.`;
 
     const legalReasoningProtocol = `[بروتوكول الاستدلال القانوني والتطبيق — إلزامي لكل دفع جوهري]
 لا تكتفِ بذكر القاعدة القانونية أو رقم المادة أو استخدام عبارات إنشائية مثل «استقر القانون» و«من المقرر» و«مما يتعين معه». لا يُعد الدفع مؤسساً قانوناً إلا إذا أوضحت في سياقه، بصورة مترابطة ومحددة:
@@ -473,6 +488,9 @@ export default async function handler(req: any, res: any) {
 [بيانات المهمة]
 ${workTypeInstruction}
 ${draftingOnlyInstruction}
+[وضع التنفيذ]: ${directExecution ? 'تنفيذ تقرير تفنيد سابق — لا تحليل جديد' : 'صياغة حرة تتضمن التحليل القانوني'}
+[نوع المستند الأصلي المقدم للفحص]: ${String(sourceDocumentType || '').trim() || 'غير محدد'}
+[الطلبات الإلزامية التي قررها المحامي — تحفظ كما هي]: ${String(mandatoryRequests || '').trim() || 'لم يحدد المحامي طلبات إلزامية'}
 المحكمة: ${courtType || 'المحكمة المختصة'} | الدائرة: ${circuit || ''}
 الموكل وصفته: ${clientName || 'غير محدد'} — ${clientRole || 'الصفة تحتاج تحديداً إذا لم تحسمها الوقائع'}
 الخصم: ${opponentName || 'غير محدد'} | رقم الدعوى: ${caseNumber || ''} | الجلسة: ${sessionDate || ''}
@@ -484,14 +502,18 @@ ${draftingFactsContext}
 ${draftingDefensesContext || 'لم تُدخل دفوع محددة.'}
 
 [طلبات المحامي — التزم بها دون إضافة أو حذف أو توسيع]
-${draftingRequestsContext || 'لم تُحدد طلبات صراحةً؛ لا تفترض تفويضاً مفتوحاً.'}
+${draftingRequestsContext || (directExecution ? 'راجع الطلبات المقترحة والمنقولة في تقرير التفنيد، ولا تنشئ طلباً غير مسنود.' : 'لم يحدد المحامي طلبات إلزامية؛ استخلص الطلبات القانونية الضرورية التي تسمح بها الوقائع والمرحلة، وميّز الطلب المقترح الذي يحتاج اعتماد المحامي.')}
 
 [تعليمات المحامي الإضافية]
 ${draftingInstructionsContext || 'لا توجد.'}
  
-${draftingPriorAnalysisContext ? `[تحليل سابق مرتبط بالقضية]
+${draftingPriorAnalysisContext ? (directExecution
+  ? `[تقرير التفنيد — مرجع التنفيذ الحاكم]
 ${draftingPriorAnalysisContext}
-طابقه مع الوقائع الحالية، ولا تنقل منه معلومة أو دفعاً أو طلباً دون التحقق من سنده، وقدّم البيانات الحالية عند التعارض.` : ''}
+هذا التقرير هو مصدر القرار الذي يجب تنفيذه. لا تعِد إنتاجه ولا تستبدل الاستراتيجية أو نوع المستند الذي حدده. حافظ على فصله بين الثابت والادعاء والاستنتاج وما يحتاج تحققاً.`
+  : `[تحليل سابق مرتبط بالقضية]
+${draftingPriorAnalysisContext}
+طابقه مع الوقائع الحالية، ولا تنقل منه معلومة أو دفعاً أو طلباً دون التحقق من سنده، وقدّم البيانات الحالية عند التعارض.`) : ''}
 
 ${draftingVaultContext ? `[مرجع الخزانة — أسلوب وبنية فقط]
 ${draftingVaultContext}
@@ -511,6 +533,7 @@ ${legalReasoningProtocol}
       legalReasoningProtocol,
       workTypeInstruction,
       draftingOnlyInstruction,
+      directExecution ? String(executionReport || '') : '',
       `المحكمة: ${courtType || ''}؛ الدائرة: ${circuit || ''}؛ الموكل: ${clientName || ''}؛ الصفة: ${clientRole || ''}؛ الخصم: ${opponentName || ''}؛ رقم الدعوى: ${caseNumber || ''}؛ الجلسة: ${sessionDate || ''}`,
       draftingFactsContext,
       'استكمل من آخر موضع في النص السابق. لا تكرر النص المكتمل، ولا تضف وقائع أو طلبات أو أسانيد غير واردة. إذا لم يتوفر نموذج أسلوبي، استخدم أسلوباً قانونياً مهنياً عاماً.'
