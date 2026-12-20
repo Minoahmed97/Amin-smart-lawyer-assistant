@@ -810,8 +810,12 @@ function htmlToTemplateText(html: string): string {
       return;
     }
     if (['p', 'div', 'h1', 'h2', 'h3', 'h4', 'blockquote', 'li'].includes(tag)) {
-      const value = Array.from(element.childNodes).map(inline).join('').trim();
-      if (value) blocks.push(/^h[1-4]$/.test(tag) ? '## ' + value : tag === 'li' ? '• ' + value : value);
+      const value = Array.from(element.childNodes).map(inline).join('').replace(/\r/g, '');
+      const trimmed = value.trim();
+      // Keep intentional empty paragraphs as real blank lines. They carry the
+      // spacing the lawyer placed between paragraphs and must survive DOCX export.
+      if (tag === 'p') blocks.push(trimmed ? value.replace(/^\s+|\s+$/g, '') : '');
+      else if (trimmed) blocks.push(/^h[1-4]$/.test(tag) ? '## ' + value.trim() : tag === 'li' ? '• ' + value.trim() : value.trim());
       return;
     }
     Array.from(element.children).forEach(visit);
