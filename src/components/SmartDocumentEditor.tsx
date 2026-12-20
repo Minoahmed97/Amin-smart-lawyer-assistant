@@ -253,7 +253,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
               ? 'memo'
               : 'other';
         const converted = await mammoth.convertToHtml({ arrayBuffer: await template.blob.arrayBuffer() });
-        const bodyHtml = stripTemplateOfficeHeader(sanitizeDocumentHtml(converted.value || ''));
+        const bodyHtml = sanitizeDocumentHtml(converted.value || '');
         if (!active) return;
         setTemplatePreview({
           kind,
@@ -263,7 +263,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
           bodyHtml,
         });
         try { localStorage.setItem(storageKey + '_template', selectedTemplateId); } catch {}
-        setNotice('تمت معاينة متن النموذج بعد استبعاد ترويسة المكتب المرجعي. يمكنك تعديل المعاينة ثم إدراجها في صفحة التحرير.');
+        setNotice('تم تحميل القالب الأصلي. ستظل ترويسته وهوامشه وجداوله وتصميمه محفوظة في ملف Word النهائي؛ النص الذي تكتبه هنا سيحل محل متن النموذج القديم فقط. المعاينة هنا تقريبية.');
       } catch (error: any) {
         if (active) {
           setTemplatePreview(null);
@@ -348,78 +348,11 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
 
   const handleFormatPainter = () => { if (formatPainterActive && formatPainterStyle) applyFormatPainter(); else copyFormatToPainter(); };
   const applyTemplatePreview = () => {
-    const editor = editorRef.current;
-    if (!templatePreview?.bodyHtml || !editor) return;
-
-    const currentDoc = new DOMParser().parseFromString(editor.innerHTML, 'text/html');
-    const userParagraphs = (currentDoc.body.innerText || currentDoc.body.textContent || '')
-      .replace(/\r/g, '')
-      .split(/\n+/)
-      .map((value) => value.trim())
-      .filter(Boolean);
-
-    const templateDoc = new DOMParser().parseFromString(templatePreview.bodyHtml, 'text/html');
-    const templateBlocks = Array.from(templateDoc.body.querySelectorAll('p, h1, h2, h3, h4, li')) as HTMLElement[];
-    const meaningfulTemplateBlocks = templateBlocks.filter((block) => (block.textContent || '').trim().length > 0);
-    if (!meaningfulTemplateBlocks.length) {
-      setNotice('القالب لا يحتوي على فقرات متن قابلة للاستبدال. اختر قالباً يحتوي على متن أو علامات مواضع واضحة.');
-      return;
-    }
-
-    // Rebuild the body using the template's original paragraph nodes. This keeps
-    // paragraph alignment, indentation, spacing, borders, table cells and inline
-    // layout while replacing only the old sample text with the user's text.
-    const output = templateDoc.createDocumentFragment();
-    const root = templateDoc.body;
-    const bodyNodes = Array.from(root.childNodes);
-    let paragraphIndex = 0;
-    let insertedUserText = 0;
-    const applyTextToBlock = (block: HTMLElement, value: string) => {
-      const donorRun = block.querySelector('span, strong, b, em, i') as HTMLElement | null;
-      const run = donorRun ? donorRun.cloneNode(false) as HTMLElement : templateDoc.createElement('span');
-      run.textContent = value;
-      block.replaceChildren(run);
-    };
-
-    const walk = (node: Node): Node => {
-      if (node.nodeType !== Node.ELEMENT_NODE) return node.cloneNode(true);
-      const element = node as HTMLElement;
-      if (/^(P|H1|H2|H3|H4|LI)$/.test(element.tagName)) {
-        const value = userParagraphs[paragraphIndex];
-        const clone = element.cloneNode(true) as HTMLElement;
-        if (value !== undefined) {
-          applyTextToBlock(clone, value);
-          paragraphIndex += 1;
-          insertedUserText += 1;
-        } else {
-          // Keep empty template paragraphs when they carry spacing/layout,
-          // but remove the original sample text.
-          applyTextToBlock(clone, '');
-        }
-        return clone;
-      }
-      const clone = element.cloneNode(false) as HTMLElement;
-      Array.from(element.childNodes).forEach((child) => clone.appendChild(walk(child)));
-      return clone;
-    };
-
-    bodyNodes.forEach((node) => output.appendChild(walk(node)));
-    if (userParagraphs.length > insertedUserText) {
-      const donor = meaningfulTemplateBlocks[meaningfulTemplateBlocks.length - 1];
-      for (const value of userParagraphs.slice(insertedUserText)) {
-        const extra = donor.cloneNode(true) as HTMLElement;
-        applyTextToBlock(extra, value);
-        output.appendChild(extra);
-      }
-    }
-
-    editor.replaceChildren(...Array.from(output.childNodes).map((node) => document.importNode(node, true)));
-    savedRangeRef.current = null;
-    setSelectedText('');
-    persistHtml();
-    setNotice(userParagraphs.length
-      ? 'تم إحلال نصك محل النص النموذجي مع الاحتفاظ ببنية القالب وتنسيق فقراته ومربعاته. تمت إضافة فقرات بنفس تنسيق آخر فقرة عند زيادة النص.'
-      : 'تم تحميل بنية القالب وتنسيق فقراته ومربعاته. اكتب نصك داخل المتن؛ لن يظهر النص النموذجي القديم.');
+    if (!templatePreview || !selectedTemplateId) return;
+    // Selecting a template must never replace the user's current document with
+    // the template's old sample text. The original DOCX is retained separately
+    // and its body is replaced only during Word export.
+    setNotice('تم اعتماد قالب «' + templatePreview.title + '». لم نغيّر نصك الحالي. عند تنزيل Word سيُستخدم ملف القالب الأصلي بكامل تصميمه، ويُستبدل متنه القديم بنصك الحالي فقط.');
   };
 
   const insertPageBreak = () => {
@@ -703,7 +636,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
             {wordTemplates.map((template) => <option key={template.id} value={template.id}>{template.title} — {template.workType}</option>)}
           </select>
           {isLoadingTemplate && <span className="text-xs text-amber-500">جارٍ تجهيز المعاينة...</span>}
-          {selectedTemplateId && templatePreview && <span className="w-full text-[11px] leading-5 text-emerald-600">القالب المختار: {templatePreview.title}. أُخفيت ترويسة النموذج الأصلي، وستظهر ترويسة الحساب الحالي.</span>}
+          {selectedTemplateId && templatePreview && <span className="w-full text-[11px] leading-5 text-emerald-600">القالب المختار: {templatePreview.title}. سيُحفظ تصميمه الأصلي وترويسته وهوامشه كما هي في ملف Word النهائي.</span>}
           {!wordTemplates.length && <div className="flex w-full flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500"><span>لا توجد قوالب Word محفوظة في خزينة هذا المتصفح بعد.</span>{onOpenVault && <button type="button" onClick={onOpenVault} className="rounded-lg border border-amber-500/50 px-3 py-1.5 font-bold text-amber-600">فتح خزينة القوالب</button>}</div>}
         </div>
         {templatePreview?.bodyHtml && (
@@ -711,14 +644,14 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <div className="text-sm font-black">معاينة القالب المختار: {templatePreview.title}</div>
-                <p className="mt-1 text-[11px] text-slate-500">هذه معاينة لمتن النموذج بعد استبعاد ترويسة المكتب المرجعي. يمكنك تعديلها هنا قبل إدراجها في المستند.</p>
+                <p className="mt-1 text-[11px] text-slate-500">معاينة تقريبية لمحتوى القالب. ملف Word النهائي سيستخدم ملف DOCX الأصلي نفسه، بما فيه الترويسة والهوامش والإطارات والجداول والرأس والتذييل.</p>
               </div>
-              <button type="button" onClick={applyTemplatePreview} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white">إدراج المتن في المحرر</button>
+              <button type="button" onClick={applyTemplatePreview} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white">اعتماد القالب للتصدير</button>
             </div>
             <div className="max-h-[440px] overflow-auto rounded-lg bg-[#e9edf2] p-3" dir="rtl">
               <div className="mx-auto min-h-[520px] w-full max-w-[794px] border border-slate-300 bg-white p-8 text-right text-black shadow-xl" style={{ fontFamily, fontSize, lineHeight: lineSpacing }}>
-                <div className="mb-5 border-b-2 border-dotted border-black pb-3 text-center text-sm font-bold">مكتب الأستاذ/ {officeName} — المحامي</div>
-                <div contentEditable suppressContentEditableWarning onBlur={(event) => setTemplatePreview((current) => current ? { ...current, bodyHtml: event.currentTarget.innerHTML } : current)} dangerouslySetInnerHTML={{ __html: templatePreview.bodyHtml }} className="min-h-[460px] outline-none"/>
+                
+                <div contentEditable={false} aria-label="معاينة تقريبية للقالب الأصلي" dangerouslySetInnerHTML={{ __html: templatePreview.bodyHtml }} className="min-h-[460px] outline-none"/>
               </div>
             </div>
           </section>
@@ -805,27 +738,6 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
               lang="ar"
               style={{ fontFamily, fontSize, color: '#000000', opacity: 1, visibility: 'visible', WebkitTextFillColor: '#000000', backgroundColor: '#ffffff', colorScheme: 'light', transform: `translateX(-50%) scale(${paperZoom})`, transformOrigin: 'top center', backgroundImage: showPageGuides ? 'repeating-linear-gradient(to bottom, #ffffff 0px, #ffffff 1121px, #94a3b8 1122px, #94a3b8 1124px, #e9edf2 1125px, #e9edf2 1143px)' : 'none', backgroundSize: '100% 1143px' }}
             >
-          {templatePreview && templatePreview.kind !== 'announcement' && (
-            <div contentEditable={false} className="relative mx-8 mt-6 flex min-h-[112px] items-center justify-center rounded-[28px] border-[3px] border-dotted border-black px-4 py-3">
-              <div className="min-w-0 whitespace-pre-wrap text-center text-[15px] font-bold leading-7">مكتب الأستاذ/ {officeName} — المحامي</div>
-              <div className="absolute left-1/2 top-2 -translate-x-1/2 text-center text-base font-semibold">{templatePreview.basmala}</div>
-            </div>
-          )}
-          {templatePreview?.kind === 'announcement' && (
-            <>
-              <div contentEditable={false} className="pt-7 text-center text-2xl font-semibold">{templatePreview.basmala}</div>
-              <aside className="absolute bottom-4 left-3 top-[70px] flex h-[856px] w-[188px] flex-col gap-3 overflow-hidden border-2 border-black bg-white p-2 text-center text-[13px] leading-6">
-                <div contentEditable={false} className="whitespace-pre-wrap border-b border-black pb-2 font-bold">مكتب الأستاذ/ {officeName} — المحامي</div>
-                <div className="font-bold">الموضوع</div>
-                <input aria-label="موضوع الهامش" value={sidebarSubject} onChange={(event) => { setSidebarSubject(event.target.value); try { localStorage.setItem(storageKey + '_sidebar_subject', event.target.value); } catch {} }} placeholder="موضوع الإعلان" className="w-full border-b border-slate-400 bg-transparent px-1 py-1 text-center text-xs outline-none"/>
-                <div className="font-bold">الجلسة</div>
-                <input aria-label="جلسة الهامش" value={sidebarSession} onChange={(event) => { setSidebarSession(event.target.value); try { localStorage.setItem(storageKey + '_sidebar_session', event.target.value); } catch {} }} placeholder="تاريخ الجلسة" className="w-full border-b border-slate-400 bg-transparent px-1 py-1 text-center text-xs outline-none"/>
-                <div className="font-bold">الصفة</div>
-                <input aria-label="صفة الموكل في الهامش" value={sidebarRole} onChange={(event) => { setSidebarRole(event.target.value); try { localStorage.setItem(storageKey + '_sidebar_role', event.target.value); } catch {} }} placeholder="الطالب / المعلن إليه" className="w-full border-b border-slate-400 bg-transparent px-1 py-1 text-center text-xs outline-none"/>
-                <div contentEditable={false} className="mt-auto pt-3 font-bold">المحامي</div>
-              </aside>
-            </>
-          )}
           <div
             ref={editorRef}
             contentEditable={!isApplying}
@@ -836,7 +748,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
             onMouseUp={captureSelection}
             onTouchEnd={captureSelection}
             onKeyUp={captureSelection}
-            className={`min-h-[1100px] text-right !text-black !opacity-100 [&_*]:!text-black [&_*]:!opacity-100 [&_*]:!visible [&_*]:![-webkit-text-fill-color:#000000] outline-none focus:outline-none ${templatePreview?.kind === 'announcement' ? "mr-3 mt-8 before:content-[''] before:float-left before:w-[205px] before:h-[856px]" : 'mt-4'}`}
+            className={`min-h-[1100px] text-right !text-black !opacity-100 [&_*]:!text-black [&_*]:!opacity-100 [&_*]:!visible [&_*]:![-webkit-text-fill-color:#000000] outline-none focus:outline-none ${'mt-4'}`}
             style={{ fontFamily, fontSize, lineHeight: lineSpacing, textIndent: `${firstLineIndentCm}cm`, padding: `${pageMarginCm}cm`, paddingInlineStart: `${paragraphStartCm}cm`, paddingInlineEnd: `${paragraphEndCm}cm`, color: '#000000', opacity: 1, visibility: 'visible', WebkitTextFillColor: '#000000', direction: 'rtl', unicodeBidi: 'plaintext', textAlign: 'right', whiteSpace: 'pre-wrap', backgroundColor: 'transparent', colorScheme: 'light' }}
           />
             </div>
