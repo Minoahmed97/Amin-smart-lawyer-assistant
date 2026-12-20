@@ -50,7 +50,8 @@ export async function requireActiveSession(req:any){
   const usernameMatches=storedUsername
     ? session.username.toLowerCase()===storedUsername
     : session.username.toLowerCase()===getLoginUsername();
-  if(!usernameMatches){const error:any=new Error('بيانات الجلسة لا تطابق حساب Neon الحالي. يرجى تسجيل الدخول من جديد.');error.statusCode=401;throw error;}
+  // Internal queue workers use a server-signed background-worker session. The HMAC and ownerId checks above authenticate it; do not compare its service identity to the human account username.
+  if(session.username!=='background-worker'&&!usernameMatches){const error:any=new Error('بيانات الجلسة لا تطابق حساب Neon الحالي. يرجى تسجيل الدخول من جديد.');error.statusCode=401;throw error;}
   return{session,user:{id:ownerId,username:storedUsername||session.username,display_name:process.env.APP_LOGIN_DISPLAY_NAME||storedUsername||session.username,role:'lawyer',account_status:'active'}};
 }
 export function createAdminSession(){if(!String(process.env.PLATFORM_ADMIN_PIN||'').trim())throw Object.assign(new Error('PLATFORM_ADMIN_PIN غير مضبوط على Vercel.'),{statusCode:503});return createSession('admin','admin',30*60*1000);}
