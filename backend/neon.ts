@@ -6,7 +6,7 @@ let sqlClient: NeonSql | null = null;
 let ownerIdPromise: Promise<string> | null = null;
 
 export function getNeonSql(): NeonSql {
-  const connectionString = String(process.env.DATABASE_URL || '').trim();
+  const connectionString = String(process.env.APP_DATABASE_URL || process.env.DATABASE_URL || '').trim();
   if (!connectionString) {
     const error: any = new Error('DATABASE_URL غير مضبوط على Vercel؛ تعذر الاتصال بقاعدة Neon.');
     error.statusCode = 503;
@@ -34,7 +34,7 @@ export async function getPrimaryOwnerId(): Promise<string> {
           `;
           const info = (diagnostic as any[])?.[0] || {};
           let connectionHost: string | null = null;
-          try { connectionHost = new URL(String(process.env.DATABASE_URL || '')).hostname || null; } catch {}
+          try { connectionHost = new URL(String(process.env.APP_DATABASE_URL || process.env.DATABASE_URL || '')).hostname || null; } catch {}
           console.error('[Neon connection diagnostic]', JSON.stringify({
             database: info.database_name || null,
             schema: info.schema_name || null,
