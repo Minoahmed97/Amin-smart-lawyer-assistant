@@ -1,13 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { LogIn, ShieldCheck } from 'lucide-react';
 import { getDeviceFingerprint } from '../utils/deviceFingerprint.ts';
-import { getSessionToken, clearSession, loginAccount, PlatformUser } from '../services/authService.ts';
+import { getSessionToken, clearSession, loginAccount, bootstrapAccountCredentials, PlatformUser } from '../services/authService.ts';
 
 interface Props { onAuthenticated: (user: PlatformUser) => void; }
 
 export const AuthGate: React.FC<Props> = ({ onAuthenticated }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [setupMode, setSetupMode] = useState(false);
+  const [adminPin, setAdminPin] = useState('');
+  const [success, setSuccess] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [checkingSession, setCheckingSession] = useState(() => !!getSessionToken());
@@ -66,11 +69,20 @@ export const AuthGate: React.FC<Props> = ({ onAuthenticated }) => {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setSuccess('');
     setLoading(true);
     try {
-      const device = await getDeviceFingerprint();
-      const user = await loginAccount(username, password, device);
-      onAuthenticated(user);
+      if (setupMode) {
+        await bootstrapAccountCredentials(adminPin, username, password);
+        setPassword('');
+        setAdminPin('');
+        setSetupMode(false);
+        setSuccess('تم إعداد بيانات الدخول في Neon. سجّل الدخول الآن بنفس اسم المستخدم وكلمة المرور اللذين أدخلتهما.');
+      } else {
+        const device = await getDeviceFingerprint();
+        const user = await loginAccount(username, password, device);
+        onAuthenticated(user);
+      }
     } catch (e: any) {
       setError(e?.message || 'تعذر تنفيذ العملية.');
     } finally {
@@ -99,17 +111,20 @@ export const AuthGate: React.FC<Props> = ({ onAuthenticated }) => {
             <ShieldCheck className="w-7 h-7" />
           </div>
           <h1 className="text-xl font-black text-amber-300">المستشار أمين</h1>
-          <p className="text-sm text-slate-300 mt-1">دخول موحد لحساب المحامي</p>
+          <p className="text-sm text-slate-300 mt-1">{setupMode ? "تهيئة بيانات الدخول الآمنة لمرة واحدة" : "دخول موحد لحساب المحامي"}</p>
         </div>
 
         <input value={username} onChange={e => setUsername(e.target.value)} placeholder="اسم المستخدم" autoComplete="off" name="personal-login-user" className="w-full bg-[#090d16] border border-slate-600 rounded-xl px-4 py-3 text-white outline-none focus:border-amber-400" />
         <input value={password} onChange={e => setPassword(e.target.value)} placeholder="كلمة المرور (8 أحرف على الأقل)" type="password" autoComplete="new-password" name="personal-login-password" className="w-full bg-[#090d16] border border-slate-600 rounded-xl px-4 py-3 text-white outline-none focus:border-amber-400" />
+        {setupMode && <input value={adminPin} onChange={e => setAdminPin(e.target.value)} placeholder="رمز إدارة المنصة للتأكيد" type="password" autoComplete="off" name="platform-bootstrap-pin" className="w-full bg-[#090d16] border border-amber-600/60 rounded-xl px-4 py-3 text-white outline-none focus:border-amber-400" />}
+        {success && <div className="text-sm text-emerald-200 bg-emerald-950/40 border border-emerald-500/40 rounded-xl p-3">{success}</div>}
+        <button type="button" onClick={() => { setSetupMode(!setupMode); setError(''); setSuccess(''); setAdminPin(''); }} className="w-full text-xs text-slate-300 underline underline-offset-4">{setupMode ? "العودة إلى تسجيل الدخول" : "إعداد بيانات الدخول في Neon لأول مرة"}</button>
 
         {(error || sessionCheckError) && <div className="text-sm text-rose-200 bg-rose-950/50 border border-rose-500/50 rounded-xl p-3">{error || sessionCheckError}</div>}
 
         <button disabled={loading} className="w-full py-3 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-50 font-black flex items-center justify-center gap-2">
           <LogIn className="w-5 h-5" />
-          {loading ? 'جارٍ التنفيذ...' : 'تسجيل الدخول'}
+          {loading ? 'جارٍ التنفيذ...' : setupMode ? 'حفظ بيانات الدخول في Neon' : 'تسجيل الدخول'}
         </button>
 
       </form>
