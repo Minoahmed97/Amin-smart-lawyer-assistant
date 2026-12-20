@@ -611,7 +611,7 @@ export async function resumeDraftCounterBrief(
 
 export async function resumeSavedAiTask(type: 'deconstruct' | 'reply' | 'qualify', jobId: string, onChunk?: (text: string) => void, userId?: string, onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void): Promise<string> {
   const payload = readTaskPayload(type, userId) || {};
-  const partial = readTaskPartial(type, userId, recoveryScopeKey);
+  const partial = readTaskPartial(type, userId);
   if (partial) payload._resumePartialText = partial;
   return requestSavedJob(type, payload, onChunk, userId, jobId, undefined, undefined, undefined, { onStage });
 }
