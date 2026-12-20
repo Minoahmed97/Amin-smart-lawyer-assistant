@@ -75,6 +75,14 @@ export async function loginAccount(username:string,password:string,_deviceFinger
       passwordMatches,
       usernameInputPresent:suppliedUsername.length>0,
       passwordInputPresent:suppliedPassword.length>0,
+      suppliedPasswordLength:suppliedPassword.length,
+      configuredPasswordLength:expectedPassword.length,
+      suppliedPasswordUtf8Bytes:Buffer.byteLength(suppliedPassword,'utf8'),
+      configuredPasswordUtf8Bytes:Buffer.byteLength(expectedPassword,'utf8'),
+      suppliedHasEdgeWhitespace:/^\\s|\\s$/.test(suppliedPassword),
+      configuredHasEdgeWhitespace:/^\\s|\\s$/.test(expectedPassword),
+      suppliedHasInvisibleOrControlChars:/[\\u0000-\\u001F\\u007F\\u00A0\\u200B-\\u200F\\u202A-\\u202E\\u2060\\uFEFF]/u.test(suppliedPassword),
+      configuredHasInvisibleOrControlChars:/[\\u0000-\\u001F\\u007F\\u00A0\\u200B-\\u200F\\u202A-\\u202E\\u2060\\uFEFF]/u.test(expectedPassword),
     }));
     throw Object.assign(new Error('اسم المستخدم أو كلمة المرور غير صحيح.'),{statusCode:401});
   }
