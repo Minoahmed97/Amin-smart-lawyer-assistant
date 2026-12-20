@@ -1101,14 +1101,8 @@ export default async function handler(req: any, res: any) {
           const existingRows = await existingRes.json();
           const existing = Array.isArray(existingRows) ? existingRows[0] : null;
           if (existing?.id) {
-            if (existing.status === 'queued') {
-              if (isPdfOcrPayload(taskType, payload)) {
-                scheduleBackground(dispatchQueuedJob(existing.id));
-              } else if (taskType !== 'ocr') {
-                if (requestBody?.deferQueue !== true) await enqueueDurableAiJob(existing.id);
-              } else if (requestBody?.deferQueue !== true) {
-                await send('amin-ai-jobs', { jobId: existing.id });
-              }
+            if (existing.status === 'queued' && requestBody?.deferQueue !== true) {
+              await enqueueDurableAiJob(existing.id);
             }
             return res.status(202).json({ jobId: existing.id, status: existing.status || 'queued' });
           }
@@ -1117,15 +1111,8 @@ export default async function handler(req: any, res: any) {
       }
 
       try {
-        if (taskType === 'ocr') {
-          // Keep the existing OCR dispatchers unchanged.
-          if (isPdfOcrPayload(taskType, payload)) {
-            scheduleBackground(dispatchQueuedJob(id));
-          } else if (requestBody?.deferQueue !== true) {
-            await send('amin-ai-jobs', { jobId: id });
-          }
-        } else if (requestBody?.deferQueue !== true) {
-          // Legal analysis and drafting use the durable queue consumer.
+        if (requestBody?.deferQueue !== true) {
+          // Every saved task, including image and PDF OCR, enters the same durable queue.
           await enqueueDurableAiJob(id);
         }
       } catch (queueError: any) {
@@ -1160,9 +1147,6 @@ export default async function handler(req: any, res: any) {
       let job = Array.isArray(rows) ? rows[0] : null;
       if (!job) return res.status(404).json({ error: 'لم يتم العثور على المهمة.' });
 
-      // PDF OCR keeps the original Mino-ocr dispatcher; image OCR uses Vercel Queues.
-      const isPdfJob = isPdfOcrPayload('ocr', toPayload(job.payload));
-
       const lastActivityAt = Date.parse(String(job.updated_at || job.created_at || ''));
 
       // A queued row can outlive a lost/undelivered queue message. Re-publish it
@@ -1180,14 +1164,9 @@ export default async function handler(req: any, res: any) {
         if (queuedAgain.ok) {
           const changedRows = await queuedAgain.json().catch(() => []);
           if (Array.isArray(changedRows) && changedRows.length) {
-            if (job.task_type === 'ocr') {
-              if (isPdfJob) scheduleBackground(dispatchQueuedJob(id));
-              else await send('amin-ai-jobs', { jobId: id });
-            } else {
-              await enqueueDurableAiJob(id).catch((error) => {
-                console.warn('Queued AI job redelivery deferred:', safeDiagnosticMessage((error as any)?.message || error));
-              });
-            }
+            await enqueueDurableAiJob(id).catch((error) => {
+              console.warn('Queued AI job redelivery deferred:', safeDiagnosticMessage((error as any)?.message || error));
+            });
           }
         }
       }
@@ -1206,12 +1185,7 @@ export default async function handler(req: any, res: any) {
           );
           const changedRows = requeued.ok ? await requeued.json() : [];
           if (Array.isArray(changedRows) && changedRows.length) {
-            if (job.task_type === 'ocr') {
-              if (isPdfJob) scheduleBackground(dispatchQueuedJob(id));
-              else await send('amin-ai-jobs', { jobId: id });
-            } else {
-              await enqueueDurableAiJob(id);
-            }
+            await enqueueDurableAiJob(id);
           }
           const refreshed = await neonJobStore(jobPath);
           const refreshedRows = await refreshed.json();
