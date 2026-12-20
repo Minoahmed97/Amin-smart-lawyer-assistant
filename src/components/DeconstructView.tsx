@@ -751,7 +751,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
 
             {analysisResult && (
               <AppliedRulesAuditBadge
-                workType="تفنيد مذكرة الخصم والرد عليها"
+                workType="فحص المستند وتفنيده والرد عليه"
                 courtType={courtType}
                 customInstructions="تفكيك ادعاءات الخصم والرد وفق الأصول القضائية"
               />
