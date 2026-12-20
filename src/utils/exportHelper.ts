@@ -270,6 +270,7 @@ function createTemplatePageBreak(xmlDoc: XMLDocument, ns: string): Element {
   paragraph.appendChild(run);
   return paragraph;
 }
+const serializedMarkerKinds = () => ['TITLE','RECIPIENT','PARTY','SEPARATOR','CASE_META','GREET','DATE','HEADING','BODY','LIST','REQUEST','CLOSING','SIGNATURE','INTRO'];
 function replaceDocxBodyXml(documentXml: string, content: string, templateId: string, options: LegalWordExportOptions): string {
   const parser = new DOMParser();
   const xmlDoc = parser.parseFromString(documentXml, 'application/xml');
@@ -346,6 +347,10 @@ function replaceDocxBodyXml(documentXml: string, content: string, templateId: st
       if (text === '[[AMIN_BODY_START]]' || /^\[\[AMIN_STYLE_[A-Z_]+\]\]$/.test(text)) paragraph.remove();
     });
   }
+  // Remove leftover template tokens even when Word split a marker across several runs.
+  const markerParagraphs = Array.from(xmlDoc.getElementsByTagNameNS(ns, 'p'));
+  const markerTokens = ['[[AMIN_BODY_START]]', '[[AMIN_BODY_END]]', ...serializedMarkerKinds().map((kind) => '[[AMIN_STYLE_' + kind + ']]'), '[[AMIN_SIDEBAR_SUBJECT]]', '[[AMIN_SIDEBAR_SESSION]]', '[[AMIN_SIDEBAR_ROLE]]'];
+  markerParagraphs.forEach((paragraph) => markerTokens.forEach((token) => replaceTokenInParagraph(paragraph, token, '', ns)));
   const serialized = new XMLSerializer().serializeToString(xmlDoc);
   if (!serialized || !serialized.includes('document')) throw new Error('تعذر إعادة إنشاء محتوى مستند وورد.');
   if (/\[\[AMIN_(BODY_START|BODY_END|STYLE_|SIDEBAR_)/.test(serialized)) throw new Error('تعذر استبدال جميع علامات بناء قالب وورد.');
