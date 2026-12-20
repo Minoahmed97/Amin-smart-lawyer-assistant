@@ -77,6 +77,7 @@ export async function loginAccount(username:string,password:string,_deviceFinger
       passwordInputPresent:suppliedPassword.length>0,
       suppliedPasswordLength:suppliedPassword.length,
       configuredPasswordLength:expectedPassword.length,
+      configuredPasswordLooksLikeHex32:/^[a-f0-9]{32}$/i.test(expectedPassword),
       suppliedPasswordUtf8Bytes:Buffer.byteLength(suppliedPassword,'utf8'),
       configuredPasswordUtf8Bytes:Buffer.byteLength(expectedPassword,'utf8'),
       suppliedHasEdgeWhitespace:/^\s|\s$/.test(suppliedPassword),
