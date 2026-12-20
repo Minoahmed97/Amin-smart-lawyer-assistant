@@ -533,7 +533,10 @@ async function prepareDocxTemplateBlob(templateBlob: Blob, officeName?: string):
   });
 
   const endMarker = cloneTemplateMarker(anchor, '[[AMIN_BODY_END]]', xmlDoc, ns);
-  anchorParent.insertBefore(endMarker, anchor.nextSibling);
+  // The end marker must follow every original sample paragraph in this body cell;
+  // otherwise only the first old paragraph is removed and the template text leaks
+  // into the exported document after the user's new content.
+  anchorParent.appendChild(endMarker);
   zip.file('word/document.xml', new XMLSerializer().serializeToString(xmlDoc));
   return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
 }
