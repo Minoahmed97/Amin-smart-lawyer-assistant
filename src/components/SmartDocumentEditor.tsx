@@ -341,7 +341,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
     // editor text untouched; the old sample text is replaced in the DOCX body.
     setApprovedTemplateId(selectedTemplateId);
     try { localStorage.setItem(storageKey + '_template_approved', selectedTemplateId); } catch {}
-    setNotice('تم اعتماد قالب «' + templatePreview.title + » للتصدير. سيبقى نصك الحالي كما هو في المحرر، وعند تنزيل Word سيحل محله داخل القالب الأصلي مع الحفاظ على الترويسة والهوامش والإطارات والجداول.');
+    setNotice('تم اعتماد قالب «' + templatePreview.title + '» للتصدير. سيبقى نصك الحالي كما هو في المحرر، وعند تنزيل Word سيحل محله داخل القالب الأصلي مع الحفاظ على الترويسة والهوامش والإطارات والجداول.');
   };
 
   const insertPageBreak = () => {
