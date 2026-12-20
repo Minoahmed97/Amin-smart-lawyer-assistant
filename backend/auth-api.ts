@@ -4,6 +4,7 @@ import {
   consumeOperation,
   listAccounts,
   loginAdmin,
+  bootstrapAccountCredentials,
 } from './auth.ts';
 import { rateLimit, limitBodyString } from './security.ts';
 
@@ -19,6 +20,9 @@ export default async function handler(req: any, res: any) {
     if (typeof body?.username === 'string') limitBodyString(body.username, 64, 'اسم المستخدم');
     if (typeof body?.password === 'string') limitBodyString(body.password, 256, 'كلمة المرور');
     if (typeof body?.pin === 'string') limitBodyString(body.pin, 128, 'رمز الإدارة');
+    if (req.method === 'POST' && route === 'bootstrap-login') {
+      return res.json(await bootstrapAccountCredentials(body?.pin || '', body?.username || '', body?.password || '', req));
+    }
     if (req.method === 'POST' && route === 'admin-login') {
       return res.json(await loginAdmin(body?.pin || '', req));
     }
