@@ -100,6 +100,8 @@ export function splitDeconstructionTransferOutput(raw: string): DeconstructionTr
     'AMIN_TRANSFER_FACTS',
     'AMIN_TRANSFER_DEFENSES',
     'AMIN_TRANSFER_DOCUMENT_TYPE',
+    'AMIN_TRANSFER_SOURCE_DOCUMENT_TYPE',
+    'AMIN_TRANSFER_REQUESTS',
   ];
   const values: Record<string, string> = {};
   let report = source;
@@ -126,5 +128,7 @@ export function splitDeconstructionTransferOutput(raw: string): DeconstructionTr
     facts: values.AMIN_TRANSFER_FACTS || '',
     defenses: values.AMIN_TRANSFER_DEFENSES || '',
     documentType: values.AMIN_TRANSFER_DOCUMENT_TYPE || '',
+    sourceDocumentType: values.AMIN_TRANSFER_SOURCE_DOCUMENT_TYPE || '',
+    requests: values.AMIN_TRANSFER_REQUESTS || '',
   };
 }
