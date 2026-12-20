@@ -435,7 +435,10 @@ async function prepareDocxTemplateBlob(templateBlob: Blob): Promise<Blob> {
     element.nodeType === Node.ELEMENT_NODE &&
     (element as Element).localName === 'p' &&
     getText(element as Element) &&
-    !/^\[\[AMIN_(BODY|STYLE)_/.test(getText(element as Element))
+    !/^\[\[AMIN_(BODY|STYLE)_/.test(getText(element as Element)) &&
+    !(element as Element).getElementsByTagNameNS(ns, 'drawing').length &&
+    !(element as Element).getElementsByTagNameNS(ns, 'pict').length &&
+    !(element as Element).getElementsByTagNameNS(ns, 'txbxContent').length
   );
   const styleSources: Record<string, Element> = {};
   for (const paragraph of candidates) {
@@ -467,10 +470,19 @@ async function prepareDocxTemplateBlob(templateBlob: Blob): Promise<Blob> {
   });
 
   const endMarker = cloneTemplateMarker(anchor, '[[AMIN_BODY_END]]', xmlDoc, ns);
-  // The end marker must follow every original sample paragraph in this body cell;
-  // otherwise only the first old paragraph is removed and the template text leaks
-  // into the exported document after the user's new content.
-  anchorParent.appendChild(endMarker);
+  // Stop before floating Word drawings/text boxes and trailing layout objects.
+  // In real judicial templates these objects hold the office letterhead and the
+  // side annotation column; deleting them would destroy the template design.
+  const trailingLayoutNode = Array.from(anchorParent.childNodes).slice(anchorIndex + 1).find((node) => {
+    if (node.nodeType !== Node.ELEMENT_NODE) return false;
+    const element = node as Element;
+    return element.localName === 'tbl' ||
+      element.getElementsByTagNameNS(ns, 'drawing').length > 0 ||
+      element.getElementsByTagNameNS(ns, 'pict').length > 0 ||
+      element.getElementsByTagNameNS(ns, 'txbxContent').length > 0;
+  });
+  if (trailingLayoutNode) anchorParent.insertBefore(endMarker, trailingLayoutNode);
+  else anchorParent.appendChild(endMarker);
   zip.file('word/document.xml', new XMLSerializer().serializeToString(xmlDoc));
   return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
 }
