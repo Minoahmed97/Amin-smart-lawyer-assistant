@@ -412,7 +412,17 @@ function toPayload(value: unknown): Record<string, string> {
   );
 }
 
-function startClaimedJob(job: any) {
+async function createBackgroundWorkerToken(userId: string): Promise<string> {
+  const sql = getNeonSql();
+  const rows = await sql`SELECT username FROM public.app_login_credentials WHERE owner_id=${userId} AND is_enabled=true LIMIT 1`;
+  const username = String((rows as any[])[0]?.username || '').trim().toLowerCase();
+  if (!username) {
+    throw Object.assign(new Error('تعذر التحقق من حساب العامل الخلفي في Neon.'), { statusCode: 401 });
+  }
+  return createSession(userId, username, 10 * 60 * 1000);
+}
+
+async function startClaimedJob(job: any): Promise<void> {
   const userId = String(job?.user_id || '');
   const jobId = String(job?.id || '');
   const storedTaskType = String(job?.task_type || '');
@@ -429,7 +439,7 @@ function startClaimedJob(job: any) {
     void patchJob(jobId, userId, { status: 'failed', error: 'بيانات المهمة المحفوظة غير صالحة.', payload: {} }).catch(() => undefined);
     return;
   }
-  const token = createSession(userId, 'background-worker', 10 * 60 * 1000);
+  const token = await createBackgroundWorkerToken(userId);
   const workerReq = {
     method: 'POST',
     headers: {
@@ -484,7 +494,7 @@ export async function runDurableQueuedJob(jobId: string): Promise<void> {
     await patchJob(jobId, userId, { status: 'failed', error: 'بيانات المهمة المحفوظة غير صالحة.', payload: {} });
     return;
   }
-  const token = createSession(userId, 'background-worker', 10 * 60 * 1000);
+  const token = await createBackgroundWorkerToken(userId);
   const workerReq = {
     method: 'POST',
     headers: {
@@ -540,7 +550,7 @@ async function dispatchQueuedJob(jobId: string) {
 
   try {
     const claimed = await claimQueuedJob(jobId);
-    if (claimed) startClaimedJob(claimed);
+    if (claimed) await startClaimedJob(claimed);
   } catch (error: any) {
     console.error('Queue dispatch failed:', safeDiagnosticMessage(error?.message));
   }
@@ -570,7 +580,7 @@ async function handleWorkerRequest(req: any, res: any) {
       const latest = await loadQueueJob(jobId);
       return res.status(200).json({ jobId, status: latest?.status || 'queued', alreadyClaimed: true });
     }
-    startClaimedJob(claimed);
+    await startClaimedJob(claimed);
     return res.status(200).json({ jobId, status: 'running' });
   } catch (error: any) {
     return res.status(503).json({ error: 'تعذر بدء عامل معالجة المهمة.' });
