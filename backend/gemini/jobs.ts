@@ -121,6 +121,52 @@ async function sendCompletionPush(userId: string, jobId: string, taskType: strin
   }
 }
 
+/** Send an admin announcement through the same verified Web Push subscriptions. */
+export async function sendAnnouncementPush(title: string, body: string, actionUrl = '/') {
+  try {
+    if (!configureWebPush()) {
+      console.warn('[announcement-push] VAPID settings are incomplete or invalid; no notification was sent.');
+      return;
+    }
+    const response = await neonJobStore(\`\${PUSH_TABLE}?select=id,endpoint,subscription\`);
+    if (!response.ok) {
+      console.warn('[announcement-push] Subscription lookup failed.', { httpStatus: response.status });
+      return;
+    }
+    const subscriptions = await response.json();
+    if (!Array.isArray(subscriptions) || subscriptions.length === 0) {
+      console.info('[announcement-push] No active device subscriptions for this account.');
+      return;
+    }
+    const safeUrl = typeof actionUrl === 'string' && actionUrl.startsWith('/') && !actionUrl.startsWith('//')
+      ? actionUrl
+      : '/';
+    await Promise.all(subscriptions.map(async (row: any) => {
+      try {
+        await webpush.sendNotification(row.subscription, JSON.stringify({
+          title: String(title || 'إعلان من إدارة المنصة').slice(0, 120),
+          body: String(body || '').slice(0, 500),
+          tag: \`amin-announcement-\${Date.now()}\`,
+          url: safeUrl,
+        }), { TTL: 60 * 60 * 24 });
+        console.info('[announcement-push] Notification delivered.', { subscriptionId: row.id });
+      } catch (error: any) {
+        const statusCode = Number(error?.statusCode || error?.status || 0);
+        console.warn('[announcement-push] Delivery failed.', {
+          subscriptionId: row.id,
+          httpStatus: statusCode,
+          error: safeDiagnosticMessage(error?.message || error),
+        });
+        if (statusCode === 404 || statusCode === 410) {
+          await neonJobStore(\`\${PUSH_TABLE}?id=eq.\${encodeURIComponent(row.id)}\`, { method: 'DELETE' }).catch(() => undefined);
+        }
+      }
+    }));
+  } catch (error: any) {
+    console.warn('[announcement-push] Notification processing failed.', safeDiagnosticMessage(error?.message || error));
+  }
+}
+
 function safePayload(input: any, taskType: string) {
   if (!TASK_HANDLERS[taskType]) {
     const error: any = new Error('نوع مهمة الذكاء الاصطناعي غير صالح.');
@@ -591,7 +637,7 @@ async function retryTransientOcrJob(jobId: string, userId: string, payload: Reco
   const message = String((error as any)?.message || error || '');
   const status = Number((error as any)?.statusCode || (error as any)?.status || (message.match(/"code"\s*:\s*(\d{3})/) || [])[1] || 0);
   const retryable = [408, 429, 500, 502, 503, 504].includes(status) ||
-    /deadline.?exceeded|deadline expired|timed?\s*out|temporarily unavailable|network|fetch failed|econnreset|socket hang up/i.test(message);
+    /deadline.?exceeded|deadline expired|timed?\s*out|temporarily unavailable|network|fetch failed|econnreset|socket hang up|operation was aborted|aborterror|\baborted\b/i.test(message);
   const attempts = Math.max(0, Number(payload._ocrRetryCount || 0));
   if (!retryable || attempts >= 2) return false;
 
