@@ -171,6 +171,10 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
   const [showPageGuides, setShowPageGuides] = useState(true);
   const [pageMarginCm, setPageMarginCm] = useState(2.5);
   const [firstLineIndentCm, setFirstLineIndentCm] = useState(0);
+  const [paragraphStartCm, setParagraphStartCm] = useState(0);
+  const [paragraphEndCm, setParagraphEndCm] = useState(0);
+  const [formatPainterStyle, setFormatPainterStyle] = useState<React.CSSProperties | null>(null);
+  const [formatPainterActive, setFormatPainterActive] = useState(false);
   const [lineSpacing, setLineSpacing] = useState('2');
   const [pageCount, setPageCount] = useState(1);
 
@@ -286,6 +290,43 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
     persistHtml();
   };
 
+  const selectDocumentText = () => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    editor.focus();
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    savedRangeRef.current = range.cloneRange();
+    setSelectedText(selection?.toString().trim() || '');
+  };
+
+  const copyFormatToPainter = () => {
+    const editor = editorRef.current;
+    const range = savedRangeRef.current;
+    if (!editor || !range || !editor.contains(range.commonAncestorContainer)) { setNotice('حدد نصاً منسقاً أولاً ثم اضغط فرشاة التنسيق.'); return; }
+    const node = range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer as Element : range.startContainer.parentElement;
+    const source = node?.closest('span, p, div, h1, h2, h3, li') as HTMLElement | null;
+    if (!source || !editor.contains(source)) return;
+    const computed = window.getComputedStyle(source);
+    setFormatPainterStyle({ fontFamily: computed.fontFamily, fontSize: computed.fontSize, fontWeight: computed.fontWeight, fontStyle: computed.fontStyle, color: computed.color, backgroundColor: computed.backgroundColor, textDecoration: computed.textDecoration, textAlign: computed.textAlign, lineHeight: computed.lineHeight });
+    setFormatPainterActive(true);
+    setNotice('تم نسخ التنسيق. حدد النص الآخر ثم اضغط فرشاة التنسيق.');
+  };
+
+  const applyFormatPainter = () => {
+    const editor = editorRef.current; const range = savedRangeRef.current;
+    if (!editor || !range || !formatPainterStyle || !editor.contains(range.commonAncestorContainer) || range.collapsed) { setNotice('حدد النص المراد تنسيقه أولاً.'); return; }
+    const selection = window.getSelection(); if (!selection) return;
+    editor.focus(); selection.removeAllRanges(); selection.addRange(range);
+    const wrapper = document.createElement('span'); Object.assign(wrapper.style, formatPainterStyle);
+    try { const contents = range.extractContents(); wrapper.appendChild(contents); range.insertNode(wrapper); const next = document.createRange(); next.selectNodeContents(wrapper); selection.removeAllRanges(); selection.addRange(next); savedRangeRef.current = next.cloneRange(); persistHtml(); setFormatPainterActive(false); setNotice('تم تطبيق التنسيق على النص المحدد.'); }
+    catch { setNotice('تعذر تطبيق التنسيق على هذا التحديد. حاول تحديد النص مرة أخرى.'); }
+  };
+
+  const handleFormatPainter = () => { if (formatPainterActive && formatPainterStyle) applyFormatPainter(); else copyFormatToPainter(); };
   const applyTemplatePreview = () => {
     if (!templatePreview?.bodyHtml || !editorRef.current) return;
     editorRef.current.innerHTML = resultHtml(templatePreview.bodyHtml);
@@ -582,6 +623,11 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
             </div>
           </section>
         )}
+        <div className={`mt-3 flex flex-wrap items-center gap-2 rounded-xl border p-2 ${theme === 'warm-light' ? 'border-amber-300 bg-amber-50' : 'border-amber-700 bg-slate-900'}`}>
+          <button type="button" title="فرشاة التنسيق" onMouseDown={(event) => event.preventDefault()} onClick={handleFormatPainter} className={`rounded-lg border px-3 py-2 text-xs font-black ${formatPainterActive ? 'border-amber-500 bg-amber-200 text-amber-950' : 'border-amber-500 bg-white text-amber-900'}`}>🖌 فرشاة التنسيق</button>
+          <button type="button" title="تحديد محتوى المستند فقط دون الصفحة والهوامش" onClick={selectDocumentText} className="rounded-lg border border-slate-400 bg-white px-3 py-2 text-xs font-bold text-slate-900">تحديد محتوى المستند</button>
+          <span className="text-[11px] text-slate-600">{formatPainterActive ? 'الفرشاة جاهزة — حدد النص الهدف واضغط الفرشاة' : 'فرشاة التنسيق خارج القوائم'}</span>
+        </div>
         <div className={`mt-4 flex flex-wrap items-center gap-2 rounded-xl border p-2 ${theme === 'warm-light' ? 'border-slate-300 bg-slate-100' : 'border-slate-600 bg-slate-800'}`}>
           <button type="button" title="عريض" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('bold')} className={`rounded-md border p-2 ${theme === 'warm-light' ? 'border-slate-300 bg-white text-slate-900 hover:bg-slate-200' : 'border-slate-500 bg-slate-900 text-slate-100 hover:bg-slate-700'}`}><Bold size={16}/></button>
           <button type="button" title="مائل" onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat('italic')} className="rounded-md border bg-white p-2 text-slate-800"><Italic size={16}/></button>
@@ -645,7 +691,13 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
           </div>
         </div>
         <div ref={paperWorkspaceRef} className="-mx-4 w-[calc(100%+2rem)] overflow-x-hidden overflow-y-auto rounded-b-xl border-x border-b border-slate-300 bg-[#e9edf2] p-0 sm:mx-0 sm:w-full sm:p-2" style={{ touchAction: 'pan-y', colorScheme: 'light' }}>
-          {showRuler && <div className="relative mx-auto mb-2 h-8" style={{ width: '100%', maxWidth: '794px', transform: `scale(${paperZoom})`, transformOrigin: 'top center', marginBottom: `${8 * paperZoom}px` }}><div className="absolute inset-x-0 bottom-0 h-5 border-b border-slate-500 bg-slate-100" dir="ltr">{Array.from({ length: 21 }, (_, index) => <div key={index} className="absolute bottom-0 h-full border-l border-slate-400" style={{ left: `${index * 5}%` }}><span className="absolute -top-0.5 left-1 text-[8px] text-slate-600">{index}</span></div>)}</div></div>}
+          {showRuler && <div className="relative mx-auto mb-2 h-10 select-none" style={{ width: '100%', maxWidth: '794px', transform: `scale(${paperZoom})`, transformOrigin: 'top center', marginBottom: `${8 * paperZoom}px` }}>
+  <div className="absolute inset-x-0 bottom-1 h-6 border border-slate-400 bg-slate-100" dir="ltr">
+    {Array.from({ length: 21 }, (_, index) => <div key={index} className="absolute bottom-0 h-full border-l border-slate-400" style={{ left: `${index * 5}%` }}><span className="absolute -top-0.5 left-1 text-[8px] text-slate-600">{index}</span></div>)}
+    <input aria-label="بداية السطر والمسافة البادئة" title="اضبط بداية الفقرة" type="range" min="0" max="5" step="0.1" value={paragraphStartCm} onChange={(event) => setParagraphStartCm(Number(event.target.value))} className="absolute right-2 top-0 h-2 w-28 accent-sky-700" />
+    <input aria-label="نهاية السطر والمسافة اليمنى" title="اضبط نهاية السطر" type="range" min="0" max="5" step="0.1" value={paragraphEndCm} onChange={(event) => setParagraphEndCm(Number(event.target.value))} className="absolute left-2 top-0 h-2 w-28 accent-emerald-700" />
+  </div>
+</div>}
           <div style={{ width: '100%', height: `${Math.max(1123, pageCount * 1143) * paperZoom}px`, position: 'relative', overflow: 'visible' }}>
             <div
               className="absolute left-1/2 top-0 min-h-[1123px] w-[794px] overflow-visible border border-slate-400 bg-white text-right text-slate-950 shadow-2xl"
@@ -684,7 +736,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
             onMouseUp={captureSelection}
             onKeyUp={captureSelection}
             className={`min-h-[1100px] text-right !text-black !opacity-100 [&_*]:!text-black [&_*]:!opacity-100 [&_*]:!visible [&_*]:![-webkit-text-fill-color:#000000] outline-none focus:outline-none ${templatePreview?.kind === 'announcement' ? 'ml-[205px] mr-3 mt-8' : 'mt-4'}`}
-            style={{ fontFamily, fontSize, lineHeight: lineSpacing, textIndent: `${firstLineIndentCm}cm`, padding: `${pageMarginCm}cm`, color: '#000000', opacity: 1, visibility: 'visible', WebkitTextFillColor: '#000000', direction: 'rtl', unicodeBidi: 'plaintext', textAlign: 'right', whiteSpace: 'pre-wrap', backgroundColor: 'transparent', colorScheme: 'light' }}
+            style={{ fontFamily, fontSize, lineHeight: lineSpacing, textIndent: `${firstLineIndentCm}cm`, padding: `${pageMarginCm}cm`, paddingInlineStart: `${paragraphStartCm}cm`, paddingInlineEnd: `${paragraphEndCm}cm`, color: '#000000', opacity: 1, visibility: 'visible', WebkitTextFillColor: '#000000', direction: 'rtl', unicodeBidi: 'plaintext', textAlign: 'right', whiteSpace: 'pre-wrap', backgroundColor: 'transparent', colorScheme: 'light' }}
           />
             </div>
           </div>
