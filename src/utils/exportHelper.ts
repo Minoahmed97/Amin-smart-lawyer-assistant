@@ -325,20 +325,21 @@ function replaceDocxBodyXml(documentXml: string, content: string, templateId: st
   const allParagraphs = Array.from(xmlDoc.getElementsByTagNameNS(ns, 'p'));
   Object.entries(sidebarValues).forEach(([token, value]) => allParagraphs.forEach((paragraph) => replaceTokenInParagraph(paragraph, token, value, ns)));
   const endAnchor = paragraphs.find((paragraph) => getText(paragraph) === '[[AMIN_BODY_END]]' && paragraph.parentNode === parentNode);
-  if (endAnchor) {
-    const siblings = Array.from(parentNode.childNodes);
-    const startIndex = siblings.indexOf(anchor);
-    const endIndex = siblings.indexOf(endAnchor);
-    if (startIndex < 0 || endIndex <= startIndex) throw new Error('موضع نهاية المتن غير صالح في القالب.');
-    siblings.slice(startIndex, endIndex + 1).forEach((node) => {
-      if (node.parentNode === parentNode) parentNode.removeChild(node);
-    });
-  } else {
-    localParagraphs.forEach((paragraph) => {
-      const text = getText(paragraph);
-      if (text === '[[AMIN_BODY_START]]' || /^\[\[AMIN_STYLE_[A-Z_]+\]\]$/.test(text)) paragraph.remove();
-    });
-  }
+  if (!endAnchor) throw new Error('القالب لا يحتوي على علامة نهاية موثوقة للمتن؛ أوقفنا التصدير حتى لا يبقى النص القديم بعد النص الجديد.');
+  const startMarker = localParagraphs.find((paragraph) => getText(paragraph) === '[[AMIN_BODY_START]]');
+  if (!startMarker) throw new Error('علامة بداية متن القالب غير موجودة.');
+  // Remove only the marked body range and the hidden style donors. The surrounding
+  // table/cells and all header/footer/page-layout parts remain byte-for-byte intact.
+  [startMarker, ...localParagraphs.filter((paragraph) => /^\[\[AMIN_STYLE_[A-Z_]+\]\]$/.test(getText(paragraph)))].forEach((paragraph) => {
+    if (paragraph.parentNode === parentNode) paragraph.remove();
+  });
+  const siblings = Array.from(parentNode.childNodes);
+  const startIndex = siblings.indexOf(anchor);
+  const endIndex = siblings.indexOf(endAnchor);
+  if (startIndex < 0 || endIndex <= startIndex) throw new Error('موضع نهاية المتن غير صالح في القالب.');
+  siblings.slice(startIndex, endIndex + 1).forEach((node) => {
+    if (node.parentNode === parentNode) parentNode.removeChild(node);
+  });
   // Remove leftover template tokens even when Word split a marker across several runs.
   const markerParagraphs = Array.from(xmlDoc.getElementsByTagNameNS(ns, 'p'));
   const markerTokens = ['[[AMIN_BODY_START]]', '[[AMIN_BODY_END]]', ...serializedMarkerKinds().map((kind) => '[[AMIN_STYLE_' + kind + ']]'), '[[AMIN_SIDEBAR_SUBJECT]]', '[[AMIN_SIDEBAR_SESSION]]', '[[AMIN_SIDEBAR_ROLE]]'];
@@ -379,26 +380,12 @@ function cloneTemplateMarker(source: Element, marker: string, xmlDoc: XMLDocumen
   setTemplateMarkerText(paragraph, marker, xmlDoc, ns);
   return paragraph;
 }
-async function prepareDocxTemplateBlob(templateBlob: Blob, officeName?: string): Promise<Blob> {
+async function prepareDocxTemplateBlob(templateBlob: Blob): Promise<Blob> {
+  // Keep the uploaded DOCX package intact. Its header/footer, logos, page borders,
+  // section geometry, tables, sidebars, relationships and margins belong to the
+  // lawyer's chosen template and must never be replaced with account defaults.
   const zip = await JSZip.loadAsync(templateBlob);
   const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-  const donorHeaderPattern = /(?:مكتب\s+(?:الأستاذ|الاستاذ|المحامي)|اسم\s+المكتب|عنوان\s+المكتب|هاتف|تليفون|موبايل|فاكس|البريد\s+الالكتروني|www\.|https?:\/\/|01[0125]\d{8})/i;
-  const currentOffice = String(officeName || 'المحامي').replace(/[\r\n]+/g, ' ').trim();
-  const currentOfficeLine = 'مكتب الأستاذ/ ' + currentOffice + ' — المحامي';
-
-  // Clear donor office details and logo paragraphs from separate header/footer parts.
-  for (const path of Object.keys(zip.files).filter((name) => /^word\/(?:header|footer)\d+\.xml$/i.test(name))) {
-    const entry = zip.file(path);
-    if (!entry) continue;
-    const part = new DOMParser().parseFromString(await entry.async('text'), 'application/xml');
-    if (part.getElementsByTagName('parsererror').length) continue;
-    Array.from(part.getElementsByTagNameNS(ns, 'p')).forEach((paragraph) => {
-      const text = Array.from(paragraph.getElementsByTagNameNS(ns, 't')).map((node) => node.textContent || '').join(' ').trim();
-      const hasLogo = paragraph.getElementsByTagNameNS(ns, 'drawing').length > 0 || paragraph.getElementsByTagNameNS(ns, 'pict').length > 0;
-      if ((donorHeaderPattern.test(text) && text !== currentOfficeLine) || hasLogo) paragraph.parentNode?.removeChild(paragraph);
-    });
-    zip.file(path, new XMLSerializer().serializeToString(part));
-  }
 
   const entry = zip.file('word/document.xml');
   if (!entry) throw new Error('ملف Word المختار لا يحتوي على مستند DOCX صالح.');
@@ -433,60 +420,7 @@ async function prepareDocxTemplateBlob(templateBlob: Blob, officeName?: string):
     if (!anchor) throw new Error('لم أستطع تحديد بداية المتن في هذا القالب بأمان. اختر قالبًا يحتوي على متن واضح.');
   }
 
-  // Remove donor office details only from preceding paragraphs in the same
-  // container. Never remove an enclosing table: it may hold the template sidebar
-  // and the actual body column together.
-  const anchorContainer = anchor.parentNode;
-  if (!anchorContainer) throw new Error('تعذر تحديد حاوية متن القالب.');
-  const anchorSiblings = Array.from(anchorContainer.childNodes);
-  const anchorPosition = anchorSiblings.indexOf(anchor);
-  anchorSiblings.slice(0, anchorPosition).forEach((node) => {
-    if (node.nodeType !== Node.ELEMENT_NODE) return;
-    const element = node as Element;
-    if (element.localName !== 'p') return;
-    const text = getText(element);
-    const hasGraphic = element.getElementsByTagNameNS(ns, 'drawing').length > 0 ||
-      element.getElementsByTagNameNS(ns, 'pict').length > 0 ||
-      element.getElementsByTagNameNS(ns, 'txbxContent').length > 0;
-    if (text !== currentOfficeLine && (donorHeaderPattern.test(text) || (hasGraphic && !text))) element.remove();
-  });
-
-  const alreadyHasCurrentHeader = Array.from(body.children).some((element) => getText(element as Element) === currentOfficeLine);
-  if (!alreadyHasCurrentHeader) {
-    const p = xmlDoc.createElementNS(ns, 'w:p');
-    const pPr = xmlDoc.createElementNS(ns, 'w:pPr');
-    const jc = xmlDoc.createElementNS(ns, 'w:jc');
-    jc.setAttribute('w:val', 'center');
-    pPr.appendChild(jc);
-    const spacing = xmlDoc.createElementNS(ns, 'w:spacing');
-    spacing.setAttribute('w:after', '160');
-    pPr.appendChild(spacing);
-    const border = xmlDoc.createElementNS(ns, 'w:pBdr');
-    const bottom = xmlDoc.createElementNS(ns, 'w:bottom');
-    bottom.setAttribute('w:val', 'dotted');
-    bottom.setAttribute('w:sz', '8');
-    bottom.setAttribute('w:space', '5');
-    bottom.setAttribute('w:color', '000000');
-    border.appendChild(bottom);
-    pPr.appendChild(border);
-    p.appendChild(pPr);
-    const run = xmlDoc.createElementNS(ns, 'w:r');
-    const rPr = xmlDoc.createElementNS(ns, 'w:rPr');
-    rPr.appendChild(xmlDoc.createElementNS(ns, 'w:b'));
-    rPr.appendChild(xmlDoc.createElementNS(ns, 'w:bCs'));
-    rPr.appendChild(xmlDoc.createElementNS(ns, 'w:rtl'));
-    const fonts = xmlDoc.createElementNS(ns, 'w:rFonts');
-    fonts.setAttribute('w:ascii', 'Traditional Arabic');
-    fonts.setAttribute('w:hAnsi', 'Traditional Arabic');
-    fonts.setAttribute('w:cs', 'Traditional Arabic');
-    rPr.appendChild(fonts);
-    run.appendChild(rPr);
-    const textNode = xmlDoc.createElementNS(ns, 'w:t');
-    textNode.textContent = currentOfficeLine;
-    run.appendChild(textNode);
-    p.appendChild(run);
-    body.insertBefore(p, body.firstChild);
-  }
+  // Do not rewrite the template's office identity, page furniture or margins.
 
   if (existingAnchor && existingEnd) {
     zip.file('word/document.xml', new XMLSerializer().serializeToString(xmlDoc));
@@ -541,7 +475,7 @@ async function prepareDocxTemplateBlob(templateBlob: Blob, officeName?: string):
   return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
 }
 async function makeTemplateDocxBlob(content: string, templateBlob: Blob, templateId: string, options: LegalWordExportOptions): Promise<Blob> {
-  const preparedTemplate = await prepareDocxTemplateBlob(templateBlob, options.officeName);
+  const preparedTemplate = await prepareDocxTemplateBlob(templateBlob);
   const zip = await JSZip.loadAsync(preparedTemplate);
   const documentEntry = zip.file('word/document.xml');
   if (!documentEntry) throw new Error('قالب وورد لا يحتوي على ملف document.xml صالح.');
@@ -549,13 +483,7 @@ async function makeTemplateDocxBlob(content: string, templateBlob: Blob, templat
   if (xmlDoc.getElementsByTagName('parsererror').length) throw new Error('ملف Word يحتوي على XML غير صالح.');
   const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
   const body = xmlDoc.getElementsByTagNameNS(ns, 'body')[0];
-  const marginCm = Number(options.pageMarginCm);
-  if (body && Number.isFinite(marginCm) && marginCm > 0) {
-    const marginTwips = String(Math.round(marginCm * 567));
-    Array.from(body.getElementsByTagNameNS(ns, 'pgMar')).forEach((margin) => {
-      ['top','right','bottom','left'].forEach((edge) => margin.setAttribute('w:' + edge, marginTwips));
-    });
-  }
+  // Template mode intentionally preserves the DOCX's own section/page margins.
   const updatedXml = replaceDocxBodyXml(new XMLSerializer().serializeToString(xmlDoc), content, templateId, options);
   zip.file('word/document.xml', updatedXml);
   return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
@@ -737,7 +665,7 @@ export async function exportEditorSnapshotToWord(snapshot: EditorWordSnapshot): 
     if (snapshot.templateApplied && snapshot.templateId && snapshot.userId) {
       const template = await getLegalDocTemplate(snapshot.templateId, snapshot.userId);
       if (!template) throw new Error('القالب الأصلي غير موجود في خزينة هذا المتصفح. أعد حفظه ثم اختره مرة أخرى.');
-      const preparedTemplate = await prepareDocxTemplateBlob(template.blob, snapshot.officeName);
+      const preparedTemplate = await prepareDocxTemplateBlob(template.blob);
       const templateText = htmlToTemplateText(html);
       if (!templateText.trim()) throw new Error('اكتب محتوى المستند قبل التحميل.');
       // Always use the uploaded reference document's own style samples.
