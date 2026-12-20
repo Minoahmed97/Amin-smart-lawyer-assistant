@@ -836,7 +836,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
             onMouseUp={captureSelection}
             onTouchEnd={captureSelection}
             onKeyUp={captureSelection}
-            className={`min-h-[1100px] text-right !text-black !opacity-100 [&_*]:!text-black [&_*]:!opacity-100 [&_*]:!visible [&_*]:![-webkit-text-fill-color:#000000] outline-none focus:outline-none ${templatePreview?.kind === 'announcement' ? 'ml-[205px] mr-3 mt-8' : 'mt-4'}`}
+            className={`min-h-[1100px] text-right !text-black !opacity-100 [&_*]:!text-black [&_*]:!opacity-100 [&_*]:!visible [&_*]:![-webkit-text-fill-color:#000000] outline-none focus:outline-none ${templatePreview?.kind === 'announcement' ? "mr-3 mt-8 before:content-[''] before:float-left before:w-[205px] before:h-[856px]" : 'mt-4'}`}
             style={{ fontFamily, fontSize, lineHeight: lineSpacing, textIndent: `${firstLineIndentCm}cm`, padding: `${pageMarginCm}cm`, paddingInlineStart: `${paragraphStartCm}cm`, paddingInlineEnd: `${paragraphEndCm}cm`, color: '#000000', opacity: 1, visibility: 'visible', WebkitTextFillColor: '#000000', direction: 'rtl', unicodeBidi: 'plaintext', textAlign: 'right', whiteSpace: 'pre-wrap', backgroundColor: 'transparent', colorScheme: 'light' }}
           />
             </div>
