@@ -20,7 +20,35 @@ export async function getPrimaryOwnerId(): Promise<string> {
   if (!ownerIdPromise) {
     ownerIdPromise = (async () => {
       const sql = getNeonSql();
-      const rows = await sql`SELECT id FROM public.app_owner WHERE owner_key = 'primary' LIMIT 1`;
+      let rows: any[];
+      try {
+        rows = await sql`SELECT id FROM public.app_owner WHERE owner_key = 'primary' LIMIT 1`;
+      } catch (error: any) {
+        // Temporary, non-sensitive connection diagnostics: never log DATABASE_URL or credentials.
+        try {
+          const diagnostic = await sql`
+            SELECT current_database() AS database_name,
+                   current_schema() AS schema_name,
+                   current_setting('search_path') AS search_path,
+                   to_regclass('public.app_owner')::text AS app_owner_relation
+          `;
+          const info = (diagnostic as any[])?.[0] || {};
+          console.error('[Neon connection diagnostic]', JSON.stringify({
+            database: info.database_name || null,
+            schema: info.schema_name || null,
+            searchPath: info.search_path || null,
+            appOwnerRelation: info.app_owner_relation || null,
+            originalErrorCode: error?.code || error?.cause?.code || null,
+            originalErrorMessage: String(error?.message || '').slice(0, 180)
+          }));
+        } catch (diagnosticError: any) {
+          console.error('[Neon connection diagnostic failed]', JSON.stringify({
+            originalErrorCode: error?.code || error?.cause?.code || null,
+            diagnosticErrorCode: diagnosticError?.code || diagnosticError?.cause?.code || null
+          }));
+        }
+        throw error;
+      }
       const id = String((rows as any[])?.[0]?.id || '');
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
         throw new Error('سجل المالك الأساسي غير موجود في Neon. تحقق من تشغيل مخطط قاعدة البيانات.');
