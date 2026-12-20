@@ -46,6 +46,7 @@ const ROUTES: Record<string, Handler> = {
   '/auth/admin-login': authHandler,
   '/auth/register': authHandler,
   '/auth/login': authHandler,
+  '/auth/bootstrap-login': authHandler,
   '/auth/me': authHandler,
   '/auth/consume': authHandler,
   '/auth/redeem': authHandler,
