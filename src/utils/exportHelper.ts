@@ -337,6 +337,15 @@ function replaceDocxBodyXml(documentXml: string, content: string, templateId: st
   const startIndex = siblings.indexOf(anchor);
   const endIndex = siblings.indexOf(endAnchor);
   if (startIndex < 0 || endIndex <= startIndex) throw new Error('موضع نهاية المتن غير صالح في القالب.');
+  const protectedLayoutInsideBody = siblings.slice(startIndex, endIndex + 1).some((node) => {
+    if (node.nodeType !== Node.ELEMENT_NODE) return false;
+    const element = node as Element;
+    return element.localName === 'tbl' ||
+      element.getElementsByTagNameNS(ns, 'drawing').length > 0 ||
+      element.getElementsByTagNameNS(ns, 'pict').length > 0 ||
+      element.getElementsByTagNameNS(ns, 'txbxContent').length > 0;
+  });
+  if (protectedLayoutInsideBody) throw new Error('تم إيقاف التصدير لحماية إطار أو مربع نص أو هامش جانبي داخل القالب. أعد اختيار القالب حتى يُحدد نطاق المتن وحده.');
   siblings.slice(startIndex, endIndex + 1).forEach((node) => {
     if (node.parentNode === parentNode) parentNode.removeChild(node);
   });
