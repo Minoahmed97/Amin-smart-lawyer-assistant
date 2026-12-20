@@ -148,7 +148,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     onSaveCaseResult?.({
       id: caseResultIdRef.current || `result-${caseId}-drafting`,
       kind: 'drafting',
-      title: `الصياغة القانونية — ${formData.judicialWorkType || formData.briefType || 'مذكرة'}`,
+      title: `الصياغة القانونية — ${formData.judicialWorkType || formData.briefType || 'مستند قضائي'}`,
       content: generatedBrief,
       sourceText: [formData.facts, formData.defenses, formData.requests].filter(Boolean).join('\n\n'),
       sourceContext: caseId,
@@ -198,10 +198,17 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
         { id: 'دعوى تعويض أمام مجلس الدولة', label: 'دعوى تعويض إدارية', roleHint: 'مدعٍ' },
         { id: 'دعوى أو طعن تأديبي', label: 'دعوى / طعن تأديبي', roleHint: '' },
         { id: 'مذكرة أمام هيئة مفوضي الدولة', label: 'مذكرة أمام هيئة مفوضي الدولة', roleHint: '' },
+        { id: 'حافظة مستندات أمام مجلس الدولة', label: 'حافظة مستندات أمام مجلس الدولة', roleHint: '' },
+        { id: 'مذكرة أمام المحكمة الإدارية العليا', label: 'مذكرة أمام المحكمة الإدارية العليا', roleHint: '' },
         { id: 'صحيفة جنحة مباشرة', label: 'صحيفة جنحة مباشرة', roleHint: 'مدعٍ بالحق المدني' },
         { id: 'مذكرة دفاع جنائي', label: 'مذكرة دفاع جنائي', roleHint: 'متهم' },
         { id: 'معارضة جنائية', label: 'معارضة جنائية', roleHint: 'معارض' },
         { id: 'استئناف جنائي', label: 'استئناف جنائي', roleHint: 'مستأنف' },
+        { id: 'مرافعة شفوية جنائية', label: 'مرافعة شفوية جنائية', roleHint: 'متهم / مستأنف' },
+        { id: 'مرافعة شفوية مدنية', label: 'مرافعة شفوية مدنية', roleHint: '' },
+        { id: 'مرافعة شفوية إدارية أمام مجلس الدولة', label: 'مرافعة شفوية أمام مجلس الدولة', roleHint: '' },
+        { id: 'حافظة مستندات استئناف', label: 'حافظة مستندات في الاستئناف', roleHint: '' },
+        { id: 'حافظة مستندات طعن بالنقض', label: 'حافظة مستندات في الطعن بالنقض', roleHint: '' },
         { id: 'طلب إخلاء سبيل', label: 'طلب إخلاء سبيل / استبدال تدبير', roleHint: '' },
         { id: 'إنذار رسمي على يد محضر', label: 'إنذار رسمي على يد محضر', roleHint: 'منذر' },
         { id: 'إعادة إعلان', label: 'إعادة إعلان', roleHint: '' },
@@ -369,6 +376,10 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
       requests: initialFormData.requests || '',
       customInstructions: initialFormData.customInstructions || '',
       caseAnalysisContext: initialFormData.caseAnalysisContext || '',
+      executionMode: initialFormData.executionMode,
+      executionReport: initialFormData.executionReport || '',
+      sourceDocumentType: initialFormData.sourceDocumentType || '',
+      mandatoryRequests: initialFormData.mandatoryRequests || '',
       caseContext: initialFormData.caseContext,
       exemplarBrief: initialFormData.exemplarBrief || '',
       useFewShot: initialFormData.useFewShot,
@@ -402,6 +413,10 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
       requests: '',
       customInstructions: '',
       caseAnalysisContext: '',
+      executionMode: undefined,
+      executionReport: '',
+      sourceDocumentType: '',
+      mandatoryRequests: '',
       caseContext: undefined,
     });
     setUploadedDocName('');
@@ -794,7 +809,35 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
             </div>
           )}
 
-          {/* General Judicial Task Selector — no manual template selection */}
+          {formData.executionMode === 'deconstruction-transfer' && (
+            <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/30 p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-emerald-300">تنفيذ مباشر لتقرير التفنيد</span>
+                <span className="text-[10px] text-emerald-200/80">نوع المستند مثبت من مرحلة التفنيد</span>
+              </div>
+              <p className="text-xs text-slate-200">
+                المستند الأصلي: {formData.sourceDocumentType || 'راجع التقرير المنقول'} — المستند المطلوب: {formData.judicialWorkType || formData.briefType || 'غير محدد'}
+              </p>
+              <p className="text-[11px] text-slate-300">سيُنفذ المساعد التقرير والدفوع والتعليمات المنقولة دون إعادة تحليل المستند من البداية.</p>
+              <button
+                type="button"
+                onClick={() => setFormData((prev) => ({
+                  ...prev,
+                  executionMode: 'free',
+                  executionReport: '',
+                  sourceDocumentType: '',
+                  requests: prev.mandatoryRequests?.trim() || prev.requests,
+                  mandatoryRequests: '',
+                  customInstructions: 'هذه صياغة حرة مستقلة؛ أعد تحليل الوقائع والمستندات المتاحة وحدد الإجراء والطلبات الملائمة، مع احترام الطلبات التي حددها المحامي.',
+                }))}
+                className="px-3 py-1.5 rounded-lg border border-amber-500/50 bg-amber-950/40 text-amber-200 text-xs font-bold"
+              >
+                التحويل إلى الصياغة الحرة
+              </button>
+            </div>
+          )}
+
+          {/* General Judicial Task Selector — free writing stays independent */}
           <div className="bg-slate-900/90 border border-amber-600/40 rounded-xl p-3.5 space-y-3 text-xs">
             <div className="flex items-center justify-between">
               <label className="block text-xs font-bold text-amber-300 flex items-center gap-1.5">
@@ -808,6 +851,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
 
             <select
               value={formData.judicialWorkType || ''}
+              disabled={formData.executionMode === 'deconstruction-transfer'}
               onChange={(e) => {
                 const val = e.target.value;
                 if (val === '__custom__') {
@@ -838,6 +882,9 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
               ))}
             </select>
 
+            {formData.executionMode === 'deconstruction-transfer' && (
+              <p className="text-[11px] text-emerald-300">تم تثبيت نوع المستند المحدد في التفنيد. لتحريره، حوّل المهمة أولاً إلى الصياغة الحرة.</p>
+            )}
             {(formData.judicialWorkType === '__custom__' || formData.customJudicialWorkType) && (
               <div className="bg-gradient-to-r from-amber-950/60 via-slate-900 to-amber-950/60 border-2 border-amber-500/60 rounded-xl p-3 space-y-2">
                 <div className="flex items-center justify-between">
