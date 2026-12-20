@@ -720,7 +720,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
                           const extractedFacts = transferSections.facts || [
                             additionalFacts.trim() ? '[وقائع ومعلومات إضافية قدمها المحامي]:\n' + additionalFacts.trim() : '',
                             opponentBriefText.trim()
-                              ? '[النص الأصلي لمستند الخصم — مصدر لادعاءاته وليس دليلاً منفرداً على ثبوتها]:\n' + opponentBriefText.trim()
+                              ? '[النص الأصلي للمستند المقدم — مصدر لما يتضمنه من ادعاءات وبيانات، وليس دليلاً منفرداً على ثبوتها]:\n' + opponentBriefText.trim()
                               : '',
                           ].filter(Boolean).join('\n\n');
                           const draftingBrief = transferSections.defenses || [
