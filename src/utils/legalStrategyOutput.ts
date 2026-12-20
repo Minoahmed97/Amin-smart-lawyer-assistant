@@ -88,6 +88,8 @@ export interface DeconstructionTransferSections {
   facts: string;
   defenses: string;
   documentType: string;
+  sourceDocumentType: string;
+  requests: string;
 }
 
 /**
