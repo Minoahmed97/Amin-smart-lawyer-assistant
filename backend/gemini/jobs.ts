@@ -121,52 +121,6 @@ async function sendCompletionPush(userId: string, jobId: string, taskType: strin
   }
 }
 
-/** Send an admin announcement through the same verified Web Push subscriptions. */
-export async function sendAnnouncementPush(title: string, body: string, actionUrl = '/') {
-  try {
-    if (!configureWebPush()) {
-      console.warn('[announcement-push] VAPID settings are incomplete or invalid; no notification was sent.');
-      return;
-    }
-    const response = await neonJobStore(`${PUSH_TABLE}?select=id,endpoint,subscription`);
-    if (!response.ok) {
-      console.warn('[announcement-push] Subscription lookup failed.', { httpStatus: response.status });
-      return;
-    }
-    const subscriptions = await response.json();
-    if (!Array.isArray(subscriptions) || subscriptions.length === 0) {
-      console.info('[announcement-push] No active device subscriptions for this account.');
-      return;
-    }
-    const safeUrl = typeof actionUrl === 'string' && actionUrl.startsWith('/') && !actionUrl.startsWith('//')
-      ? actionUrl
-      : '/';
-    await Promise.all(subscriptions.map(async (row: any) => {
-      try {
-        await webpush.sendNotification(row.subscription, JSON.stringify({
-          title: String(title || 'إعلان من إدارة المنصة').slice(0, 120),
-          body: String(body || '').slice(0, 500),
-          tag: `amin-announcement-${Date.now()}`,
-          url: safeUrl,
-        }), { TTL: 60 * 60 * 24 });
-        console.info('[announcement-push] Notification delivered.', { subscriptionId: row.id });
-      } catch (error: any) {
-        const statusCode = Number(error?.statusCode || error?.status || 0);
-        console.warn('[announcement-push] Delivery failed.', {
-          subscriptionId: row.id,
-          httpStatus: statusCode,
-          error: safeDiagnosticMessage(error?.message || error),
-        });
-        if (statusCode === 404 || statusCode === 410) {
-          await neonJobStore(`${PUSH_TABLE}?id=eq.${encodeURIComponent(row.id)}`, { method: 'DELETE' }).catch(() => undefined);
-        }
-      }
-    }));
-  } catch (error: any) {
-    console.warn('[announcement-push] Notification processing failed.', safeDiagnosticMessage(error?.message || error));
-  }
-}
-
 function safePayload(input: any, taskType: string) {
   if (!TASK_HANDLERS[taskType]) {
     const error: any = new Error('نوع مهمة الذكاء الاصطناعي غير صالح.');
@@ -458,17 +412,7 @@ function toPayload(value: unknown): Record<string, string> {
   );
 }
 
-async function createBackgroundWorkerToken(userId: string): Promise<string> {
-  const sql = getNeonSql();
-  const rows = await sql`SELECT username FROM public.app_login_credentials WHERE owner_id=${userId} AND is_enabled=true LIMIT 1`;
-  const username = String((rows as any[])[0]?.username || '').trim().toLowerCase();
-  if (!username) {
-    throw Object.assign(new Error('تعذر التحقق من حساب العامل الخلفي في Neon.'), { statusCode: 401 });
-  }
-  return createSession(userId, username, 10 * 60 * 1000);
-}
-
-async function startClaimedJob(job: any): Promise<void> {
+function startClaimedJob(job: any) {
   const userId = String(job?.user_id || '');
   const jobId = String(job?.id || '');
   const storedTaskType = String(job?.task_type || '');
@@ -485,7 +429,7 @@ async function startClaimedJob(job: any): Promise<void> {
     void patchJob(jobId, userId, { status: 'failed', error: 'بيانات المهمة المحفوظة غير صالحة.', payload: {} }).catch(() => undefined);
     return;
   }
-  const token = await createBackgroundWorkerToken(userId);
+  const token = createSession(userId, 'background-worker', 10 * 60 * 1000);
   const workerReq = {
     method: 'POST',
     headers: {
@@ -540,7 +484,7 @@ export async function runDurableQueuedJob(jobId: string): Promise<void> {
     await patchJob(jobId, userId, { status: 'failed', error: 'بيانات المهمة المحفوظة غير صالحة.', payload: {} });
     return;
   }
-  const token = await createBackgroundWorkerToken(userId);
+  const token = createSession(userId, 'background-worker', 10 * 60 * 1000);
   const workerReq = {
     method: 'POST',
     headers: {
@@ -596,7 +540,7 @@ async function dispatchQueuedJob(jobId: string) {
 
   try {
     const claimed = await claimQueuedJob(jobId);
-    if (claimed) await startClaimedJob(claimed);
+    if (claimed) startClaimedJob(claimed);
   } catch (error: any) {
     console.error('Queue dispatch failed:', safeDiagnosticMessage(error?.message));
   }
@@ -626,7 +570,7 @@ async function handleWorkerRequest(req: any, res: any) {
       const latest = await loadQueueJob(jobId);
       return res.status(200).json({ jobId, status: latest?.status || 'queued', alreadyClaimed: true });
     }
-    await startClaimedJob(claimed);
+    startClaimedJob(claimed);
     return res.status(200).json({ jobId, status: 'running' });
   } catch (error: any) {
     return res.status(503).json({ error: 'تعذر بدء عامل معالجة المهمة.' });
@@ -637,7 +581,7 @@ async function retryTransientOcrJob(jobId: string, userId: string, payload: Reco
   const message = String((error as any)?.message || error || '');
   const status = Number((error as any)?.statusCode || (error as any)?.status || (message.match(/"code"\s*:\s*(\d{3})/) || [])[1] || 0);
   const retryable = [408, 429, 500, 502, 503, 504].includes(status) ||
-    /deadline.?exceeded|deadline expired|timed?\s*out|temporarily unavailable|network|fetch failed|econnreset|socket hang up|operation was aborted|aborterror|\baborted\b/i.test(message);
+    /deadline.?exceeded|deadline expired|timed?\s*out|temporarily unavailable|network|fetch failed|econnreset|socket hang up/i.test(message);
   const attempts = Math.max(0, Number(payload._ocrRetryCount || 0));
   if (!retryable || attempts >= 2) return false;
 
