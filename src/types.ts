@@ -30,6 +30,10 @@ export interface DeconstructionDraftingTransfer {
   defenses: string;
   /** نوع المستند القضائي الذي انتهى إليه التفنيد أو اختاره المحامي. */
   documentType: string;
+  sourceDocumentType?: string;
+  mandatoryRequests?: string;
+  draftingRequests?: string;
+  executionReport?: string;
   caseNature?: string;
   analysisContext?: string;
   sourceDocumentText?: string;
@@ -89,6 +93,10 @@ export interface DraftingFormData {
   requests: string;
   customInstructions?: string;
   caseAnalysisContext?: string;
+  executionMode?: 'deconstruction-transfer' | 'free';
+  executionReport?: string;
+  sourceDocumentType?: string;
+  mandatoryRequests?: string;
   caseContext?: LegalCaseContext;
   exemplarBrief?: string;
   useFewShot?: boolean;
