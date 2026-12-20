@@ -45,7 +45,7 @@ export async function requireActiveSession(req:any){
   const session=requireSession(req);const ownerId=await getPrimaryOwnerId();
   if(session.userId!==ownerId){const error:any=new Error('الجلسة غير مرتبطة بسجل المالك الأساسي في Neon. يرجى تسجيل الدخول من جديد.');error.statusCode=401;throw error;}
   const sql=getNeonSql();
-  const rows=await sql`SELECT username FROM app_login_credentials WHERE owner_id=${ownerId} AND is_enabled=true LIMIT 1`;
+  const rows=await sql`SELECT username FROM public.app_login_credentials WHERE owner_id=${ownerId} AND is_enabled=true LIMIT 1`;
   const storedUsername=String((rows as any[])[0]?.username||'');
   const usernameMatches=storedUsername
     ? session.username.toLowerCase()===storedUsername
@@ -87,11 +87,11 @@ export async function bootstrapAccountCredentials(pin:string,username:string,pas
   if(!/^[a-z0-9][a-z0-9._-]{2,63}$/.test(cleanUsername))throw Object.assign(new Error('اسم المستخدم يجب أن يتكون من 3 إلى 64 حرفاً إنجليزياً أو رقماً، ويمكن استخدام النقطة والشرطة.'),{statusCode:400});
   if(cleanPassword.length<8||cleanPassword.length>256)throw Object.assign(new Error('كلمة المرور يجب أن تكون بين 8 و256 حرفاً.'),{statusCode:400});
   const ownerId=await getPrimaryOwnerId();const sql=getNeonSql();
-  const existing=await sql`SELECT id FROM app_login_credentials WHERE owner_id=${ownerId} LIMIT 1`;
+  const existing=await sql`SELECT id FROM public.app_login_credentials WHERE owner_id=${ownerId} LIMIT 1`;
   if((existing as any[]).length)throw Object.assign(new Error('تم إعداد بيانات الدخول في Neon بالفعل؛ التهيئة لمرة واحدة مغلقة.'),{statusCode:409});
   const salt=crypto.randomBytes(32).toString('hex');
   const hash=(await deriveLoginPassword(cleanPassword,salt)).toString('hex');
-  const rows=await sql`INSERT INTO app_login_credentials(owner_id,username,password_hash,password_salt,password_kdf,password_kdf_params,is_enabled,initialized_at,password_updated_at,updated_at)
+  const rows=await sql`INSERT INTO public.app_login_credentials(owner_id,username,password_hash,password_salt,password_kdf,password_kdf_params,is_enabled,initialized_at,password_updated_at,updated_at)
     VALUES(${ownerId},${cleanUsername},${hash},${salt},'scrypt',${JSON.stringify({N:32768,r:8,p:1,keylen:64})}::jsonb,true,now(),now(),now())
     ON CONFLICT DO NOTHING RETURNING username`;
   if(!(rows as any[]).length)throw Object.assign(new Error('تعذر إتمام التهيئة؛ قد تكون بيانات الدخول أُنشئت بالفعل. أعد تحميل الصفحة.'),{statusCode:409});
@@ -101,7 +101,7 @@ export async function loginAccount(username:string,password:string,_deviceFinger
   const suppliedUsername=String(username||'').trim().toLowerCase();
   const suppliedPassword=String(password||'');
   const ownerId=await getPrimaryOwnerId();const sql=getNeonSql();
-  const rows=await sql`SELECT username,password_hash,password_salt,password_kdf,password_kdf_params FROM app_login_credentials WHERE owner_id=${ownerId} AND is_enabled=true LIMIT 1`;
+  const rows=await sql`SELECT username,password_hash,password_salt,password_kdf,password_kdf_params FROM public.app_login_credentials WHERE owner_id=${ownerId} AND is_enabled=true LIMIT 1`;
   const credential=(rows as any[])[0];
   let valid=false;let expectedUsername='';
   if(credential){
@@ -130,14 +130,14 @@ export async function consumeOperation(req:any,serviceName:string){
 }
 export async function redeemCode(){throw Object.assign(new Error('الشحن وأكواد الشحن غير متاحة في النسخة الحالية.'),{statusCode:403});}
 export async function generateRechargeCode(){requireAdmin({headers:{'x-admin-session':''}});throw Object.assign(new Error('أكواد الشحن غير مدعومة في هذه النسخة.'),{statusCode:403});}
-export async function listAccounts(req:any){requireAdmin(req);const ownerId=await getPrimaryOwnerId();const sql=getNeonSql();const rows=await sql`SELECT username FROM app_login_credentials WHERE owner_id=${ownerId} AND is_enabled=true LIMIT 1`;const username=String((rows as any[])[0]?.username||getLoginUsername());return[{id:ownerId,username,display_name:process.env.APP_LOGIN_DISPLAY_NAME||username,role:'lawyer',account_status:'active'}];}
+export async function listAccounts(req:any){requireAdmin(req);const ownerId=await getPrimaryOwnerId();const sql=getNeonSql();const rows=await sql`SELECT username FROM public.app_login_credentials WHERE owner_id=${ownerId} AND is_enabled=true LIMIT 1`;const username=String((rows as any[])[0]?.username||getLoginUsername());return[{id:ownerId,username,display_name:process.env.APP_LOGIN_DISPLAY_NAME||username,role:'lawyer',account_status:'active'}];}
 export async function adjustAccountBalance(){throw Object.assign(new Error('الأرصدة وإدارتها غير متاحة في النسخة الحالية.'),{statusCode:403});}
 export async function deleteAccount(){throw Object.assign(new Error('حذف الحساب الأساسي غير متاح.'),{statusCode:403});}
 
 async function consumePersistentRateLimit(scope:string,identity:string,limit:number,windowMs:number){
   const sql=getNeonSql();const windowStart=new Date(Math.floor(Date.now()/windowMs)*windowMs);
   const subjectHash=crypto.createHmac('sha256',sessionSecret()).update(scope+'|'+identity).digest('hex');
-  const rows=await sql`INSERT INTO app_rate_limits(scope,subject_hash,window_started_at,request_count,updated_at) VALUES(${scope.slice(0,120)},${subjectHash},${windowStart},1,now()) ON CONFLICT(scope,subject_hash,window_started_at) DO UPDATE SET request_count=app_rate_limits.request_count+1,updated_at=now() RETURNING request_count`;
+  const rows=await sql`INSERT INTO public.app_rate_limits(scope,subject_hash,window_started_at,request_count,updated_at) VALUES(${scope.slice(0,120)},${subjectHash},${windowStart},1,now()) ON CONFLICT(scope,subject_hash,window_started_at) DO UPDATE SET request_count=public.app_rate_limits.request_count+1,updated_at=now() RETURNING request_count`;
   if(Number((rows as any[])[0]?.request_count||0)>limit)throw Object.assign(new Error('وصل الحساب إلى حد الاستخدام المؤقت. يرجى الانتظار ثم المحاولة مجدداً.'),{statusCode:429,retryAfter:Math.max(1,Math.ceil((windowStart.getTime()+windowMs-Date.now())/1000))});
 }
 export async function enforceAiCooldown(req:any,validatedSession?:{userId:string}){
