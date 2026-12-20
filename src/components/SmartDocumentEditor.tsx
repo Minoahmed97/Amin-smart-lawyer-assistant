@@ -52,19 +52,6 @@ const sanitizeDocumentHtml = (value: string): string => {
   });
   return doc.body.innerHTML.trim() || textToHtml(value);
 };
-const stripTemplateOfficeHeader = (value: string): string => {
-  const doc = new DOMParser().parseFromString(value || '', 'text/html');
-  const officePattern = /(?:مكتب\s+(?:الأستاذ|الاستاذ|المحامي)|اسم\s+المكتب|عنوان\s+المكتب|هاتف|تليفون|موبايل|فاكس|بريد\s+الكتروني|www\.|https?:\/\/|01[0125]\d{8})/i;
-  const legalOpening = /^(?:بسم الله|باسم الشعب|انه في يوم|مذكرة|صحيفة|اعلان|انذار|امام محكم|محكمة|في الدعوى|الدعوى رقم|بناء على طلب|الموضوع|الوقائع|بدفاع|اسباب الطعن)/;
-  for (const element of Array.from(doc.body.children)) {
-    const text = (element.textContent || '').replace(/\s+/g, ' ').trim();
-    if (legalOpening.test(text)) break;
-    const imageOnly = !text && Boolean(element.querySelector('img,svg'));
-    if (officePattern.test(text) || imageOnly || !text) element.remove();
-    else break;
-  }
-  return doc.body.innerHTML.trim() || '<p><br></p>';
-};
 const resultHtml = (value: string): string => {
   const cleaned = sanitizeDocumentHtml(value);
   return /<(p|div|h[1-4]|table|ul|ol|blockquote|hr)\b/i.test(cleaned) ? cleaned : textToHtml(value);
@@ -693,8 +680,8 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
           <button type="button" title="إدراج مربع ملاحظة" onMouseDown={(e) => e.preventDefault()} onClick={() => insertShape('note')} className={`rounded-md border px-2 py-2 text-xs font-semibold ${theme === 'warm-light' ? 'border-amber-400 bg-amber-50 text-amber-950 hover:bg-amber-100' : 'border-amber-500 bg-amber-950 text-amber-100 hover:bg-amber-900'}`}>مربع ملاحظة</button>
         </div>
         <div className={`mt-3 flex flex-wrap items-center gap-3 rounded-xl border p-3 text-xs ${theme === 'warm-light' ? 'border-slate-300 bg-slate-50' : 'border-slate-600 bg-slate-900'}`}>
-          <label className="flex items-center gap-2 font-bold">الهامش
-            <input aria-label="الهامش بالسنتيمتر" type="range" min="1" max="4" step="0.25" value={pageMarginCm} onChange={(event) => setPageMarginCm(Number(event.target.value))}/>
+          <label className="flex items-center gap-2 font-bold">الهامش {selectedTemplateId ? "(من القالب الأصلي)" : "(قابل للتعديل)"}
+            <input aria-label="الهامش بالسنتيمتر" disabled={Boolean(selectedTemplateId)} title={selectedTemplateId ? "هامش قالب Word الأصلي محفوظ ولا يتم تغييره هنا" : "تحكم في هامش المستند"} type="range" min="1" max="4" step="0.25" value={pageMarginCm} onChange={(event) => setPageMarginCm(Number(event.target.value))}/>
             <span className="w-8 tabular-nums">{pageMarginCm.toFixed(2)}</span>
           </label>
           <label className="flex items-center gap-2 font-bold">مسافة أول السطر
