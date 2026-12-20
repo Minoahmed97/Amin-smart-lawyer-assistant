@@ -691,9 +691,9 @@ async function retryDeadlineDeconstructionJob(
   jobId: string, userId: string, payload: Record<string, string>, partialText: string, error: unknown,
 ): Promise<boolean> {
   const message = String((error as any)?.message || error || '');
-  const status = Number((error as any)?.statusCode || (error as any)?.status || (message.match(/"(?:code|status)"\\s*:\\s*(\\d{3})/i) || message.match(/(?:HTTP|statusCode|code)[^0-9]{0,8}(408|425|429|500|502|503|504)/i) || [])[1] || 0);
+  const status = Number((error as any)?.statusCode || (error as any)?.status || (message.match(/"(?:code|status)"\s*:\s*(\\d{3})/i) || message.match(/(?:HTTP|statusCode|code)[^0-9]{0,8}(408|425|429|500|502|503|504)/i) || [])[1] || 0);
   const retryable = [408, 425, 429, 500, 502, 503, 504].includes(status) ||
-    /deadline.?exceeded|deadline expired|انتهى الوقت المتاح|انتهت المهلة|timed?\\s*out|high demand|service unavailable|temporarily unavailable|fetch failed|econnreset|socket hang up/i.test(message);
+    /deadline.?exceeded|deadline expired|انتهى الوقت المتاح|انتهت المهلة|timed?\s*out|high demand|service unavailable|temporarily unavailable|fetch failed|econnreset|socket hang up/i.test(message);
   const attempts = Math.max(0, Number(payload._deconstructRetryCount || 0));
   if (!retryable || attempts >= 4) return false;
 
