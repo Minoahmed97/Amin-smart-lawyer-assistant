@@ -626,8 +626,14 @@ function htmlToWordParagraphs(html: string): string {
       ));
     };
     Array.from(block.childNodes).forEach((child) => walk(child));
-    if (!(block.textContent || '').trim()) return '';
     const tag = block.tagName.toLowerCase();
+    // Preserve intentional empty paragraphs from the editor instead of silently
+    // collapsing the lawyer's chosen blank-line spacing during Word export.
+    if (!(block.textContent || '').trim()) {
+      return /^(p|div)$/.test(tag)
+        ? '<w:p><w:pPr><w:bidi/><w:spacing w:after="100" w:line="300" w:lineRule="auto"/></w:pPr><w:r><w:t xml:space="preserve"> </w:t></w:r></w:p>'
+        : '';
+    }
     const heading = /^h[1-3]$/.test(tag);
     const textAlign = (block as HTMLElement).style?.textAlign || '';
     const paragraphAlign = textAlign === 'center' ? 'center' : textAlign === 'left' ? 'left' : textAlign === 'right' ? 'right' : heading ? 'center' : 'both';
@@ -641,7 +647,7 @@ function htmlToWordParagraphs(html: string): string {
     const shapeBorder = shape === 'box' || shape === 'note'
       ? '<w:pBdr><w:top w:val="single" w:sz="8" w:space="6" w:color="64748B"/><w:left w:val="single" w:sz="8" w:space="6" w:color="64748B"/><w:bottom w:val="single" w:sz="8" w:space="6" w:color="64748B"/><w:right w:val="single" w:sz="8" w:space="6" w:color="64748B"/></w:pBdr>'
       : shape === 'line' ? '<w:pBdr><w:bottom w:val="single" w:sz="12" w:space="4" w:color="64748B"/></w:pBdr>' : '';
-    return `<w:p><w:pPr><w:bidi/><w:jc w:val="${paragraphAlign}"/><w:spacing w:after="180" w:line="360" w:lineRule="auto"/>${listIndent}${shapeBorder}${heading ? '<w:keepNext/>' : ''}</w:pPr>${markerRun}${runs.join('')}</w:p>`;
+    return `<w:p><w:pPr><w:bidi/><w:jc w:val="${paragraphAlign}"/><w:spacing w:after="100" w:line="300" w:lineRule="auto"/>${listIndent}${shapeBorder}${heading ? '<w:keepNext/>' : ''}</w:pPr>${markerRun}${runs.join('')}</w:p>`;
   }).filter(Boolean).join('') || '<w:p><w:pPr><w:bidi/><w:jc w:val="both"/></w:pPr></w:p>';
 }
 
