@@ -1,5 +1,6 @@
 import { requireAdmin } from './auth.ts';
 import { getNeonSql, getPrimaryOwnerId } from './neon.ts';
+import { sendAnnouncementPush } from './gemini/jobs.ts';
 
 export interface BroadcastAnnouncement {
   id:string; isActive:boolean; title:string; message:string;
@@ -22,6 +23,6 @@ export async function saveNeonBroadcast(value:BroadcastAnnouncement):Promise<boo
 }
 export default async function handler(req:any,res:any){
   if(req.method==='GET'){try{const cloud=await fetchNeonBroadcast();return res.status(200).json({success:true,broadcast:cloud||getLocalBroadcast()});}catch(error:any){console.warn('Neon broadcast read failed:',error);return res.status(200).json({success:true,broadcast:getLocalBroadcast(),storageAvailable:false});}}
-  if(req.method==='POST'){try{requireAdmin(req);const {title,message,type,isActive,actionText,actionUrl}=req.body||{};if(!title?.trim()||!message?.trim())return res.status(400).json({error:'العنوان والرسالة مطلوبان.'});const updated:BroadcastAnnouncement={id:'global_admin_broadcast',isActive:isActive!==false,title:title.trim(),message:message.trim(),type:['info','urgent','offer','welcome'].includes(type)?type:'info',updatedAt:'الآن',actionText:actionText?.trim()||'',actionUrl:actionUrl?.trim()||''};await saveNeonBroadcast(updated);saveLocalBroadcast(updated);return res.status(200).json({success:true,message:'تم حفظ ونشر الإعلان في قاعدة Neon.',broadcast:updated});}catch(error:any){return res.status(error?.statusCode||503).json({error:error?.message||'تعذر حفظ الإعلان في Neon.'});}}
+  if(req.method==='POST'){try{requireAdmin(req);const {title,message,type,isActive,actionText,actionUrl}=req.body||{};if(!title?.trim()||!message?.trim())return res.status(400).json({error:'العنوان والرسالة مطلوبان.'});const updated:BroadcastAnnouncement={id:'global_admin_broadcast',isActive:isActive!==false,title:title.trim(),message:message.trim(),type:['info','urgent','offer','welcome'].includes(type)?type:'info',updatedAt:'الآن',actionText:actionText?.trim()||'',actionUrl:actionUrl?.trim()||''};await saveNeonBroadcast(updated);saveLocalBroadcast(updated);if(updated.isActive)await sendAnnouncementPush(updated.title,updated.message,updated.actionUrl||'/');return res.status(200).json({success:true,message:'تم حفظ ونشر الإعلان في قاعدة Neon وإرسال إشعار Push للأجهزة المشتركة.',broadcast:updated});}catch(error:any){return res.status(error?.statusCode||503).json({error:error?.message||'تعذر حفظ الإعلان في Neon.'});}}
   return res.status(405).json({error:'Method Not Allowed'});
 }
