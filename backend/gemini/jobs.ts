@@ -128,7 +128,7 @@ export async function sendAnnouncementPush(title: string, body: string, actionUr
       console.warn('[announcement-push] VAPID settings are incomplete or invalid; no notification was sent.');
       return;
     }
-    const response = await neonJobStore(\`\${PUSH_TABLE}?select=id,endpoint,subscription\`);
+    const response = await neonJobStore(`${PUSH_TABLE}?select=id,endpoint,subscription`);
     if (!response.ok) {
       console.warn('[announcement-push] Subscription lookup failed.', { httpStatus: response.status });
       return;
@@ -146,7 +146,7 @@ export async function sendAnnouncementPush(title: string, body: string, actionUr
         await webpush.sendNotification(row.subscription, JSON.stringify({
           title: String(title || 'إعلان من إدارة المنصة').slice(0, 120),
           body: String(body || '').slice(0, 500),
-          tag: \`amin-announcement-\${Date.now()}\`,
+          tag: `amin-announcement-${Date.now()}`,
           url: safeUrl,
         }), { TTL: 60 * 60 * 24 });
         console.info('[announcement-push] Notification delivered.', { subscriptionId: row.id });
@@ -158,7 +158,7 @@ export async function sendAnnouncementPush(title: string, body: string, actionUr
           error: safeDiagnosticMessage(error?.message || error),
         });
         if (statusCode === 404 || statusCode === 410) {
-          await neonJobStore(\`\${PUSH_TABLE}?id=eq.\${encodeURIComponent(row.id)}\`, { method: 'DELETE' }).catch(() => undefined);
+          await neonJobStore(`${PUSH_TABLE}?id=eq.${encodeURIComponent(row.id)}`, { method: 'DELETE' }).catch(() => undefined);
         }
       }
     }));
