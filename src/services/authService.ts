@@ -112,6 +112,13 @@ export async function loginAccount(username: string, password: string, deviceFin
   const user = data.user as PlatformUser; cacheUser(user); return user;
 }
 
+export async function bootstrapAccountCredentials(pin: string, username: string, password: string) {
+  return await request('/api/auth/bootstrap-login', {
+    method: 'POST',
+    body: JSON.stringify({ pin, username, password }),
+  });
+}
+
 export async function getCurrentAccount(): Promise<PlatformUser> {
   const data = await request('/api/auth/me');
   const user = data.user as PlatformUser; cacheUser(user); return user;
