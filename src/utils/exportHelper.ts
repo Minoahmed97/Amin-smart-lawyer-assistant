@@ -294,14 +294,8 @@ function replaceDocxBodyXml(documentXml: string, content: string, templateId: st
     const marker = getText(paragraph).match(/^\[\[AMIN_STYLE_([A-Z_]+)\]\]$/);
     if (marker && !styleSources[marker[1]]) styleSources[marker[1]] = paragraph;
   });
-  const anchorIndex = Array.from(parentNode.childNodes).indexOf(anchor);
-  const headerText = direct.slice(0, anchorIndex).flatMap((element) => Array.from(element.getElementsByTagNameNS(ns, 't')).map((node) => normalizeTemplateText(node.textContent || ''))).filter((value) => value.length >= 8);
   let lines = content.replace(/\r\n?/g, '\n').split('\n');
-  while (lines.length) {
-    const candidate = normalizeTemplateText(lines[0]);
-    if (!candidate || headerText.some((header) => candidate === header || (candidate.length >= 10 && (header.includes(candidate) || candidate.includes(header))))) lines.shift();
-    else break;
-  }
+  while (lines.length && !lines[0].trim()) lines.shift();
   const getStyleSource = (line: string): Element => {
     const kind = classifyTemplateLine(line);
     if (kind === 'TITLE') return styleSources.TITLE || (templateId === 'amin_builtin_memo_v1' ? anchor : styleSources.HEADING || anchor);
@@ -415,7 +409,7 @@ async function prepareDocxTemplateBlob(templateBlob: Blob, officeName?: string):
   const getText = (element: Element) => Array.from(element.getElementsByTagNameNS(ns, 't')).map((node) => node.textContent || '').join('').trim();
   const paragraphs = Array.from(body.getElementsByTagNameNS(ns, 'p'));
   const existingAnchor = paragraphs.find((paragraph) => getText(paragraph) === '[[AMIN_BODY_START]');
-  const existingEnd = paragraphs.find((paragraph) => getText(paragraph) === '[[AMIN_BODY_END]' && paragraph.parentNode === existingAnchor?.parentNode);
+  const existingEnd = paragraphs.find((paragraph) => getText(paragraph) === '[[AMIN_BODY_END]]' && paragraph.parentNode === existingAnchor?.parentNode);
   let anchor = existingAnchor || null;
 
   if (!anchor) {
@@ -439,17 +433,22 @@ async function prepareDocxTemplateBlob(templateBlob: Blob, officeName?: string):
     if (!anchor) throw new Error('لم أستطع تحديد بداية المتن في هذا القالب بأمان. اختر قالبًا يحتوي على متن واضح.');
   }
 
-  // Remove donor office elements only before the real legal body. Keep Basmala,
-  // the court address, the document title and all legal opening material.
-  const directBeforeClean = Array.from(body.children) as Element[];
-  const anchorIndexBeforeClean = directBeforeClean.indexOf(anchor);
-  directBeforeClean.slice(0, anchorIndexBeforeClean < 0 ? directBeforeClean.length : anchorIndexBeforeClean).forEach((element) => {
+  // Remove donor office details only from preceding paragraphs in the same
+  // container. Never remove an enclosing table: it may hold the template sidebar
+  // and the actual body column together.
+  const anchorContainer = anchor.parentNode;
+  if (!anchorContainer) throw new Error('تعذر تحديد حاوية متن القالب.');
+  const anchorSiblings = Array.from(anchorContainer.childNodes);
+  const anchorPosition = anchorSiblings.indexOf(anchor);
+  anchorSiblings.slice(0, anchorPosition).forEach((node) => {
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const element = node as Element;
+    if (element.localName !== 'p') return;
     const text = getText(element);
     const hasGraphic = element.getElementsByTagNameNS(ns, 'drawing').length > 0 ||
       element.getElementsByTagNameNS(ns, 'pict').length > 0 ||
       element.getElementsByTagNameNS(ns, 'txbxContent').length > 0;
-    if (text === currentOfficeLine) return;
-    if (donorHeaderPattern.test(text) || (hasGraphic && !text)) element.parentNode?.removeChild(element);
+    if (text !== currentOfficeLine && (donorHeaderPattern.test(text) || (hasGraphic && !text))) element.remove();
   });
 
   const alreadyHasCurrentHeader = Array.from(body.children).some((element) => getText(element as Element) === currentOfficeLine);
