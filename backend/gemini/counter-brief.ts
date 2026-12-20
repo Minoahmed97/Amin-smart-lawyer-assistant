@@ -419,6 +419,10 @@ export default async function handler(req: any, res: any) {
     if (directExecution) {
       limitBodyString(executionReport, 260000, 'تقرير التفنيد المنقول للتنفيذ');
       limitBodyString(mandatoryRequests, 12000, 'الطلبات الإلزامية');
+      limitBodyString(caseContext, 180000, 'بيانات ملف القضية المرتبطة بالتنفيذ');
+      if (typeof executionReport !== 'string' || !executionReport.trim()) {
+        return res.status(400).json({ error: 'لا يمكن تنفيذ الصياغة المباشرة دون تقرير التفنيد المنقول. أعد نقل النتيجة من التفنيد.' });
+      }
     }
     // Free drafting keeps its independent legal-analysis stage. A transfer from
     // deconstruction skips this second analysis and uses the completed report.
@@ -440,6 +444,9 @@ export default async function handler(req: any, res: any) {
       (effectiveWorkType && effectiveWorkType.trim()) ||
       (briefType && briefType.trim()) ||
       '';
+    if (directExecution && !finalWorkType) {
+      return res.status(400).json({ error: 'نوع المستند المطلوب غير محدد في عملية النقل من التفنيد؛ ارجع وحدده قبل التنفيذ.' });
+    }
     const workTypeInstruction = finalWorkType
       ? `نوع المستند المطلوب من المحامي: ${finalWorkType}. التزم بهذا النوع.`
       : directExecution
@@ -491,6 +498,11 @@ ${draftingOnlyInstruction}
 [وضع التنفيذ]: ${directExecution ? 'تنفيذ تقرير تفنيد سابق — لا تحليل جديد' : 'صياغة حرة تتضمن التحليل القانوني'}
 [نوع المستند الأصلي المقدم للفحص]: ${String(sourceDocumentType || '').trim() || 'غير محدد'}
 [الطلبات الإلزامية التي قررها المحامي — تحفظ كما هي]: ${String(mandatoryRequests || '').trim() || 'لم يحدد المحامي طلبات إلزامية'}
+${directExecution && typeof caseContext === 'string' && caseContext.trim()
+  ? `[بيانات ومواد ملف القضية — مرجع واقعي تكميلي لا يغير قرار التفنيد أو نوع المستند]
+${caseContext}
+استخدم هذه البيانات للتحقق من الاتساق واستكمال التفاصيل ذات الصلة فقط. عند التعارض، لا تختلق حلاً ولا تغيّر نوع المستند أو الاستراتيجية؛ بيّن موضع التعارض داخل المستند عند لزومه.`
+  : ''}
 المحكمة: ${courtType || 'المحكمة المختصة'} | الدائرة: ${circuit || ''}
 الموكل وصفته: ${clientName || 'غير محدد'} — ${clientRole || 'الصفة تحتاج تحديداً إذا لم تحسمها الوقائع'}
 الخصم: ${opponentName || 'غير محدد'} | رقم الدعوى: ${caseNumber || ''} | الجلسة: ${sessionDate || ''}
