@@ -65,6 +65,15 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
   const [responseWorkType, setResponseWorkType] = useState<string>(() => {
     return persistentStorage.getItem('judicial_deconstruct_response_work_type', '__smart__') || '__smart__';
   });
+  const [customResponseWorkType, setCustomResponseWorkType] = useState<string>(() =>
+    persistentStorage.getItem('judicial_deconstruct_custom_response_work_type', ''),
+  );
+  const [sourceDocumentType, setSourceDocumentType] = useState<string>(() =>
+    persistentStorage.getItem('judicial_deconstruct_source_document_type', ''),
+  );
+  const [mandatoryRequests, setMandatoryRequests] = useState<string>(() =>
+    persistentStorage.getItem('judicial_deconstruct_mandatory_requests', ''),
+  );
   const [ourPosition, setOurPosition] = useState<string>(() => {
     return persistentStorage.getItem('judicial_deconstruct_position', '');
   });
@@ -128,6 +137,15 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
     if (clearPersistenceRef.current) persistentStorage.removeItem('judicial_deconstruct_response_work_type'); else persistentStorage.setItem('judicial_deconstruct_response_work_type', responseWorkType);
   }, [responseWorkType]);
   useEffect(() => {
+    if (clearPersistenceRef.current) persistentStorage.removeItem('judicial_deconstruct_custom_response_work_type'); else persistentStorage.setItem('judicial_deconstruct_custom_response_work_type', customResponseWorkType);
+  }, [customResponseWorkType]);
+  useEffect(() => {
+    if (clearPersistenceRef.current) persistentStorage.removeItem('judicial_deconstruct_source_document_type'); else persistentStorage.setItem('judicial_deconstruct_source_document_type', sourceDocumentType);
+  }, [sourceDocumentType]);
+  useEffect(() => {
+    if (clearPersistenceRef.current) persistentStorage.removeItem('judicial_deconstruct_mandatory_requests'); else persistentStorage.setItem('judicial_deconstruct_mandatory_requests', mandatoryRequests);
+  }, [mandatoryRequests]);
+  useEffect(() => {
     if (clearPersistenceRef.current) persistentStorage.removeItem('judicial_deconstruct_position'); else persistentStorage.setItem('judicial_deconstruct_position', ourPosition);
   }, [ourPosition]);
   useEffect(() => {
@@ -151,6 +169,9 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
     setCourtType('');
     setCaseNature('');
     setResponseWorkType('__smart__');
+    setCustomResponseWorkType('');
+    setSourceDocumentType('');
+    setMandatoryRequests('');
     setOurPosition('');
     setAdditionalFacts('');
     setAnalysisResult('');
@@ -207,7 +228,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
     e.preventDefault();
     if (isUploadingDoc) return;
     if (!opponentBriefText.trim()) {
-      setDeconstructError('يرجى لصق نص مذكرة الخصم أو رفع مستند وورد أو ملف بي دي إف.');
+      setDeconstructError('يرجى إدراج المستند أو النص المراد فحصه، أو رفع ملف وورد أو بي دي إف أو صورة.');
       return;
     }
 
@@ -224,7 +245,9 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
         opponentBriefText,
         courtType,
         caseNature,
-        judicialWorkType: responseWorkType === '__smart__' ? '' : responseWorkType,
+        judicialWorkType: responseWorkType === '__custom__' ? customResponseWorkType.trim() : (responseWorkType === '__smart__' ? '' : responseWorkType),
+        sourceDocumentType,
+        mandatoryRequests,
         ourPosition,
         additionalFacts,
         caseContext,
@@ -242,7 +265,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
     } catch (err: any) {
       if (operationId !== resultOperationRef.current) return;
       console.warn('Deconstruct error:', err);
-      setDeconstructError(err?.message || 'تعذر استكمال تفكيك المذكرة.');
+      setDeconstructError(err?.message || 'تعذر استكمال فحص المستند.');
     } finally {
       if (operationId === resultOperationRef.current) setIsLoading(false);
     }
@@ -389,7 +412,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
           <div className="flex items-center justify-between pb-3 border-b border-slate-800">
             <h3 className="font-bold text-white text-sm flex items-center gap-2">
               <ShieldAlert className="w-4 h-4 text-[#b45309]" />
-              <span>مذكرة الخصم وبيانات القضية</span>
+              <span>المستند المقدم للفحص وبيانات القضية</span>
             </h3>
             <span className="text-[11px] text-amber-300 bg-amber-950/60 px-2 py-0.5 rounded border border-amber-500/30">
               بيانات الإدخال
@@ -415,8 +438,8 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
                 return updatedDoc;
               });
             }}
-            title="رفع مذكرة الخصم (وورد / بي دي إف / صور)"
-            description="يدعم ملفات وورد القديمة والحديثة، ويمكن استخراج النص من المستندات المصورة بحسب جودة الصورة."
+            title="رفع المستند المقدم للفحص (وورد / بي دي إف / صور)"
+            description="ارفع أي مستند قضائي أو رسمي أو عقد أو محضر أو صحيفة أو حافظة أو إنذار؛ وسيُصنّف نوعه من محتواه ما لم تحدده."
           />
 
           {uploadedDocName && (
@@ -441,7 +464,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="text-xs font-bold text-amber-300">
-                  نص مذكرة أو طلبات الخصم:
+                  نص المستند أو المراسلة أو الإجراء المراد فحصه:
                 </label>
                 <div className="flex items-center gap-2">
                   <VoiceDictateButton
@@ -452,7 +475,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
                         return updated;
                       });
                     }}
-                    title="إملاء نص مذكرة الخصم"
+                    title="إملاء نص المستند المقدم للفحص"
                   />
                   <span className="text-[11px] text-slate-400 font-mono">
                     {opponentBriefText.length} حرف
@@ -463,7 +486,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
                 rows={8}
                 value={opponentBriefText}
                 onChange={(e) => setOpponentBriefText(e.target.value)}
-                placeholder="الصق نص مذكرة الخصم هنا أو ارفع ملف وورد أو ملف بي دي إف أعلاه..."
+                placeholder="الصق نص المستند هنا أو ارفع ملف وورد أو بي دي إف أو صورة. قد يكون إنذارًا أو صحيفة دعوى أو حافظة أو مذكرة أو غير ذلك..."
                 className="w-full bg-slate-900 border border-slate-700 rounded-xl p-3 text-white text-xs sm:text-sm font-sans leading-relaxed focus:outline-none focus:border-[#b45309]"
               ></textarea>
             </div>
@@ -481,24 +504,62 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
               <p className="text-[11px] text-slate-400 leading-relaxed">
                 يفحص المساعد خزنة الحساب الحالي تلقائياً بحثاً عن نموذج مطابق أو قريب ومفيد. وإذا لم يجد نموذجاً مناسباً، ينشئ التفنيد والرد من الصفر دون توقف ودون طلب اختيار نموذج.
               </p>
-              <div className="mt-3">
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  نوع المستند الذي تريد الرد به:
-                </label>
-                <select
-                  value={responseWorkType}
-                  onChange={(e) => setResponseWorkType(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-xs focus:outline-none focus:border-[#b45309]"
-                >
-                  <option value="__smart__">تحديد ذكي حسب القضية والمستند</option>
-                  <option value="مذكرة رد أو دفوع">مذكرة رد أو دفوع</option>
-                  <option value="عريضة أو صحيفة دعوى">عريضة أو صحيفة دعوى</option>
-                  <option value="صحيفة طعن">صحيفة طعن</option>
-                  <option value="حافظة مستندات">حافظة مستندات</option>
-                  <option value="إنذار">إنذار</option>
-                  <option value="تعقيب">تعقيب</option>
-                  <option value="إجراء أو مستند قانوني آخر">إجراء أو مستند قانوني آخر</option>
-                </select>
+              <div className="space-y-3 mt-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">نوع المستند المقدم للفحص (اختياري — اتركه فارغًا ليصنّفه المساعد):</label>
+                  <input
+                    type="text"
+                    value={sourceDocumentType}
+                    onChange={(e) => setSourceDocumentType(e.target.value)}
+                    placeholder="مثال: إنذار رسمي، صحيفة دعوى، حافظة مستندات، حكم، تقرير خبير..."
+                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white text-xs focus:outline-none focus:border-[#b45309]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">نوع المستند الذي تريد إنشاءه بناءً على الفحص:</label>
+                  <select
+                    value={responseWorkType}
+                    onChange={(e) => setResponseWorkType(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white text-xs focus:outline-none focus:border-[#b45309]"
+                  >
+                    <option value="__smart__">يحدده العقل القانوني وفق الأوراق والمرحلة</option>
+                    <option value="مذكرة بدفاع">مذكرة بدفاع</option>
+                    <option value="مذكرة رد وتعقيب">مذكرة رد وتعقيب</option>
+                    <option value="مذكرة ختامية أو تكميلية">مذكرة ختامية أو تكميلية</option>
+                    <option value="صحيفة دعوى">صحيفة دعوى</option>
+                    <option value="صحيفة استئناف أو أسباب استئناف">صحيفة استئناف أو أسباب استئناف</option>
+                    <option value="صحيفة طعن بالنقض أو مذكرة بأسبابه">صحيفة طعن بالنقض أو مذكرة بأسبابه</option>
+                    <option value="حافظة مستندات">حافظة مستندات</option>
+                    <option value="إنذار رسمي على يد محضر">إنذار رسمي على يد محضر</option>
+                    <option value="تظلم من قرار إداري">تظلم من قرار إداري</option>
+                    <option value="صحيفة دعوى أو طلب أمام مجلس الدولة">صحيفة دعوى أو طلب أمام مجلس الدولة</option>
+                    <option value="مرافعة شفوية جنائية">مرافعة شفوية جنائية</option>
+                    <option value="مرافعة شفوية مدنية أو إدارية">مرافعة شفوية مدنية أو إدارية</option>
+                    <option value="طلب عارض أو طلب إثبات">طلب عارض أو طلب إثبات</option>
+                    <option value="طلب وقف تنفيذ">طلب وقف تنفيذ</option>
+                    <option value="إجراء أو مستند قضائي آخر">إجراء أو مستند قضائي آخر</option>
+                    <option value="__custom__">نوع آخر أكتبه بنفسي</option>
+                  </select>
+                  {responseWorkType === '__custom__' && (
+                    <input
+                      type="text"
+                      value={customResponseWorkType}
+                      onChange={(e) => setCustomResponseWorkType(e.target.value)}
+                      placeholder="اكتب الاسم الدقيق للمستند أو العمل القضائي"
+                      className="mt-2 w-full bg-slate-950 border border-amber-500/50 rounded-lg px-3 py-2 text-white text-xs focus:outline-none focus:border-[#b45309]"
+                    />
+                  )}
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">الطلبات الإلزامية التي يجب الحفاظ عليها (اختياري):</label>
+                  <textarea
+                    rows={2}
+                    value={mandatoryRequests}
+                    onChange={(e) => setMandatoryRequests(e.target.value)}
+                    placeholder="اكتب الطلبات التي لا يجوز حذفها أو تغييرها. اتركه فارغًا ليقترح المساعد الطلبات المناسبة التي تسندها الأوراق."
+                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white text-xs focus:outline-none focus:border-[#b45309]"
+                  />
+                </div>
               </div>
             </div>
 
@@ -572,7 +633,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
               ) : isLoading ? (
                 <>
                   <Loader2 className="w-5 h-5 animate-spin text-amber-200" />
-                  <span>جاري تفنيد المستند وصياغة الرد القضائي...</span>
+                  <span>جاري فحص المستند وتحليل الموقف وتحديد الإجراء المناسب...</span>
                 </>
               ) : (
                 <>
@@ -633,9 +694,15 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
                       onClick={() => {
                         if (onTransferToDrafting) {
                           const selectedResponseType =
-                            responseWorkType && responseWorkType !== '__smart__'
-                              ? responseWorkType
-                              : transferSections.documentType || '';
+                            responseWorkType === '__custom__'
+                              ? customResponseWorkType.trim()
+                              : responseWorkType !== '__smart__'
+                                ? responseWorkType
+                                : transferSections.documentType || '';
+                          if (!selectedResponseType.trim()) {
+                            window.alert('لم يتحدد نوع المستند المطلوب من نتيجة التفنيد. راجع التقرير أو حدده يدويًا قبل النقل إلى التنفيذ.');
+                            return;
+                          }
                           const extractedFacts = transferSections.facts || [
                             additionalFacts.trim() ? '[وقائع ومعلومات إضافية قدمها المحامي]:\n' + additionalFacts.trim() : '',
                             opponentBriefText.trim()
@@ -650,6 +717,10 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
                             facts: extractedFacts,
                             defenses: draftingBrief,
                             documentType: selectedResponseType,
+                            sourceDocumentType: transferSections.sourceDocumentType || sourceDocumentType,
+                            mandatoryRequests,
+                            draftingRequests: transferSections.requests || mandatoryRequests,
+                            executionReport: [legalStrategyRecommendation, analysisReport].filter(Boolean).join('\n\n'),
                             caseNature,
                             analysisContext: [legalStrategyRecommendation, analysisReport].filter(Boolean).join('\n\n'),
                             sourceDocumentText: opponentBriefText,
