@@ -623,15 +623,12 @@ async function retryDeadlineDraftingJob(
 ): Promise<boolean> {
   const message = String((error as any)?.message || error || '');
   const status = Number((error as any)?.statusCode || (error as any)?.status || (message.match(/"(?:code|status)"\s*:\s*(\d{3})/i) || message.match(/(?:HTTP|statusCode|code)[^0-9]{0,8}(425|429|503|504)/i) || [])[1] || 0);
-  // A model-scoped Gemini Free Tier quota does not mean every model/key is exhausted.
-  // Retry the same durable job so its saved drafting ledger can continue.
-  const modelScopedQuota = status === 429 &&
-    /RESOURCE_EXHAUSTED|GenerateRequestsPerDayPerProjectPerModel|PerProjectPerModel/i.test(message) &&
-    /quotaDimensions[\s\S]{0,300}model|model[\s\S]{0,100}gemini/i.test(message) &&
-    !/project[- ]wide|quota for (?:the )?(?:entire )?project|spend.?cap|billing.?limit/i.test(message);
+  // Persist model-scoped daily quota separately from transient provider timeouts.
+  const quotaInfo = getModelScopedQuotaInfo(message);
+  const isPersistedQuotaWait = /النماذج المتاحة.*مستنفدة الحصة|drafting models exhausted quota/i.test(message);
   const deadlineFailure = [425, 503, 504].includes(status) ||
-    /deadline.?exceeded|deadline expired|انتهى الوقت المتاح|timed?\s*out|high demand|service unavailable|temporarily unavailable/i.test(message);
-  if (!deadlineFailure && !modelScopedQuota) return false;
+    /deadline.?exceeded|deadline expired|انتهى الوقت المتاح|انتهت المهلة|timed?\s*out|high demand|service unavailable|temporarily unavailable/i.test(message);
+  if (!deadlineFailure && !quotaInfo && !isPersistedQuotaWait) return false;
 
   // The drafting handler checkpoints its chunk/reduction ledger directly in
   // the running job payload. The worker's local payload is an older snapshot;
@@ -653,9 +650,7 @@ async function retryDeadlineDraftingJob(
   for (const [key, value] of Object.entries(latestPayload)) {
     if (typeof value === 'string') mergedPayload[key] = value;
   }
-  const quotaInfo = getModelScopedQuotaInfo(message);
   const allModels = GEMINI_MODELS.map((model) => model.toLowerCase());
-  const isPersistedQuotaWait = /النماذج المتاحة.*مستنفدة الحصة|drafting models exhausted quota/i.test(message);
   const retryable = [425, 503, 504].includes(status) || Boolean(quotaInfo) || isPersistedQuotaWait ||
     /deadline.?exceeded|deadline expired|انتهى الوقت المتاح|انتهت المهلة|timed?\s*out|high demand|service unavailable|temporarily unavailable/i.test(message);
   if (!retryable) return false;
@@ -676,7 +671,7 @@ async function retryDeadlineDraftingJob(
   } catch {}
   for (const model of previouslyExcluded) {
     const normalized = model.toLowerCase();
-    if (!quotaUntil[normalized]) quotaUntil[normalized] = Date.now() + 16 * 60 * 60 * 1000;
+    if (!quotaUntil[normalized]) quotaUntil[normalized] = Date.now() + 24 * 60 * 60 * 1000;
   }
   if (quotaInfo?.model) quotaUntil[quotaInfo.model.toLowerCase()] = Date.now() + quotaInfo.retryDelayMs;
 
