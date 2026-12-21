@@ -14,6 +14,7 @@ import { validateBase64Payload, limitBodyString } from '../security.ts';
 import { neonJobStore } from '../neonJobStore.ts';
 import { get, del } from '@vercel/blob';
 import { getNeonSql } from '../neon.ts';
+import { GEMINI_MODELS } from '../keyRotation.ts';
 
 const TASK_HANDLERS: Record<string, (req: any, res: any) => any> = {
   'counter-brief': counterBriefHandler,
@@ -652,10 +653,56 @@ async function retryDeadlineDraftingJob(
   for (const [key, value] of Object.entries(latestPayload)) {
     if (typeof value === 'string') mergedPayload[key] = value;
   }
-  const attempts = Math.max(0, Number(mergedPayload._draftingRetryCount || 0));
-  if (attempts >= 8) return false;
+  const quotaInfo = getModelScopedQuotaInfo(message);
+  const allModels = GEMINI_MODELS.map((model) => model.toLowerCase());
+  const isPersistedQuotaWait = /النماذج المتاحة.*مستنفدة الحصة|drafting models exhausted quota/i.test(message);
+  const retryable = [425, 503, 504].includes(status) || Boolean(quotaInfo) || isPersistedQuotaWait ||
+    /deadline.?exceeded|deadline expired|انتهى الوقت المتاح|انتهت المهلة|timed?\\s*out|high demand|service unavailable|temporarily unavailable/i.test(message);
+  if (!retryable) return false;
 
-  const nextPayload = { ...mergedPayload, _draftingRetryCount: String(attempts + 1) };
+  let quotaUntil: Record<string, number> = {};
+  let previouslyExcluded: string[] = [];
+  try {
+    const parsed = JSON.parse(mergedPayload._draftingModelQuotaUntil || '{}');
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      for (const [model, until] of Object.entries(parsed)) {
+        if (typeof until === 'number' && Number.isFinite(until)) quotaUntil[model.toLowerCase()] = until;
+      }
+    }
+  } catch {}
+  try {
+    const parsed = JSON.parse(mergedPayload._draftingExcludedModels || '[]');
+    if (Array.isArray(parsed)) previouslyExcluded = parsed.filter((value: unknown): value is string => typeof value === 'string');
+  } catch {}
+  for (const model of previouslyExcluded) {
+    const normalized = model.toLowerCase();
+    if (!quotaUntil[normalized]) quotaUntil[normalized] = Date.now() + 16 * 60 * 60 * 1000;
+  }
+  if (quotaInfo?.model) quotaUntil[quotaInfo.model.toLowerCase()] = Date.now() + quotaInfo.retryDelayMs;
+
+  const now = Date.now();
+  const excludedModels = Object.entries(quotaUntil)
+    .filter(([model, until]) => allModels.includes(model) && until > now)
+    .map(([model]) => model);
+  const allModelsBlocked = allModels.every((model) => excludedModels.includes(model));
+  if (isPersistedQuotaWait && !allModelsBlocked) return false;
+
+  const attempts = Math.max(0, Number(mergedPayload._draftingRetryCount || 0));
+  if (attempts >= 12) return false;
+  const futureResets = Object.entries(quotaUntil)
+    .filter(([model, until]) => allModels.includes(model) && until > Date.now())
+    .map(([, until]) => until);
+  const delaySeconds = allModelsBlocked && futureResets.length
+    ? Math.max(60, Math.ceil((Math.min(...futureResets) - Date.now()) / 1000) + 30)
+    : 45;
+
+  const nextPayload: Record<string, string> = {
+    ...mergedPayload,
+    _draftingRetryCount: String(attempts + 1),
+    _draftingExcludedModels: JSON.stringify(excludedModels),
+    _draftingModelQuotaUntil: JSON.stringify(quotaUntil),
+    _draftingRetryAt: String(Date.now() + delaySeconds * 1000),
+  };
   delete nextPayload._resumePartialText;
   const response = await neonJobStore(
     `${JOB_TABLE}?id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.counter-brief&status=eq.running`,
@@ -664,7 +711,9 @@ async function retryDeadlineDraftingJob(
       headers: { Prefer: 'return=representation' },
       body: JSON.stringify({
         status: 'queued',
-        error: 'توقفت محاولة Gemini مؤقتاً (مهلة تنفيذ أو حصة نموذج)؛ حُفظت الأجزاء المكتملة ونقطة الاستكمال وستُعاد المحاولة تلقائياً.',
+        error: allModelsBlocked
+          ? 'حصة نماذج الصياغة اليومية مستنفدة حالياً؛ تم حفظ المستند وسيُستكمل تلقائياً عند إعادة إتاحة أحد النماذج.'
+          : 'توقفت محاولة Gemini مؤقتاً؛ حُفظت الأجزاء المكتملة ونقطة الاستكمال وستُعاد المحاولة تلقائياً.',
         payload: nextPayload,
         partial_result: partialText,
         updated_at: new Date().toISOString(),
@@ -675,14 +724,15 @@ async function retryDeadlineDraftingJob(
   const rows = await response.json().catch(() => []);
   if (!Array.isArray(rows) || !rows.length) return false;
   try {
-    await enqueueDurableAiJob(jobId);
+    await enqueueDurableAiJob(jobId, delaySeconds);
   } catch (queueError: any) {
-    scheduleBackground(dispatchQueuedJob(jobId));
+    if (delaySeconds <= 45) scheduleBackground(dispatchQueuedJob(jobId));
     console.warn('Drafting deadline retry delivery deferred:', safeDiagnosticMessage(queueError?.message || queueError));
   }
   console.info('Drafting job checkpoint retained for automatic resume:', JSON.stringify({
     jobId, retryCount: attempts + 1, savedOutputCharacters: partialText.length,
     hasLedgerCheckpoint: Boolean(nextPayload._draftingState),
+    excludedModels, delaySeconds, quotaWait: allModelsBlocked,
   }));
   return true;
 }
@@ -1247,8 +1297,10 @@ export default async function handler(req: any, res: any) {
       // repair a stalled queue without creating a second generation job.
       const queuedPayload = job.payload && typeof job.payload === 'object' ? job.payload : {};
       const deconstructRetryAt = Number(queuedPayload._deconstructRetryAt || 0);
+      const draftingRetryAt = Number(queuedPayload._draftingRetryAt || 0);
       const waitingForDeconstructionQuotaReset = job.task_type === 'deconstruct' && Number.isFinite(deconstructRetryAt) && deconstructRetryAt > Date.now();
-      if (job.status === 'queued' && !waitingForDeconstructionQuotaReset && Number.isFinite(lastActivityAt) && Date.now() - lastActivityAt >= 60_000) {
+      const waitingForDraftingQuotaReset = job.task_type === 'counter-brief' && Number.isFinite(draftingRetryAt) && draftingRetryAt > Date.now();
+      if (job.status === 'queued' && !waitingForDeconstructionQuotaReset && !waitingForDraftingQuotaReset && Number.isFinite(lastActivityAt) && Date.now() - lastActivityAt >= 60_000) {
         const queuedAgain = await neonJobStore(
           `${JOB_TABLE}?id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(session.userId)}&status=eq.queued&updated_at=lt.${encodeURIComponent(new Date(Date.now() - 60_000).toISOString())}`,
           {
