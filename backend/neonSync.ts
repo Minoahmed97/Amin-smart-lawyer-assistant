@@ -27,19 +27,22 @@ export async function fetchServerCloudGeminiKeys(_timeoutMs?: number, forceRefre
 
 export async function fetchServerCloudGeminiKeyRuntimeStatuses(): Promise<Array<{masked:string;runtimeStatus:GeminiKeyRuntimeStatus;lastModel:string|null;lastError:string|null;lastAttemptAt:string|null}>> {
   const sql=getNeonSql(); const ownerId=await getPrimaryOwnerId();
-  const rows=await sql`SELECT encrypted_key,status,last_model,last_error,last_attempt_at FROM app_gemini_keys WHERE owner_id=${ownerId} ORDER BY sort_order,created_at,id`;
+  // Use only columns present in the deployed app_gemini_keys schema.
+  const rows=await sql`SELECT encrypted_key,status,last_error,last_checked_at FROM app_gemini_keys WHERE owner_id=${ownerId} ORDER BY sort_order,created_at,id`;
   return (rows as any[]).map(row=>{
     let key=''; try { key=decryptSecret(String(row.encrypted_key||'')); } catch {}
     const status=String(row.status||'not_tested');
-    return {masked:maskManagedGeminiKey(sanitizeGeminiKey(key)),runtimeStatus:(['not_tested','working','invalid','quota','temporary','error'].includes(status)?status:'not_tested') as GeminiKeyRuntimeStatus,lastModel:typeof row.last_model==='string'?row.last_model:null,lastError:typeof row.last_error==='string'?row.last_error:null,lastAttemptAt:row.last_attempt_at?new Date(row.last_attempt_at).toISOString():null};
+    return {masked:maskManagedGeminiKey(sanitizeGeminiKey(key)),runtimeStatus:(['not_tested','working','invalid','quota','temporary','error'].includes(status)?status:'not_tested') as GeminiKeyRuntimeStatus,lastModel:null,lastError:typeof row.last_error==='string'?row.last_error:null,lastAttemptAt:row.last_checked_at?new Date(row.last_checked_at).toISOString():null};
   });
 }
 export async function recordServerCloudGeminiKeyAttempt(geminiKey:string,model:string,runtimeStatus:Exclude<GeminiKeyRuntimeStatus,'not_tested'>,errorMessage?:string):Promise<void>{
   const clean=sanitizeGeminiKey(geminiKey); if(!isValidKeyFormat(clean)) return;
   const sql=getNeonSql(); const ownerId=await getPrimaryOwnerId(); const fingerprint=fingerprintSecret(clean);
-  const rows=await sql`UPDATE app_gemini_keys SET status=${runtimeStatus},last_model=${String(model||'').slice(0,120)},last_error=${errorMessage?String(errorMessage).slice(0,500):null},last_attempt_at=now(),last_checked_at=now(),last_used_at=now(),success_count=success_count+${runtimeStatus==='working'?1:0},failure_count=failure_count+${runtimeStatus==='working'?0:1},updated_at=now() WHERE owner_id=${ownerId} AND key_fingerprint=${fingerprint} RETURNING id`;
+  const diagnostic=[String(model||'').slice(0,120),errorMessage?String(errorMessage).slice(0,360):''].filter(Boolean).join(' — ').slice(0,500);
+  const rows=await sql`UPDATE app_gemini_keys SET status=${runtimeStatus},last_error=${diagnostic||null},last_checked_at=now(),last_used_at=now(),success_count=success_count+${runtimeStatus==='working'?1:0},failure_count=failure_count+${runtimeStatus==='working'?0:1},updated_at=now() WHERE owner_id=${ownerId} AND key_fingerprint=${fingerprint} RETURNING id`;
   if(!(rows as any[]).length) throw new Error('لم يتم العثور على مفتاح Gemini لتحديث حالته في Neon.');
 }
+
 async function saveKey(table:'app_gemini_keys'|'app_gemini_ocr_keys',raw:string):Promise<boolean>{
   const key=sanitizeGeminiKey(raw); if(!isValidKeyFormat(key)) throw new Error('صيغة مفتاح Gemini غير صالحة.');
   const sql=getNeonSql(); const ownerId=await getPrimaryOwnerId(); const encrypted=encryptSecret(key); const fingerprint=fingerprintSecret(key);
