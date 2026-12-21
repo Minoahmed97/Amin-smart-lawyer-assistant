@@ -38,7 +38,7 @@ export async function fetchServerCloudGeminiKeyRuntimeStatuses(): Promise<Array<
 export async function recordServerCloudGeminiKeyAttempt(geminiKey:string,model:string,runtimeStatus:Exclude<GeminiKeyRuntimeStatus,'not_tested'>,errorMessage?:string):Promise<void>{
   const clean=sanitizeGeminiKey(geminiKey); if(!isValidKeyFormat(clean)) return;
   const sql=getNeonSql(); const ownerId=await getPrimaryOwnerId(); const fingerprint=fingerprintSecret(clean);
-  const diagnostic=[String(model||'').slice(0,120),errorMessage?String(errorMessage).slice(0,360):''].filter(Boolean).join(' — ').slice(0,500);
+  const diagnostic=errorMessage?String(errorMessage).slice(0,500):null;
   const rows=await sql`UPDATE app_gemini_keys SET status=${runtimeStatus},last_error=${diagnostic||null},last_checked_at=now(),last_used_at=now(),success_count=success_count+${runtimeStatus==='working'?1:0},failure_count=failure_count+${runtimeStatus==='working'?0:1},updated_at=now() WHERE owner_id=${ownerId} AND key_fingerprint=${fingerprint} RETURNING id`;
   if(!(rows as any[]).length) throw new Error('لم يتم العثور على مفتاح Gemini لتحديث حالته في Neon.');
 }
