@@ -81,8 +81,8 @@ function markRotationFailure(
     const detailsText = (() => {
       try { return JSON.stringify(error); } catch { return message; }
     })().toLowerCase();
-    const retryDelayMatch = detailsText.match(/(?:retrydelay|retry_delay)[^0-9]{0,40}(\\d+(?:\\.\\d+)?)s/i);
-    const retryInMatch = message.match(/retry in\\s+(?:(\\d+)h\\s*)?(?:(\\d+)m\\s*)?(?:(\\d+)s)?/i);
+    const retryDelayMatch = detailsText.match(/(?:retrydelay|retry_delay)[^0-9]{0,40}(\d+(?:\\.\d+)?)s/i);
+    const retryInMatch = message.match(/retry in\s+(?:(\d+)h\s*)?(?:(\d+)m\s*)?(?:(\d+)s)?/i);
     const retryMs = Math.max(
       retryDelayMatch ? Number(retryDelayMatch[1]) * 1000 : 0,
       retryInMatch ? ((Number(retryInMatch[1]) || 0) * 3600 +
@@ -197,7 +197,7 @@ async function persistGeminiAttemptStatus(
 function safeGeminiDiagnostic(error: any): string {
   return String(error?.message || error || 'unknown')
     .replace(/(?:AIza|AQ\.)[A-Za-z0-9._-]{20,}/g, '[REDACTED_GEMINI_KEY]')
-    .replace(/\\bBearer\\s+[^\\s,;]+/gi, 'Bearer [REDACTED]')
+    .replace(/\\bBearer\s+[^\s,;]+/gi, 'Bearer [REDACTED]')
     .slice(0, 500);
 }
 
