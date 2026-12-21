@@ -60,7 +60,14 @@ function isCooling(map: Map<string, number>, id: string, now = Date.now()): bool
   return true;
 }
 
-function markRotationFailure( key: string, model: string, error: any, pool: 'general' | 'ocr' = 'general', kindOverride?: 'quota' | 'invalid' | 'temporary' | 'other', quotaOnlyKeyExclusion = false, ): 'quota' | 'invalid' | 'temporary' | 'other' {
+function markRotationFailure(
+  key: string,
+  model: string,
+  error: any,
+  pool: 'general' | 'ocr' = 'general',
+  kindOverride?: 'quota' | 'invalid' | 'temporary' | 'other',
+  quotaOnlyKeyExclusion = false,
+): 'quota' | 'invalid' | 'temporary' | 'other' {
   const keyCooldowns = pool === 'ocr' ? ocrKeyCooldownUntil : keyCooldownUntil;
   const pairCooldowns = pool === 'ocr' ? ocrKeyModelCooldownUntil : keyModelCooldownUntil;
   const invalidKeys = pool === 'ocr' ? permanentlyInvalidOCRKeys : permanentlyInvalidKeys;
@@ -167,7 +174,12 @@ function maskGeminiKey(key: string): string {
   return key.length > 8 ? key.slice(0, 4) + '...' + key.slice(-4) : '****';
 }
 
-async function persistGeminiAttemptStatus( key: string, model: string, kind: 'success' | 'quota' | 'invalid' | 'temporary' | 'other', error?: any, ): Promise<void> {
+async function persistGeminiAttemptStatus(
+  key: string,
+  model: string,
+  kind: 'success' | 'quota' | 'invalid' | 'temporary' | 'other',
+  error?: any,
+): Promise<void> {
   const runtimeStatus = kind === 'success' ? 'working'
     : kind === 'invalid' ? 'invalid'
     : kind === 'quota' ? 'quota'
@@ -578,7 +590,11 @@ export function getVercelGeminiKeys(): string[] {
   return keys;
 }
 
-async function getAvailableGeminiKeys( timeoutMs?: number, managedOnly = false, forceRefresh = false, ): Promise<string[]> {
+async function getAvailableGeminiKeys(
+  timeoutMs?: number,
+  managedOnly = false,
+  forceRefresh = false,
+): Promise<string[]> {
   // Legal drafting uses the platform-managed key vault in Supabase as its
   // single source of truth. Do not silently fall back to Vercel env vars or
   // local files if the managed-key read fails.
@@ -816,7 +832,14 @@ export async function executeWithKeyRotation<T>(
   throw lastError || timeoutError();
 }
 
-export async function executeWithKeyRotationStream( action: (ai: GoogleGenAI, key: string, model: string) => Promise<AsyncIterable<any>>, onChunk: (text: string) => void, preferredModels: string[] = GEMINI_MODELS, _ignoredClientFallbackKey?: string, _legacyForceGeminiFallback = false, executionOptions?: KeyRotationExecutionOptions ): Promise<void> {
+export async function executeWithKeyRotationStream(
+  action: (ai: GoogleGenAI, key: string, model: string) => Promise<AsyncIterable<any>>,
+  onChunk: (text: string) => void,
+  preferredModels: string[] = GEMINI_MODELS,
+  _ignoredClientFallbackKey?: string,
+  _legacyForceGeminiFallback = false,
+  executionOptions?: KeyRotationExecutionOptions
+): Promise<void> {
   const deadlineAt = Number(executionOptions?.deadlineAt || (Date.now() + 270000));
   const timeoutError = () => Object.assign(new Error('انتهت المهلة المتاحة للتوليد.'), { status: 504, statusCode: 504 });
   const draftingMode = executionOptions?.draftingMode === true;
@@ -873,7 +896,7 @@ export async function executeWithKeyRotationStream( action: (ai: GoogleGenAI, ke
         let partialCharacters = 0;
         let emittedAnyChunk = false;
         try {
-          const ai = withAdaptiveAnswerLength(createGeminiClient(currentKey, Math.min(30000, deadlineAt - Date.now())));
+          const ai = withAdaptiveAnswerLength(createGeminiClient(currentKey, Math.min(draftingMode ? 100_000 : 30_000, deadlineAt - Date.now())));
           const stream = await action(ai, currentKey, model);
           for await (const chunk of stream) {
             const text = typeof chunk?.text === 'string' ? chunk.text : '';
