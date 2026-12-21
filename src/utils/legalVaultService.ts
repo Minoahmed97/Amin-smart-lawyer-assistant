@@ -325,6 +325,14 @@ function rankVaultModels(models: LawModelItem[], criteria: LawVaultSearchCriteri
   const tokenWeight = (token: string) => 1 + Math.log((models.length + 1) / ((documentFrequency.get(token) || 0) + 1));
   const totalTopicWeight = [...requestedTokens].reduce((sum, token) => sum + tokenWeight(token), 0);
 
+  // Subject words of the requested work (e.g. صحة توقيع، أجازة مرضية) matched against the model title.
+  const generic = new Set('صحيفة عريضة دعوى مذكرة بدفاع محكمة في على من'.split(' ').map((w) => normalizeVaultText(w)));
+  const subjectWords = normalizeVaultText(requestedType).split(/\s+/).filter((w) => w.length > 1 && !generic.has(w));
+  const subjectHits = (model: LawModelItem) => {
+    const title = normalizeVaultText(`${model.judicialWorkType || ''} ${model.title || ''}`);
+    return subjectWords.filter((w) => title.includes(w)).length;
+  };
+
   return models.map((model, index) => {
     const meta = `${model.judicialWorkType || ''} ${model.title || ''} ${model.category || ''} ${model.notes || ''}`;
     const normalizedMeta = normalizeVaultText(meta);
@@ -375,7 +383,7 @@ function rankVaultModels(models: LawModelItem[], criteria: LawVaultSearchCriteri
     // case subject, court, or judicial-work type.
     score += Math.max(1, Math.min(5, Number(model.weight) || 3));
     return { model, score, index, modelDocFamily, modelLegalFamily, exactTypeMatch: modelMatchesRequestedType(model, requestedType), sameLegalFamily: Boolean(requestedLegalFamily && modelLegalFamily === requestedLegalFamily), sameCourt: Boolean(normalizedCourt && (normalizedMeta.includes(normalizedCourt) || normalizedContent.includes(normalizedCourt))), sameDocumentFamily: Boolean(requestedDocFamily && modelDocFamily === requestedDocFamily) };
-  }).sort((a, b) => Number(b.exactTypeMatch) - Number(a.exactTypeMatch) || Number(b.sameDocumentFamily) - Number(a.sameDocumentFamily) || Number(b.sameLegalFamily) - Number(a.sameLegalFamily) || Number(b.sameCourt) - Number(a.sameCourt) || b.score - a.score || a.index - b.index);
+  }).sort((a, b) => Number(b.exactTypeMatch) - Number(a.exactTypeMatch) || subjectHits(b.model) - subjectHits(a.model) || Number(b.sameDocumentFamily) - Number(a.sameDocumentFamily) || Number(b.sameLegalFamily) - Number(a.sameLegalFamily) || Number(b.sameCourt) - Number(a.sameCourt) || b.score - a.score || a.index - b.index);
 }
 
 export function findSimilarModels(criteria: LawVaultSearchCriteria, userId?: string): LawModelItem[] {
@@ -479,6 +487,7 @@ function legalFamily(value: string): string {
 function documentFamily(value: string): string {
   const text = canonicalDocumentType(value);
   if (!text) return '';
+  if (text.includes('استئناف') && !text.includes('مذكرة')) return 'عريضة أو صحيفة افتتاحية';
   if (text.includes('صحيفة دعوى') || text.includes('عريضة')) return 'عريضة أو صحيفة افتتاحية';
   if (text.includes('مذكرة')) return 'مذكرة';
   if (text.includes('تفنيد')) return 'رد أو تفنيد';
@@ -494,7 +503,8 @@ export function getCachedLawyerStyleContext(searchCriteria?: LawVaultSearchCrite
 
   const sourceModels = getAllLawModels(userId).filter((model) => String(model.content || '').trim());
   if (!sourceModels.length) {
-    return `[بصمة أسلوب المحامي — سياق للمهمة الحالية] [لا توجد نماذج شخصية محفوظة في خزنة هذا الحساب. لا تدّعِ استخدام أسلوب مرجعي؛ اكتب وفق المعلومات الحالية فقط.]`;
+    return `[بصمة أسلوب المحامي — سياق للمهمة الحالية]
+[لا توجد نماذج شخصية محفوظة في خزنة هذا الحساب. لا تدّعِ استخدام أسلوب مرجعي؛ اكتب وفق المعلومات الحالية فقط.]`;
   }
 
   const cachedAnalysis = getCachedVaultAnalysis(sourceModels, userId);
@@ -508,7 +518,8 @@ export function getCachedLawyerStyleContext(searchCriteria?: LawVaultSearchCrite
     ? sourceModels.find((model) => model.id === bestRanked.model.id)
     : undefined;
   if (!bestModel) {
-    return `[بصمة أسلوب المحامي — سياق للمهمة الحالية] [لا يوجد نموذج يحتوي على نص قابل للاستخدام في خزنة هذا الحساب. اكتب وفق المعلومات الحالية فقط.]`;
+    return `[بصمة أسلوب المحامي — سياق للمهمة الحالية]
+[لا يوجد نموذج يحتوي على نص قابل للاستخدام في خزنة هذا الحساب. اكتب وفق المعلومات الحالية فقط.]`;
   }
 
   const requestedType = criteria.judicialWorkType || criteria.briefType || '';
@@ -519,7 +530,21 @@ export function getCachedLawyerStyleContext(searchCriteria?: LawVaultSearchCrite
   const familyLine = requestedLegalFamily ? `الفرع القانوني الأقرب: ${requestedLegalFamily}.` : 'يراعى الفرع القانوني الثابت من وقائع المهمة.';
   const courtLine = criteria.courtType ? `المحكمة أو الجهة: ${criteria.courtType}.` : 'تراعى جهة القضاء المحددة في المهمة.';
 
-  return `[بصمة أسلوب المحامي — ملف محلي مستخلص مسبقاً من خزنة هذا الحساب] ${typeLine} ${familyLine} ${courtLine} النموذج الأقرب المختار من جميع نماذج الخزانة: ${metadata || 'نموذج شخصي محفوظ'}. تم اختيار النموذج وفق نوع العمل والفرع القضائي والمحكمة وموضوع القضية، مع اعتبار الوزن المحفوظ عامل ترجيح ثانوياً فقط. [ملامح الأسلوب المستخلصة والمحفوظة محلياً] - ${styleProfile} [قواعد تطبيق البصمة] - طبّق طريقة المحامي في الترويسة وتسلسل الأقسام وطول الفقرات والجمل والروابط التعبيرية والخاتمة بقدر ملاءمتها لنوع المستند الحالي. - النموذج المختار مرجع أسلوبي فقط؛ لا تنقل منه أي وقائع أو أسماء أو تواريخ أو أرقام أو مستندات أو دفوع أو طلبات تخص قضية أخرى. - لا تجعل النموذج المرجعي يغيّر نوع المستند الذي طلبه المحامي أو يضيف طلبات لم يحددها. - صحة القضية الحالية وطلبات المحامي تتقدم على التشابه الأسلوبي؛ لا تختلق واقعة أو سنداً قانونياً.`;
+  return `[بصمة أسلوب المحامي — ملف محلي مستخلص مسبقاً من خزنة هذا الحساب]
+${typeLine}
+${familyLine}
+${courtLine}
+النموذج الأقرب المختار من جميع نماذج الخزانة: ${metadata || 'نموذج شخصي محفوظ'}.
+تم اختيار النموذج وفق نوع العمل والفرع القضائي والمحكمة وموضوع القضية، مع اعتبار الوزن المحفوظ عامل ترجيح ثانوياً فقط.
+
+[ملامح الأسلوب المستخلصة والمحفوظة محلياً]
+- ${styleProfile}
+
+[قواعد تطبيق البصمة]
+- طبّق طريقة المحامي في الترويسة وتسلسل الأقسام وطول الفقرات والجمل والروابط التعبيرية والخاتمة بقدر ملاءمتها لنوع المستند الحالي.
+- النموذج المختار مرجع أسلوبي فقط؛ لا تنقل منه أي وقائع أو أسماء أو تواريخ أو أرقام أو مستندات أو دفوع أو طلبات تخص قضية أخرى.
+- لا تجعل النموذج المرجعي يغيّر نوع المستند الذي طلبه المحامي أو يضيف طلبات لم يحددها.
+- صحة القضية الحالية وطلبات المحامي تتقدم على التشابه الأسلوبي؛ لا تختلق واقعة أو سنداً قانونياً.`;
 }
 
 function stripLeadingOfficeLetterhead(value: string): string {
@@ -540,13 +565,15 @@ export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | 
   const requestedType = criteria.judicialWorkType || criteria.briefType || '';
   const requestedLegalFamily = legalFamily(`${criteria.courtType || ''} ${requestedType} ${criteria.factsOrSubject || ''}`);
   if (!models.length) {
-    return `[بصمة أسلوب المحامي — سياق للمهمة الحالية] [لا توجد نماذج شخصية محفوظة في خزنة هذا الحساب. لا تدّعِ استخدام أسلوب مرجعي؛ اكتب وفق المعلومات الحالية فقط.]`;
+    return `[بصمة أسلوب المحامي — سياق للمهمة الحالية]
+[لا توجد نماذج شخصية محفوظة في خزنة هذا الحساب. لا تدّعِ استخدام أسلوب مرجعي؛ اكتب وفق المعلومات الحالية فقط.]`;
   }
 
   const ranked = rankVaultModels(models, criteria);
   const best = ranked[0];
   if (!best) {
-    return `[بصمة أسلوب المحامي — سياق للمهمة الحالية] [لا يوجد نموذج يحتوي على نص قابل للاستخدام في خزنة هذا الحساب. اكتب وفق المعلومات الحالية فقط.]`;
+    return `[بصمة أسلوب المحامي — سياق للمهمة الحالية]
+[لا يوجد نموذج يحتوي على نص قابل للاستخدام في خزنة هذا الحساب. اكتب وفق المعلومات الحالية فقط.]`;
   }
 
   const content = stripLeadingOfficeLetterhead(String(best.model.content || '').trim()) || String(best.model.content || '').trim();
@@ -567,6 +594,27 @@ export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | 
   const completenessLine = wasTruncated
     ? `تنبيه اكتمال: النموذج أطول من الحد الآمن المرسل؛ أُرسل أوله متصلاً حتى الحرف ${referenceText.length} من ${content.length}. حافظ على ترتيب الأجزاء الظاهرة ولا تدّعِ الاطلاع على الجزء غير المرسل.`
     : 'تنبيه اكتمال: أُرسل متن النموذج المرجعي كاملاً دون اقتطاع.';
-  const referenceBlock = `[النموذج المرجعي المختار — ${metadata || 'نموذج شخصي محفوظ'}] ${referenceText}`;
-  return `[بصمة أسلوب المحامي — مرجع فعلي] [مرجع المحامي الملزم — نموذج فعلي من خزنة هذا الحساب] ${typeLine} ${familyLine} ${courtLine} ${matchLine} ${completenessLine} [ملامح الأسلوب والبناء المستخلصة من النموذج] ${styleProfile} ${referenceBlock} [قواعد التطبيق الإلزامية] - هذا النموذج هو المرجع الأساسي لطريقة الكتابة والبناء. لا تكتفِ بتقليد نبرة عامة أو أخذ أجزاء منتقاة منه. - حافظ على ترتيب العناوين والأقسام والفقرات وتسلسل عرض الوقائع والدفوع والردود والطلبات، وطريقة الانتقال بينها، وطول الفقرات والجمل والمصطلحات والعبارات الافتتاحية والختامية، بقدر ما يلائم نوع المستند الحالي. - لا تسقط قسماً أو عنواناً أو مرحلة حجاجية ظاهرة في النموذج لمجرد تفضيلك لصياغة أقصر. إذا كان قسم غير منطبق على القضية الحالية، اذكره فقط إذا كان لازماً ثم بيّن عدم انطباقه بدلاً من اختلاق محتوى له. - لا تنقل أي واقعة أو اسم طرف أو تاريخ أو رقم قضية أو مبلغ أو مستند أو دفع أو طلب أو سند قانوني خاص بقضية النموذج. استخدم وقائع القضية الحالية وحدها. - لا تنسخ بيانات المكتب أو المحامي أو الشعار أو العناوين أو أرقام الاتصال أو التوقيع؛ استخدم بيانات الحساب الحالي فقط. - إذا كان النموذج مختلف النوع، حافظ على بصمته في الكتابة والتسلسل حيثما يلائم، ولا تحوّله إلى نوع المستند الحالي ولا تفرض عناوين غير مناسبة. - عند غياب التطابق الحرفي، لا تخترع أن النموذج مطابق؛ طبّق أقرب مرجع مع إظهار حدود الملاءمة في البناء الداخلي فقط.`;
+  const referenceBlock = `[النموذج المرجعي المختار — ${metadata || 'نموذج شخصي محفوظ'}]
+${referenceText}`;
+  return `[بصمة أسلوب المحامي — مرجع فعلي]
+[مرجع المحامي الملزم — نموذج فعلي من خزنة هذا الحساب]
+${typeLine}
+${familyLine}
+${courtLine}
+${matchLine}
+${completenessLine}
+
+[ملامح الأسلوب والبناء المستخلصة من النموذج]
+${styleProfile}
+
+${referenceBlock}
+
+[قواعد التطبيق الإلزامية]
+- هذا النموذج هو المرجع الأساسي لطريقة الكتابة والبناء. لا تكتفِ بتقليد نبرة عامة أو أخذ أجزاء منتقاة منه.
+- حافظ على ترتيب العناوين والأقسام والفقرات وتسلسل عرض الوقائع والدفوع والردود والطلبات، وطريقة الانتقال بينها، وطول الفقرات والجمل والمصطلحات والعبارات الافتتاحية والختامية، بقدر ما يلائم نوع المستند الحالي.
+- لا تسقط قسماً أو عنواناً أو مرحلة حجاجية ظاهرة في النموذج لمجرد تفضيلك لصياغة أقصر. إذا كان قسم غير منطبق على القضية الحالية، اذكره فقط إذا كان لازماً ثم بيّن عدم انطباقه بدلاً من اختلاق محتوى له.
+- لا تنقل أي واقعة أو اسم طرف أو تاريخ أو رقم قضية أو مبلغ أو مستند أو دفع أو طلب أو سند قانوني خاص بقضية النموذج. استخدم وقائع القضية الحالية وحدها.
+- لا تنسخ بيانات المكتب أو المحامي أو الشعار أو العناوين أو أرقام الاتصال أو التوقيع؛ استخدم بيانات الحساب الحالي فقط.
+- إذا كان النموذج مختلف النوع، حافظ على بصمته في الكتابة والتسلسل حيثما يلائم، ولا تحوّله إلى نوع المستند الحالي ولا تفرض عناوين غير مناسبة.
+- عند غياب التطابق الحرفي، لا تخترع أن النموذج مطابق؛ طبّق أقرب مرجع مع إظهار حدود الملاءمة في البناء الداخلي فقط.`;
 }
