@@ -297,6 +297,7 @@ function safePayload(input: any, taskType: string) {
   }
   // These worker-only checkpoints are never accepted from client input.
   delete payload._resumePartialText;
+  delete payload._draftingReviewPending;
   return payload;
 }
 
@@ -929,7 +930,9 @@ async function processJob(jobId: string, userId: string, token: string, taskType
       },
     };
     phase = 'run-handler';
-    await TASK_HANDLERS[taskType](fakeReq, fakeRes);
+    // Drafting review runs in its own invocation; the saved draft is not regenerated.
+    const reviewOnly = taskType === 'counter-brief' && payload._draftingReviewPending === '1' && Boolean(fullText.trim());
+    if (!reviewOnly) await TASK_HANDLERS[taskType](fakeReq, fakeRes);
     if (taskType === 'ocr' && await isUserCancelledOcrJob(jobId, userId)) return;
     phase = 'flush-partial-result';
     await pendingWrite;
@@ -949,6 +952,14 @@ async function processJob(jobId: string, userId: string, token: string, taskType
       fullText = JSON.stringify(handlerJson);
     }
 
+    if (taskType === 'counter-brief' && !reviewOnly && fakeRes.statusCode < 400 && !streamError && fullText.trim()) {
+      // Generation and review together can exceed the 300s function limit.
+      phase = 'queue-drafting-review';
+      await patchJob(jobId, userId, { partial_result: fullText, payload: { ...payload, _draftingReviewPending: '1' } });
+      await requeueDraftingStage(jobId, userId, fullText);
+      return;
+    }
+
     // Review only the proposed court document, never the analytical report.
     // Keep the first-stage report intact and append the reviewed document separately.
     if ((taskType === 'counter-brief' || (taskType === 'deconstruct' && payload.taskMode === 'reply' && Date.now() - processStartedAt < 150_000 && fullText.includes('[[/AMIN_DOCUMENT]]'))) && fakeRes.statusCode < 400 && !streamError && fullText.trim()) {
@@ -966,7 +977,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
           await patchJob(jobId, userId, { partial_result: firstStageText });
           const originalCharacters = proposedDocument.length;
           console.info('[legal-review] started', { jobId, taskType, documentCharacters: originalCharacters, estimatedInputTokens: Math.ceil(originalCharacters / 4), preferredConnectionAvailable: Boolean(lastGeminiConnection), hasLawyerReference });
-          const review = await reviewLegalDocument(proposedDocument, lastGeminiConnection || undefined, hasLawyerReference ? vaultContext : '');
+          const review = await reviewLegalDocument(proposedDocument, lastGeminiConnection || undefined, hasLawyerReference ? vaultContext : '', processStartedAt + 280_000);
           const reviewedDocument = review.document.trim();
           const strategy = firstStageText.match(/\[\[AMIN_STRATEGY\]\][\s\S]*?\[\[\/AMIN_STRATEGY\]\]/)?.[0] || '';
           fullText = `${strategy ? strategy + '\n\n' : ''}[[AMIN_DOCUMENT]]\n${reviewedDocument}\n[[/AMIN_DOCUMENT]]`;
