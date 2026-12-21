@@ -17,6 +17,17 @@ export default async function handler(req: any, res: any) {
         body = JSON.parse(body);
       } catch {}
     }
+    const excludedModels = (() => {
+      const raw = body?._deconstructExcludedModels;
+      if (Array.isArray(raw)) return raw.filter((value: unknown) => typeof value === 'string');
+      if (typeof raw === 'string') {
+        try {
+          const parsed = JSON.parse(raw);
+          return Array.isArray(parsed) ? parsed.filter((value: unknown) => typeof value === 'string') : [];
+        } catch {}
+      }
+      return [];
+    })();
     const isDrafting = body?.taskMode === 'drafting';
     const {
       taskMode,
@@ -260,7 +271,7 @@ ${vaultContext || ''}
       try {
         // Forward actual model chunks as they arrive. The generator keeps
         // handling continuation internally while the client sees live output.
-        await generateDeepLegalResponse(verifiedFinalPrompt, writeChunk, { resumeText: typeof body?._resumePartialText === 'string' ? body._resumePartialText : '', onConnection: typeof body?._onGeminiConnection === 'function' ? body._onGeminiConnection : undefined });
+        await generateDeepLegalResponse(verifiedFinalPrompt, writeChunk, { resumeText: typeof body?._resumePartialText === 'string' ? body._resumePartialText : '', excludedModels, onConnection: typeof body?._onGeminiConnection === 'function' ? body._onGeminiConnection : undefined });
         if (!streamedAny) throw new Error('لم تُنتج خدمة الذكاء الاصطناعي نتيجة صالحة.');
         await consumeOperation(req, 'gemini-operation');
         res.write(JSON.stringify({ type: 'done' }) + '\n');
@@ -276,7 +287,7 @@ ${vaultContext || ''}
       }
     }
 
-    const resultText = await generateDeepLegalResponse(verifiedFinalPrompt, undefined, { onConnection: typeof body?._onGeminiConnection === 'function' ? body._onGeminiConnection : undefined });
+    const resultText = await generateDeepLegalResponse(verifiedFinalPrompt, undefined, { excludedModels, onConnection: typeof body?._onGeminiConnection === 'function' ? body._onGeminiConnection : undefined });
     if (!resultText.trim()) throw new Error('لم تُنتج خدمة الذكاء الاصطناعي نتيجة صالحة.');
     const usage = await consumeOperation(req, 'gemini-operation');
     return res.json({ result: resultText, remainingCredits: usage.remainingCredits, trialRemaining: usage.trialRemaining });
