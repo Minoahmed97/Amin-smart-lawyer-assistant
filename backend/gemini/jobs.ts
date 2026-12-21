@@ -762,7 +762,7 @@ function getModelScopedQuotaInfo(message: string): { model: string | null; retry
   const retryDelayMatch = normalized.match(/retrydelay["']?\s*[:=]\s*["']?(\d+(?:\.\d+)?)s/i);
   const retryInMatch = normalized.match(/retry in\s+(?:(\d+)h\s*)?(?:(\d+)m\s*)?(?:(\d+)s)?/i);
   const retryMs = Math.max(retryDelayMatch ? Number(retryDelayMatch[1]) * 1000 : 0, retryInMatch ? ((Number(retryInMatch[1])||0)*3600+(Number(retryInMatch[2])||0)*60+(Number(retryInMatch[3])||0))*1000 : 0);
-  return { model: modelMatch?.[1] || null, retryDelayMs: Math.min(retryMs || 16*60*60*1000, 7*24*60*60*1000) };
+  return { model: modelMatch?.[1] || null, retryDelayMs: Math.min(retryMs || 24*60*60*1000, 7*24*60*60*1000) };
 }
 
 
@@ -782,7 +782,7 @@ async function retryDeadlineDeconstructionJob(
   let quotaUntil: Record<string, number> = {};
   try { const parsed=JSON.parse(payload._deconstructExcludedModels||'[]'); if(Array.isArray(parsed)) previouslyExcluded=parsed.filter((v:unknown)=>typeof v==='string'); } catch {}
   try { const parsed=JSON.parse(payload._deconstructModelQuotaUntil||'{}'); if(parsed&&typeof parsed==='object'&&!Array.isArray(parsed)) for(const [model,until] of Object.entries(parsed)) if(typeof until==='number'&&Number.isFinite(until)) quotaUntil[model]=until; } catch {}
-  for(const model of previouslyExcluded) if(!quotaUntil[model]) quotaUntil[model]=Date.now()+16*60*60*1000;
+  for(const model of previouslyExcluded) if(!quotaUntil[model]) quotaUntil[model]=Date.now()+24*60*60*1000;
   if(quotaExhaustedModel&&quotaInfo) quotaUntil[quotaExhaustedModel]=Date.now()+quotaInfo.retryDelayMs;
   const now=Date.now();
   const excludedModels=Object.entries(quotaUntil).filter(([,until])=>until>now).map(([model])=>model);
