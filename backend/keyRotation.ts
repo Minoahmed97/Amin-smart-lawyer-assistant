@@ -941,7 +941,11 @@ export async function executeWithKeyRotationStream(
           // the provider pair. Preserve the partial output and let drafting resume
           // with this same key/model before considering another pair.
           if (emittedAnyChunk) {
-            if (kind !== 'temporary') {
+            // A drafting stream that fails after emitting text must continue from
+            // its saved partial output on a different key/model pair. Cooling only
+            // this pair (not the whole key) prevents the continuation loop from
+            // reconnecting to the same timed-out provider repeatedly.
+            if (kind !== 'temporary' || draftingMode) {
               executionOptions?.attemptedPairs?.add(pair);
               markRotationFailure(currentKey, model, error, 'general', kind, draftingMode);
               if (kind === 'quota' && isCooling(draftingQuotaKeyCooldownUntil, currentKey)) quotaExhaustedKeys.add(currentKey);
