@@ -402,7 +402,7 @@ function replaceDocxBodyXml(documentXml: string, content: string, templateId: st
   markerParagraphs.forEach((paragraph) => markerTokens.forEach((token) => replaceTokenInParagraph(paragraph, token, '', ns)));
   // Replace the sample values inside the original floating sidebar text box.
   // Keep its border, position, dimensions, paragraph styles and office furniture.
-  const sidebarValues = [
+  const floatingSidebarValues = [
     options.sidebarSubject || options.caseTitle || options.workType || 'إجراء قضائي',
     options.sidebarSession || options.sessionDate || 'ــــــــــــــــ',
     options.sidebarRole || options.clientRole || 'وكيل الطالب/ة',
@@ -413,7 +413,7 @@ function replaceDocxBodyXml(documentXml: string, content: string, templateId: st
       ? Array.from(boxParagraphs[0].getElementsByTagNameNS(ns, 't')).map((node) => node.textContent || '').join('').trim()
       : '';
     if (normalizeTemplateText(firstText) !== normalizeTemplateText('الموضوع') || boxParagraphs.length < 4) return;
-    sidebarValues.forEach((value, index) => setTemplateTextboxParagraph(boxParagraphs[index + 1], value, xmlDoc, ns));
+    floatingSidebarValues.forEach((value, index) => setTemplateTextboxParagraph(boxParagraphs[index + 1], value, xmlDoc, ns));
   });
   const serialized = new XMLSerializer().serializeToString(xmlDoc);
   if (!serialized || !serialized.includes('document')) throw new Error('تعذر إعادة إنشاء محتوى مستند وورد.');
