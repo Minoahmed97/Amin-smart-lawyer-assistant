@@ -827,13 +827,11 @@ export async function deconstructBrief( params: { taskMode?: 'deconstruct' | 're
     ourPosition: params.ourPosition || '',
     additionalFacts: params.additionalFacts || '',
     caseContext: params.caseContext ? JSON.stringify(params.caseContext) : '',
-    vaultContext: params.taskMode === 'reply'
-      ? getLawyerStyleContext({
-          courtType: params.courtType,
-          judicialWorkType: params.judicialWorkType,
-          factsOrSubject: params.opponentBriefText,
-        }, params.userId)
-      : '',
+    vaultContext: getLawyerStyleContext({
+      courtType: params.courtType,
+      judicialWorkType: params.judicialWorkType,
+      factsOrSubject: params.opponentBriefText,
+    }, params.userId),
   };
 
   try {
