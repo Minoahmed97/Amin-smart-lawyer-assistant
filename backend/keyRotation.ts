@@ -961,6 +961,15 @@ export async function executeWithKeyRotationStream( action: (ai: GoogleGenAI, ke
       avoidPairs: undefined,
     });
   }
+  // Drafting: keys skipped after a quota error still have other models. Run another
+  // pass before failing; attemptedPairs only grows, so this always terminates.
+  const tried = executionOptions?.attemptedPairs;
+  const pass = Number((executionOptions as any)?.pass || 1);
+  if (draftingMode && tried && pass < preferredModels.length && attemptedModelCount > 0 && deadlineAt - Date.now() > 3000 &&
+      keys.some((k) => preferredModels.some((m) => !tried.has(rotationPairKey(k, m)) && !isCooling(keyModelCooldownUntil, rotationPairKey(k, m))))) {
+    keys.forEach((k) => draftingQuotaKeyCooldownUntil.delete(k));
+    return executeWithKeyRotationStream(action, onChunk, preferredModels, _ignoredClientFallbackKey, false, { ...executionOptions, pass: pass + 1 } as KeyRotationExecutionOptions);
+  }
   if (quotaExhaustedKeys.size === keys.length && keys.length > 0 &&
       keys.every((k) => preferredModels.every((m) => isCooling(keyModelCooldownUntil, rotationPairKey(k, m))))) {
     const quotaError: any = new Error('تأكد نفاد حصة جميع مفاتيح Gemini المتاحة أثناء البث.');
