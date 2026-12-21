@@ -18,15 +18,13 @@ export default async function handler(req: any, res: any) {
       } catch {}
     }
     const excludedModels = (() => {
-      const raw = body?._deconstructExcludedModels;
-      if (Array.isArray(raw)) return raw.filter((value: unknown) => typeof value === 'string');
-      if (typeof raw === 'string') {
-        try {
-          const parsed = JSON.parse(raw);
-          return Array.isArray(parsed) ? parsed.filter((value: unknown) => typeof value === 'string') : [];
-        } catch {}
-      }
-      return [];
+      let raw = body?._deconstructExcludedModels;
+      if (typeof raw === 'string') { try { raw = JSON.parse(raw); } catch { raw = []; } }
+      const excluded = Array.isArray(raw) ? raw.filter((value: unknown) => typeof value === 'string') : [];
+      let deadlines: Record<string, number> = {};
+      try { const parsed = typeof body?._deconstructModelQuotaUntil === 'string' ? JSON.parse(body._deconstructModelQuotaUntil) : body?._deconstructModelQuotaUntil; if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) deadlines = parsed; } catch {}
+      const now = Date.now();
+      return excluded.filter((model: string) => Number.isFinite(Number(deadlines[model])) && Number(deadlines[model]) > now);
     })();
     const isDrafting = body?.taskMode === 'drafting';
     const {
