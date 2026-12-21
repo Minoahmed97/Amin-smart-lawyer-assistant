@@ -294,16 +294,16 @@ function getDraftingModelQuotaCooldown(error: any, attemptedModel: string): { mo
     }
   };
   visit(error);
-  const normalized = fragments.join(' ').replace(/\\+"/g, '"').replace(/\\\\n/g, ' ').toLowerCase();
+  const normalized = fragments.join(' ').replace(/\\"/g, '"').replace(/\\n/g, ' ').toLowerCase();
   const modelScopedDailyQuota =
     /generate requests per day per project per model|generaterequestsperdayperprojectpermodel|perprojectpermodel/.test(normalized) &&
-    /quota.?dimensions[\\s\\S]{0,300}model|model[\\s\\S]{0,100}gemini-/.test(normalized);
+    /quota.?dimensions[\s\S]{0,300}model|model[\s\S]{0,100}gemini-/.test(normalized);
   if (!modelScopedDailyQuota) return null;
 
-  const modelMatch = normalized.match(/quota.?dimensions[\\s\\S]{0,300}?model["'\\s:=]+(gemini-[a-z0-9.-]+)/i) ||
-    normalized.match(/model\\s*[:=]\\s*["']?(gemini-[a-z0-9.-]+)/i);
-  const retryDelayMatch = normalized.match(/retrydelay["'\\s:=]+(\\d+(?:\\.\\d+)?)s/i);
-  const retryInMatch = normalized.match(/retry in\\s+(?:(\\d+)h\\s*)?(?:(\\d+)m\\s*)?(?:(\\d+)s)?/i);
+  const modelMatch = normalized.match(/quota.?dimensions[\s\S]{0,300}?model["'\s:=]+(gemini-[a-z0-9.-]+)/i) ||
+    normalized.match(/model\s*[:=]\s*["']?(gemini-[a-z0-9.-]+)/i);
+  const retryDelayMatch = normalized.match(/retrydelay["'\s:=]+(\d+(?:\.\d+)?)s/i);
+  const retryInMatch = normalized.match(/retry in\s+(?:(\d+)h\s*)?(?:(\d+)m\s*)?(?:(\d+)s)?/i);
   const retryMs = Math.max(
     retryDelayMatch ? Number(retryDelayMatch[1]) * 1000 : 0,
     retryInMatch ? ((Number(retryInMatch[1]) || 0) * 3600 +
