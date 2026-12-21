@@ -754,12 +754,13 @@ async function retryDeadlineDeconstructionJob(
   if (!response.ok) throw new Error(`تعذر حفظ نقطة استكمال التفنيد (${response.status}).`);
   const rows = await response.json().catch(() => []);
   if (!Array.isArray(rows) || !rows.length) return false;
+  let delaySeconds = 45;
   try {
     // Try remaining models quickly; if every configured model is quota-blocked, wait for the earliest reset.
     const allModelsBlocked = excludedModels.length >= 3;
     const futureResets = Object.values(quotaUntil).filter((until) => until > Date.now());
     const nextReset = futureResets.length ? Math.min(...futureResets) : 0;
-    const delaySeconds = allModelsBlocked && nextReset ? Math.max(60, Math.ceil((nextReset-Date.now())/1000)+30) : 45;
+    delaySeconds = allModelsBlocked && nextReset ? Math.max(60, Math.ceil((nextReset-Date.now())/1000)+30) : 45;
     nextPayload._deconstructRetryAt = String(Date.now() + delaySeconds * 1000);
     const savedRetryAt = await neonJobStore(
       `${JOB_TABLE}?id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.deconstruct&status=eq.queued`,
