@@ -413,7 +413,7 @@ export default async function handler(req: any, res: any) {
     await enforceAiCooldown(req);
 
     limitBodyString(facts, 900000, 'الوقائع');
-    limitBodyString(vaultContext, 30000, 'سياق الخزانة');
+    limitBodyString(vaultContext, 50000, 'سياق الخزانة');
     limitBodyString(caseAnalysisContext, 150000, 'سياق التحليل القانوني السابق');
     const directExecution = executionMode === 'deconstruction-transfer';
     if (directExecution) {
