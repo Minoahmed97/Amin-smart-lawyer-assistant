@@ -277,8 +277,6 @@ function replaceLegacyDocxBodyXml(documentXml: string, content: string, xmlDoc: 
   // A template may mix final body text and a floating sidebar in the same
   // paragraph. Keep the floating objects and their textbox text, not the old
   // ordinary paragraph text.
-  allParagraphs.filter((paragraph) => paragraph !== target && hasFloatingLayout(paragraph)).forEach(clearTextOutsideShapes);
-
   const serialized = new XMLSerializer().serializeToString(xmlDoc);
   if (!serialized || !serialized.includes('document')) throw new Error('تعذر إعادة إنشاء محتوى مستند وورد.');
   if (!created.some((paragraph) => paragraph.parentNode)) throw new Error('لم يتم إدراج المحتوى الجديد في القالب؛ أوقف التصدير.');
@@ -528,6 +526,95 @@ async function prepareDocxTemplateBlob(templateBlob: Blob): Promise<Blob> {
   zip.file('word/document.xml', new XMLSerializer().serializeToString(xmlDoc));
   return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
 }
+async function promoteTemplateSidebarToRepeatingHeader(zip: JSZip): Promise<void> {
+  const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  const relNs = 'http://schemas.openxmlformats.org/package/2006/relationships';
+  const entry = zip.file('word/document.xml');
+  if (!entry) return;
+  const doc = new DOMParser().parseFromString(await entry.async('text'), 'application/xml');
+  if (doc.getElementsByTagName('parsererror').length) return;
+  const body = doc.getElementsByTagNameNS(ns, 'body')[0];
+  const sectPr = body ? Array.from(body.children).find((node) => (node as Element).localName === 'sectPr') as Element | undefined : undefined;
+  if (!body || !sectPr || sectPr.getElementsByTagNameNS(ns, 'headerReference').length) return;
+
+  const paragraphs = Array.from(body.getElementsByTagNameNS(ns, 'p'));
+  const sidebarParagraph = paragraphs.find((paragraph) => {
+    const boxes = Array.from(paragraph.getElementsByTagNameNS(ns, 'txbxContent'));
+    return boxes.some((box) => {
+      const value = Array.from(box.getElementsByTagNameNS(ns, 't')).map((node) => node.textContent || '').join(' ').replace(/\\s+/g, ' ');
+      return /الموضوع/.test(value) && /(وكيل|المحام)/.test(value);
+    });
+  });
+  if (!sidebarParagraph) return;
+  const shapeNodes = Array.from(sidebarParagraph.children).filter((node) =>
+    ['drawing', 'pict'].includes((node as Element).localName) &&
+    (node as Element).getElementsByTagNameNS(ns, 'txbxContent').length > 0
+  ) as Element[];
+  if (!shapeNodes.length) return;
+
+  const headerNumber = 1;
+  const headerPath = 'word/header' + headerNumber + '.xml';
+  if (zip.file(headerPath)) return;
+  const headerDoc = new DOMParser().parseFromString(
+    '<w:hdr xmlns:w="' + ns + '" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"></w:hdr>',
+    'application/xml'
+  );
+  const header = headerDoc.documentElement;
+  const paragraph = headerDoc.createElementNS(ns, 'w:p');
+  const pPr = headerDoc.createElementNS(ns, 'w:pPr');
+  const spacing = headerDoc.createElementNS(ns, 'w:spacing');
+  spacing.setAttributeNS(ns, 'w:before', '0');
+  spacing.setAttributeNS(ns, 'w:after', '0');
+  pPr.appendChild(spacing);
+  paragraph.appendChild(pPr);
+  shapeNodes.forEach((shape) => {
+    const clone = headerDoc.importNode(shape, true) as Element;
+    Array.from(clone.getElementsByTagNameNS('http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing', 'positionH')).forEach((position) => position.setAttribute('relativeFrom', 'page'));
+    Array.from(clone.getElementsByTagNameNS('http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing', 'positionV')).forEach((position) => position.setAttribute('relativeFrom', 'page'));
+    Array.from(clone.getElementsByTagNameNS('urn:schemas-microsoft-com:vml', 'shape')).forEach((shapeNode) => {
+      const style = shapeNode.getAttribute('style') || '';
+      shapeNode.setAttribute('style', style
+        .replace(/mso-position-horizontal-relative:text/gi, 'mso-position-horizontal-relative:page')
+        .replace(/mso-position-vertical-relative:text/gi, 'mso-position-vertical-relative:page'));
+    });
+    paragraph.appendChild(clone);
+    shape.remove();
+  });
+  header.appendChild(paragraph);
+  zip.file(headerPath, new XMLSerializer().serializeToString(headerDoc));
+
+  const documentRelsPath = 'word/_rels/document.xml.rels';
+  const relEntry = zip.file(documentRelsPath);
+  if (!relEntry) throw new Error('تعذر ربط الهامش الجانبي المتكرر بملف Word.');
+  const relDoc = new DOMParser().parseFromString(await relEntry.async('text'), 'application/xml');
+  const relRoot = relDoc.documentElement;
+  const ids = Array.from(relRoot.children).map((node) => (node as Element).getAttribute('Id') || '');
+  let relId = 'rIdAminSidebarHeader';
+  while (ids.includes(relId)) relId += '1';
+  const relationship = relDoc.createElementNS(relNs, 'Relationship');
+  relationship.setAttribute('Id', relId);
+  relationship.setAttribute('Type', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/header');
+  relationship.setAttribute('Target', 'header' + headerNumber + '.xml');
+  relRoot.appendChild(relationship);
+  zip.file(documentRelsPath, new XMLSerializer().serializeToString(relDoc));
+
+  const headerReference = doc.createElementNS(ns, 'w:headerReference');
+  headerReference.setAttributeNS(ns, 'w:type', 'default');
+  headerReference.setAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'r:id', relId);
+  sectPr.insertBefore(headerReference, sectPr.firstChild);
+  zip.file('word/document.xml', new XMLSerializer().serializeToString(doc));
+
+  const typesEntry = zip.file('[Content_Types].xml');
+  if (!typesEntry) throw new Error('ملف Word لا يحتوي على تعريف أنواع المحتوى.');
+  const typesDoc = new DOMParser().parseFromString(await typesEntry.async('text'), 'application/xml');
+  const typesRoot = typesDoc.documentElement;
+  const override = typesDoc.createElementNS('http://schemas.openxmlformats.org/package/2006/content-types', 'Override');
+  override.setAttribute('PartName', '/word/header' + headerNumber + '.xml');
+  override.setAttribute('ContentType', 'application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml');
+  typesRoot.appendChild(override);
+  zip.file('[Content_Types].xml', new XMLSerializer().serializeToString(typesDoc));
+}
+
 async function makeTemplateDocxBlob(content: string, templateBlob: Blob, templateId: string, options: LegalWordExportOptions): Promise<Blob> {
   const preparedTemplate = await prepareDocxTemplateBlob(templateBlob);
   const zip = await JSZip.loadAsync(preparedTemplate);
@@ -538,6 +625,7 @@ async function makeTemplateDocxBlob(content: string, templateBlob: Blob, templat
   // Template mode intentionally preserves the DOCX's own section/page margins.
   const updatedXml = replaceDocxBodyXml(new XMLSerializer().serializeToString(xmlDoc), content, templateId, options);
   zip.file('word/document.xml', updatedXml);
+  await promoteTemplateSidebarToRepeatingHeader(zip);
   return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
 }
 function xmlEscape(value: string): string {
