@@ -554,13 +554,17 @@ async function prepareDocxTemplateBlob(templateBlob: Blob): Promise<Blob> {
 async function promoteTemplateSidebarToRepeatingHeader(zip: JSZip): Promise<void> {
   const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
   const relNs = 'http://schemas.openxmlformats.org/package/2006/relationships';
-  const entry = zip.file('word/document.xml');
-  if (!entry) return;
-  const doc = new DOMParser().parseFromString(await entry.async('text'), 'application/xml');
-  if (doc.getElementsByTagName('parsererror').length) return;
+  const officeRelNs = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const documentEntry = zip.file('word/document.xml');
+  const relEntry = zip.file('word/_rels/document.xml.rels');
+  if (!documentEntry || !relEntry) return;
+
+  const doc = new DOMParser().parseFromString(await documentEntry.async('text'), 'application/xml');
+  const relDoc = new DOMParser().parseFromString(await relEntry.async('text'), 'application/xml');
+  if (doc.getElementsByTagName('parsererror').length || relDoc.getElementsByTagName('parsererror').length) return;
   const body = doc.getElementsByTagNameNS(ns, 'body')[0];
   const sectPr = body ? Array.from(body.children).find((node) => (node as Element).localName === 'sectPr') as Element | undefined : undefined;
-  if (!body || !sectPr || sectPr.getElementsByTagNameNS(ns, 'headerReference').length) return;
+  if (!body || !sectPr) return;
 
   const paragraphs = Array.from(body.getElementsByTagNameNS(ns, 'p')).filter((paragraph) => {
     let ancestor = paragraph.parentElement;
@@ -578,19 +582,77 @@ async function promoteTemplateSidebarToRepeatingHeader(zip: JSZip): Promise<void
     });
   });
   if (!sidebarParagraph) return;
-  // Move the complete floating group (including its border/frame fallback), not just the text-bearing shape.
-  const shapeNodes = Array.from(sidebarParagraph.children).filter((node) =>
-    ['drawing', 'pict'].includes((node as Element).localName)
-  ) as Element[];
+
+  // Word normally nests w:drawing/w:pict inside w:r. Move the complete direct
+  // paragraph child (usually that run), not only drawings that happen to be
+  // direct paragraph children; otherwise the sidebar remains in the body flow
+  // and is pushed to the last page as the generated text grows.
+  const shapeNodes = Array.from(sidebarParagraph.children).filter((node) => {
+    const element = node as Element;
+    return ['drawing', 'pict'].includes(element.localName) ||
+      element.getElementsByTagNameNS(ns, 'drawing').length > 0 ||
+      element.getElementsByTagNameNS(ns, 'pict').length > 0;
+  }) as Element[];
   if (!shapeNodes.length) return;
 
-  const headerNumber = 1;
-  const headerPath = 'word/header' + headerNumber + '.xml';
-  if (zip.file(headerPath)) return;
-  const headerDoc = new DOMParser().parseFromString(
-    '<w:hdr xmlns:w="' + ns + '" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"></w:hdr>',
-    'application/xml'
-  );
+  const relRoot = relDoc.documentElement;
+  const relationships = Array.from(relRoot.children) as Element[];
+  const headerReferences = Array.from(sectPr.getElementsByTagNameNS(ns, 'headerReference'));
+  const defaultReference = headerReferences.find((item) => item.getAttributeNS(ns, 'type') === 'default') || headerReferences[0];
+  let headerPath = '';
+  let relId = defaultReference?.getAttributeNS(officeRelNs, 'id') || '';
+  let relationship = relationships.find((item) => item.getAttribute('Id') === relId && /\\/header$/.test(item.getAttribute('Type') || ''));
+
+  if (relationship) {
+    const target = relationship.getAttribute('Target') || '';
+    headerPath = target.startsWith('/') ? target.slice(1) : target.startsWith('word/') ? target : 'word/' + target.replace(/^\\.\\//, '');
+  } else {
+    let headerNumber = 1;
+    while (zip.file('word/header' + headerNumber + '.xml')) headerNumber += 1;
+    headerPath = 'word/header' + headerNumber + '.xml';
+    relId = 'rIdAminSidebarHeader';
+    const usedIds = relationships.map((item) => item.getAttribute('Id') || '');
+    while (usedIds.includes(relId)) relId += '1';
+    relationship = relDoc.createElementNS(relNs, 'Relationship');
+    relationship.setAttribute('Id', relId);
+    relationship.setAttribute('Type', officeRelNs + '/header');
+    relationship.setAttribute('Target', 'header' + headerNumber + '.xml');
+    relRoot.appendChild(relationship);
+
+    const headerReference = doc.createElementNS(ns, 'w:headerReference');
+    headerReference.setAttributeNS(ns, 'w:type', 'default');
+    headerReference.setAttributeNS(officeRelNs, 'r:id', relId);
+    sectPr.insertBefore(headerReference, sectPr.firstChild);
+    zip.file('word/_rels/document.xml.rels', new XMLSerializer().serializeToString(relDoc));
+    zip.file('word/document.xml', new XMLSerializer().serializeToString(doc));
+
+    const typesEntry = zip.file('[Content_Types].xml');
+    if (typesEntry) {
+      const typesDoc = new DOMParser().parseFromString(await typesEntry.async('text'), 'application/xml');
+      const typesRoot = typesDoc.documentElement;
+      const partName = '/' + headerPath;
+      const hasOverride = Array.from(typesRoot.children).some((item) => (item as Element).getAttribute('PartName') === partName);
+      if (!hasOverride) {
+        const override = typesDoc.createElementNS('http://schemas.openxmlformats.org/package/2006/content-types', 'Override');
+        override.setAttribute('PartName', partName);
+        override.setAttribute('ContentType', 'application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml');
+        typesRoot.appendChild(override);
+        zip.file('[Content_Types].xml', new XMLSerializer().serializeToString(typesDoc));
+      }
+    }
+  }
+
+  let headerDoc: XMLDocument;
+  const existingHeader = zip.file(headerPath);
+  if (existingHeader) {
+    headerDoc = new DOMParser().parseFromString(await existingHeader.async('text'), 'application/xml');
+    if (headerDoc.getElementsByTagName('parsererror').length) throw new Error('تعذر قراءة رأس الصفحة الأصلي لإضافة الهامش الجانبي مع الحفاظ عليه.');
+  } else {
+    headerDoc = new DOMParser().parseFromString(
+      '<w:hdr xmlns:w="' + ns + '" xmlns:r="' + officeRelNs + '" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"></w:hdr>',
+      'application/xml'
+    );
+  }
   const header = headerDoc.documentElement;
   const paragraph = headerDoc.createElementNS(ns, 'w:p');
   const pPr = headerDoc.createElementNS(ns, 'w:pPr');
@@ -599,50 +661,14 @@ async function promoteTemplateSidebarToRepeatingHeader(zip: JSZip): Promise<void
   spacing.setAttributeNS(ns, 'w:after', '0');
   pPr.appendChild(spacing);
   paragraph.appendChild(pPr);
-  shapeNodes.forEach((shape) => {
-    const clone = headerDoc.importNode(shape, true) as Element;
-    // Keep the original column/paragraph coordinate system and offsets. Moving
-    // the anchor into a repeating header stabilizes it on each page; converting
-    // it to page coordinates shifts the sidebar away from its designed position.
-    paragraph.appendChild(clone);
-    shape.remove();
+  shapeNodes.forEach((shapeNode) => {
+    paragraph.appendChild(headerDoc.importNode(shapeNode, true));
+    shapeNode.remove();
   });
-  if (!Array.from(sidebarParagraph.getElementsByTagNameNS(ns, 't')).some((node) => (node.textContent || '').trim()) && !sidebarParagraph.getElementsByTagNameNS(ns, 'drawing').length && !sidebarParagraph.getElementsByTagNameNS(ns, 'pict').length) sidebarParagraph.remove();
   header.appendChild(paragraph);
   zip.file(headerPath, new XMLSerializer().serializeToString(headerDoc));
-
-  const documentRelsPath = 'word/_rels/document.xml.rels';
-  const relEntry = zip.file(documentRelsPath);
-  if (!relEntry) throw new Error('تعذر ربط الهامش الجانبي المتكرر بملف Word.');
-  const relDoc = new DOMParser().parseFromString(await relEntry.async('text'), 'application/xml');
-  const relRoot = relDoc.documentElement;
-  const ids = Array.from(relRoot.children).map((node) => (node as Element).getAttribute('Id') || '');
-  let relId = 'rIdAminSidebarHeader';
-  while (ids.includes(relId)) relId += '1';
-  const relationship = relDoc.createElementNS(relNs, 'Relationship');
-  relationship.setAttribute('Id', relId);
-  relationship.setAttribute('Type', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/header');
-  relationship.setAttribute('Target', 'header' + headerNumber + '.xml');
-  relRoot.appendChild(relationship);
-  zip.file(documentRelsPath, new XMLSerializer().serializeToString(relDoc));
-
-  const headerReference = doc.createElementNS(ns, 'w:headerReference');
-  headerReference.setAttributeNS(ns, 'w:type', 'default');
-  headerReference.setAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'r:id', relId);
-  sectPr.insertBefore(headerReference, sectPr.firstChild);
   zip.file('word/document.xml', new XMLSerializer().serializeToString(doc));
-
-  const typesEntry = zip.file('[Content_Types].xml');
-  if (!typesEntry) throw new Error('ملف Word لا يحتوي على تعريف أنواع المحتوى.');
-  const typesDoc = new DOMParser().parseFromString(await typesEntry.async('text'), 'application/xml');
-  const typesRoot = typesDoc.documentElement;
-  const override = typesDoc.createElementNS('http://schemas.openxmlformats.org/package/2006/content-types', 'Override');
-  override.setAttribute('PartName', '/word/header' + headerNumber + '.xml');
-  override.setAttribute('ContentType', 'application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml');
-  typesRoot.appendChild(override);
-  zip.file('[Content_Types].xml', new XMLSerializer().serializeToString(typesDoc));
 }
-
 async function makeTemplateDocxBlob(content: string, templateBlob: Blob, templateId: string, options: LegalWordExportOptions): Promise<Blob> {
   const preparedTemplate = await prepareDocxTemplateBlob(templateBlob);
   const zip = await JSZip.loadAsync(preparedTemplate);
