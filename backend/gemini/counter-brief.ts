@@ -51,7 +51,7 @@ export async function generateDeepLegalResponse( prompt: string, onChunk?: (text
   // verification, so perform the review inside a single generation request.
   const generationModels = GEMINI_MODELS.filter((model) => !options.excludedModels?.includes(model));
   if (!generationModels.length) {
-    const unavailable: any = new Error('النماذج المتاحة للتفنيد مستنفدة الحصة حالياً؛ ستُعاد المحاولة بعد فترة التهدئة.');
+    const unavailable: any = new Error('النماذج المتاحة للصياغة مستنفدة الحصة حالياً؛ ستُعاد المحاولة عند إعادة إتاحة أحدها.');
     unavailable.status = 429;
     unavailable.statusCode = 429;
     throw unavailable;
@@ -423,6 +423,28 @@ export default async function handler(req: any, res: any) {
     limitBodyString(vaultContext, 50000, 'سياق الخزانة');
     limitBodyString(caseAnalysisContext, 150000, 'سياق التحليل القانوني السابق');
     const directExecution = executionMode === 'deconstruction-transfer';
+    let draftingQuotaUntil: Record<string, number> = {};
+    try {
+      const parsed = typeof body?._draftingModelQuotaUntil === 'string'
+        ? JSON.parse(body._draftingModelQuotaUntil)
+        : body?._draftingModelQuotaUntil;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        for (const [model, until] of Object.entries(parsed)) {
+          if (typeof until === 'number' && Number.isFinite(until)) draftingQuotaUntil[model.toLowerCase()] = until;
+        }
+      }
+    } catch {}
+    let draftingExcludedModels: string[] = [];
+    try {
+      const parsed = typeof body?._draftingExcludedModels === 'string'
+        ? JSON.parse(body._draftingExcludedModels)
+        : body?._draftingExcludedModels;
+      if (Array.isArray(parsed)) draftingExcludedModels = parsed.filter((value: unknown): value is string => typeof value === 'string');
+    } catch {}
+    const activeDraftingExcludedModels = Array.from(new Set([
+      ...draftingExcludedModels.map((model) => model.toLowerCase()),
+      ...Object.entries(draftingQuotaUntil).filter(([, until]) => until > Date.now()).map(([model]) => model),
+    ]));
     if (directExecution) {
       limitBodyString(executionReport, 260000, 'تقرير التفنيد المنقول للتنفيذ');
       limitBodyString(mandatoryRequests, 12000, 'الطلبات الإلزامية');
@@ -589,7 +611,7 @@ ${directExecution
       try {
         // Forward actual model chunks as they arrive. The generator keeps
         // handling continuation internally while the client sees live output.
-        await generateDeepLegalResponse(prompt, writeChunk, { legalResearch, resumeText: typeof _resumePartialText === 'string' ? _resumePartialText : '', continuationContext, deadlineAt: draftingAnalysisDeadline, onConnection: typeof body?._onGeminiConnection === 'function' ? body._onGeminiConnection : undefined });
+        await generateDeepLegalResponse(prompt, writeChunk, { legalResearch, resumeText: typeof _resumePartialText === 'string' ? _resumePartialText : '', continuationContext, deadlineAt: draftingAnalysisDeadline, onConnection: typeof body?._onGeminiConnection === 'function' ? body._onGeminiConnection : undefined, excludedModels: activeDraftingExcludedModels });
         if (!streamedAny) throw new Error('لم تُنتج خدمة الذكاء الاصطناعي نتيجة صالحة.');
         await consumeOperation(req, 'gemini-operation');
         res.write(JSON.stringify({ type: 'done' }) + '\n');
@@ -605,7 +627,7 @@ ${directExecution
       }
     }
 
-    const resultText = await generateDeepLegalResponse(prompt, undefined, { legalResearch, resumeText: typeof _resumePartialText === 'string' ? _resumePartialText : '', continuationContext, deadlineAt: draftingAnalysisDeadline, onConnection: typeof body?._onGeminiConnection === 'function' ? body._onGeminiConnection : undefined });
+    const resultText = await generateDeepLegalResponse(prompt, undefined, { legalResearch, resumeText: typeof _resumePartialText === 'string' ? _resumePartialText : '', continuationContext, deadlineAt: draftingAnalysisDeadline, onConnection: typeof body?._onGeminiConnection === 'function' ? body._onGeminiConnection : undefined, excludedModels: activeDraftingExcludedModels });
     if (!resultText.trim()) throw new Error('لم تُنتج خدمة الذكاء الاصطناعي نتيجة صالحة.');
     const usage = await consumeOperation(req, 'gemini-operation');
     return res.json({ result: resultText, remainingCredits: usage.remainingCredits, trialRemaining: usage.trialRemaining });
