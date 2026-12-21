@@ -1,4 +1,4 @@
-import { executeWithKeyRotation, executeWithKeyRotationStream } from '../keyRotation.ts';
+import { executeWithKeyRotation, executeWithKeyRotationStream, GEMINI_MODELS } from '../keyRotation.ts';
 
 import { enforceAiCooldown, consumeOperation } from '../auth.ts';
 import { rateLimit, limitBodyString } from '../security.ts';
@@ -43,12 +43,19 @@ function mergeContinuation(previous: string, next: string): string {
   return next;
 }
 
-export async function generateDeepLegalResponse( prompt: string, onChunk?: (text: string) => void, options: { legalResearch?: boolean; resumeText?: string; resumeGeminiKey?: string; resumeGeminiModel?: string; continuationContext?: string; deadlineAt?: number; onConnection?: (key: string, model: string) => void } = {}, ): Promise<string> {
+export async function generateDeepLegalResponse( prompt: string, onChunk?: (text: string) => void, options: { legalResearch?: boolean; resumeText?: string; resumeGeminiKey?: string; resumeGeminiModel?: string; continuationContext?: string; deadlineAt?: number; onConnection?: (key: string, model: string) => void; excludedModels?: string[] } = {}, ): Promise<string> {
   // Performance-critical path: the previous implementation generated a full
   // hidden audit response and then sent a second full generation request for
   // the final answer. That doubled model latency and was especially noticeable
   // on long legal documents. The system instruction already requires internal
   // verification, so perform the review inside a single generation request.
+  const generationModels = GEMINI_MODELS.filter((model) => !options.excludedModels?.includes(model));
+  if (!generationModels.length) {
+    const unavailable: any = new Error('النماذج المتاحة للتفنيد مستنفدة الحصة حالياً؛ ستُعاد المحاولة بعد فترة التهدئة.');
+    unavailable.status = 429;
+    unavailable.statusCode = 429;
+    throw unavailable;
+  }
   const completionMarker = '[[AMIN_STREAM_COMPLETE_9F7C2A]]';
   const researchInstruction = options.legalResearch ? '\n\n[بحث قانوني موثق إلزامي] استخدم أداة البحث المتاحة للبحث عن المصادر المصرية الأولية والرسمية ذات الصلة بالمهمة الحالية. أعط الأولوية لمواقع الجهات الرسمية والتشريعات المنشورة والأحكام المنشورة من مصادر قضائية موثوقة. لا تعتبر مقتطف نتيجة البحث نصاً كاملاً للحكم أو القانون. لا تذكر إلا ما تدعمه المصادر التي وصلت إليها فعلاً، وأدرج روابط مباشرة للمصادر بجوار الادعاءات القانونية المستندة إليها. إذا لم تجد مصدراً موثوقاً أو تعذر التحقق من نص أو رقم حكم أو طعن، فصرح بذلك ولا تختلقه. افصل بوضوح بين النص الرسمي، والشرح، والاستنتاج القانوني.\n' : '';
   const optimizedPrompt = `${prompt}${researchInstruction} [تعليمات كفاءة الإخراج] أنجز المطلوب في طلب توليد واحد قدر الإمكان. لا تكرر التحليل أو تعيد صياغة الفكرة نفسها في أكثر من موضع، ولا تضف مقدمات أو خاتمات إنشائية أو عناوين مكررة. اجعل كل فقرة تضيف حجة أو واقعة أو تطبيقاً أو طلباً جديداً، مع الحفاظ على جميع النقاط القانونية الجوهرية وعدم اختصار ما يؤثر في النتيجة. راجع الوقائع والطلبات ومخاطر الاختلاق داخلياً مراجعة مركزة، ولا تعرض خطوات التفكير. أخرج المستند المطلوب مباشرة. [علامة اكتمال داخلية إلزامية] بعد إتمام جميع أجزاء النتيجة المطلوبة بالكامل، وفي آخر النص فقط، أضف هذه العلامة حرفياً: ${completionMarker}. لا تضف العلامة قبل اكتمال المستند. لا تشرح العلامة ولا تجعلها جزءاً من المحتوى القانوني.`;
@@ -167,7 +174,7 @@ export async function generateDeepLegalResponse( prompt: string, onChunk?: (text
             onChunk(addition);
           }
           segmentPrefixResolved = true;
-        }, undefined, undefined, false, {
+        }, generationModels, undefined, false, {
           deadlineAt,
           startKey: continuationGeminiStartKey || undefined,
           startModel: continuationGeminiStartModel || undefined,
@@ -285,7 +292,7 @@ export async function generateDeepLegalResponse( prompt: string, onChunk?: (text
           completed: markerIndex >= 0,
           finishReason,
         };
-      }, undefined, undefined, false, {
+      }, generationModels, undefined, false, {
         deadlineAt,
         startKey: continuationGeminiStartKey || undefined,
         startModel: continuationGeminiStartModel || undefined,
