@@ -620,8 +620,8 @@ async function retryDeadlineDraftingJob( jobId: string, userId: string, payload:
   // Persist model-scoped daily quota separately from transient provider timeouts.
   const quotaInfo = getModelScopedQuotaInfo(message);
   const isPersistedQuotaWait = /النماذج المتاحة.*مستنفدة الحصة|drafting models exhausted quota/i.test(message);
-  const deadlineFailure = [425, 503, 504].includes(status) ||
-    /deadline.?exceeded|deadline expired|انتهى الوقت المتاح|انتهت المهلة|timed?\s*out|high demand|service unavailable|temporarily unavailable/i.test(message);
+  const deadlineFailure = [425, 500, 502, 503, 504].includes(status) ||
+    /deadline.?exceeded|deadline expired|انتهى الوقت المتاح|انتهت المهلة|timed?\s*out|high demand|service unavailable|temporarily unavailable|fetch failed|network|econnreset|etimedout|socket hang up|terminated|لم يصل نص|لم تكتمل الإجابة/i.test(message);
   if (!deadlineFailure && !quotaInfo && !isPersistedQuotaWait) return false;
 
   // The drafting handler checkpoints its chunk/reduction ledger directly in
@@ -645,8 +645,8 @@ async function retryDeadlineDraftingJob( jobId: string, userId: string, payload:
     if (typeof value === 'string') mergedPayload[key] = value;
   }
   const allModels = GEMINI_MODELS.map((model) => model.toLowerCase());
-  const retryable = [425, 503, 504].includes(status) || Boolean(quotaInfo) || isPersistedQuotaWait ||
-    /deadline.?exceeded|deadline expired|انتهى الوقت المتاح|انتهت المهلة|timed?\s*out|high demand|service unavailable|temporarily unavailable/i.test(message);
+  const retryable = [425, 500, 502, 503, 504].includes(status) || Boolean(quotaInfo) || isPersistedQuotaWait ||
+    /deadline.?exceeded|deadline expired|انتهى الوقت المتاح|انتهت المهلة|timed?\s*out|high demand|service unavailable|temporarily unavailable|fetch failed|network|econnreset|etimedout|socket hang up|terminated|لم يصل نص|لم تكتمل الإجابة/i.test(message);
   if (!retryable) return false;
 
   let quotaUntil: Record<string, number> = {};
@@ -667,7 +667,7 @@ async function retryDeadlineDraftingJob( jobId: string, userId: string, payload:
     const normalized = model.toLowerCase();
     if (!quotaUntil[normalized]) quotaUntil[normalized] = Date.now() + 24 * 60 * 60 * 1000;
   }
-  if (quotaInfo?.model) quotaUntil[quotaInfo.model.toLowerCase()] = Date.now() + quotaInfo.retryDelayMs;
+  // One project's quota must not exclude the model for every key; rotation handles it per key.
 
   const now = Date.now();
   const excludedModels = Object.entries(quotaUntil)
@@ -850,7 +850,7 @@ async function requeueDraftingStage(jobId: string, userId: string, partialText: 
 }
 
 async function processJob(jobId: string, userId: string, token: string, taskType: string, payload: Record<string, string>, originalReq: any) {
-  let fullText = typeof payload._resumePartialText === 'string' ? payload._resumePartialText : '';
+  let fullText = taskType !== 'legal-chat' && typeof payload._resumePartialText === 'string' ? payload._resumePartialText : '';
   let persistedLength = fullText.length;
   let pendingWrite = Promise.resolve();
   let streamError = '';
@@ -892,7 +892,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
             fullText += event.text;
             // Persist every legal-drafting chunk immediately. Preserve the existing
             // OCR/other-task batching behavior to keep this change scoped to drafting.
-            if (taskType === 'ocr' || fullText.length - persistedLength >= 800) {
+            if (taskType === 'ocr' || fullText.length - persistedLength >= (taskType === 'legal-chat' ? 80 : 800)) {
               persistedLength = fullText.length;
               const snapshot = fullText;
               pendingWrite = pendingWrite.then(() => patchJob(jobId, userId, { partial_result: snapshot })).catch(() => {});
@@ -945,7 +945,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
     }
     // Legal chat returns a structured JSON response rather than streamed text.
     // Persist the complete response in the same durable job record for polling clients.
-    if (!fullText.trim() && taskType === 'legal-chat' && fakeRes.statusCode < 400 && typeof handlerJson?.result === 'string' && handlerJson.result.trim()) {
+    if (taskType === 'legal-chat' && fakeRes.statusCode < 400 && typeof handlerJson?.result === 'string' && handlerJson.result.trim()) {
       fullText = JSON.stringify(handlerJson);
     }
 
