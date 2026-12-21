@@ -70,12 +70,33 @@ function markRotationFailure(
   const pairCooldowns = pool === 'ocr' ? ocrKeyModelCooldownUntil : keyModelCooldownUntil;
   const invalidKeys = pool === 'ocr' ? permanentlyInvalidOCRKeys : permanentlyInvalidKeys;
   const status = Number(error?.status || error?.statusCode || error?.response?.status);
-  // Keep the pre-existing OCR quota classification unchanged; the stricter
-  // confirmed-quota rule applies to the general legal-drafting key pool.
-  const kind = pool === 'ocr' && status === 429 ? 'quota' : (kindOverride || getGeminiErrorKind(error));
   const pair = rotationPairKey(key, model);
-  const message = String(error?.message || '').toLowerCase();
+  const message = String(error?.message || error?.error?.message || '').toLowerCase();
   const now = Date.now();
+  // OCR quota can be shared by every API key in the same Google project.
+  // A confirmed model quota must therefore cool down the model across the OCR pool,
+  // rather than merely cooling the individual key/model pair.
+  const kind = kindOverride || getGeminiErrorKind(error);
+  if (pool === 'ocr' && status === 429 && kind === 'quota') {
+    const detailsText = (() => {
+      try { return JSON.stringify(error); } catch { return message; }
+    })().toLowerCase();
+    const retrySeconds = [
+      ...detailsText.matchAll(/(?:retrydelay|retry_delay)[^0-9]{0,40}(\\d+(?:\\.\\d+)?)s/gi),
+      ...message.matchAll(/retry in\\s+(?:(\\d+)h\\s*)?(?:(\\d+)m\\s*)?(?:(\\d+)s)?/gi),
+    ];
+    let retryMs = 0;
+    for (const match of retrySeconds) {
+      if (match[1] && match[2] === undefined && match[3] === undefined) retryMs = Math.max(retryMs, Number(match[1]) * 1000);
+      else if (match[1] !== undefined) retryMs = Math.max(retryMs, ((Number(match[1]) || 0) * 3600 + (Number(match[2]) || 0) * 60 + (Number(match[3]) || 0)) * 1000);
+    }
+    const dailyQuota = /per day|daily|requests per day|quota exceeded for metric|limit: *0/.test(message);
+    const modelCooldownMs = retryMs > 0 ? Math.min(retryMs, 24 * 60 * 60 * 1000) : (dailyQuota ? 24 * 60 * 60 * 1000 : KEY_QUOTA_COOLDOWN_MS);
+    ocrModelCooldownUntil.set(model, Math.max(ocrModelCooldownUntil.get(model) || 0, now + modelCooldownMs));
+    pairCooldowns.set(pair, now + modelCooldownMs);
+    keyCooldowns.set(key, now + Math.min(modelCooldownMs, KEY_QUOTA_COOLDOWN_MS));
+    return kind;
+  }
   if (kind === 'invalid') {
     // Drafting must not blacklist a key because one model/request rejected it;
     // keep rotating through its other models and the remaining configured keys.
