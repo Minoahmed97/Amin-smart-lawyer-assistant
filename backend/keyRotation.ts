@@ -33,6 +33,8 @@ const permanentlyInvalidOCRKeys = new Set<string>();
 const keyCooldownUntil = new Map<string, number>();
 // Drafting skips the entire key only after Google explicitly confirms quota exhaustion.
 const draftingQuotaKeyCooldownUntil = new Map<string, number>();
+// A model-scoped daily quota applies across all managed drafting keys.
+const draftingModelQuotaCooldownUntil = new Map<string, number>();
 const keyModelCooldownUntil = new Map<string, number>();
 const modelCooldownUntil = new Map<string, number>();
 const ocrKeyCooldownUntil = new Map<string, number>();
@@ -135,6 +137,7 @@ function selectModelsForKey( models: string[], key: string, pool: 'general' | 'o
   const pairCooldowns = pool === 'ocr' ? ocrKeyModelCooldownUntil : keyModelCooldownUntil;
   const modelCooldowns = pool === 'ocr' ? ocrModelCooldownUntil : modelCooldownUntil;
   const available = models.filter((model) =>
+    !isCooling(draftingModelQuotaCooldownUntil, model, now) &&
     (quotaOnlyMode || !isCooling(modelCooldowns, model, now)) &&
     (quotaOnlyMode
       ? !isCooling(draftingQuotaKeyCooldownUntil, key, now) &&
@@ -264,6 +267,53 @@ function getDraftingGeminiErrorKind(error: any): 'quota' | 'invalid' | 'temporar
     message: normalizedMessage,
     status,
   });
+}
+
+function getDraftingModelQuotaCooldown(error: any, attemptedModel: string): { model: string; cooldownMs: number } | null {
+  const fragments: string[] = [];
+  const seen = new Set<any>();
+  const visit = (value: any, depth = 0): void => {
+    if (value == null || depth > 8) return;
+    if (typeof value === 'string') {
+      fragments.push(value);
+      const first = value.indexOf('{');
+      const last = value.lastIndexOf('}');
+      if (first >= 0 && last > first) {
+        try { visit(JSON.parse(value.slice(first, last + 1)), depth + 1); } catch {}
+      }
+      return;
+    }
+    if (typeof value !== 'object' || seen.has(value)) return;
+    seen.add(value);
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item, depth + 1);
+      return;
+    }
+    for (const key of ['message', 'status', 'code', 'details', 'error', 'cause', 'response', 'data', 'body']) {
+      if (value[key] !== undefined) visit(value[key], depth + 1);
+    }
+  };
+  visit(error);
+  const normalized = fragments.join(' ').replace(/\\+"/g, '"').replace(/\\\\n/g, ' ').toLowerCase();
+  const modelScopedDailyQuota =
+    /generate requests per day per project per model|generaterequestsperdayperprojectpermodel|perprojectpermodel/.test(normalized) &&
+    /quota.?dimensions[\\s\\S]{0,300}model|model[\\s\\S]{0,100}gemini-/.test(normalized);
+  if (!modelScopedDailyQuota) return null;
+
+  const modelMatch = normalized.match(/quota.?dimensions[\\s\\S]{0,300}?model["'\\s:=]+(gemini-[a-z0-9.-]+)/i) ||
+    normalized.match(/model\\s*[:=]\\s*["']?(gemini-[a-z0-9.-]+)/i);
+  const retryDelayMatch = normalized.match(/retrydelay["'\\s:=]+(\\d+(?:\\.\\d+)?)s/i);
+  const retryInMatch = normalized.match(/retry in\\s+(?:(\\d+)h\\s*)?(?:(\\d+)m\\s*)?(?:(\\d+)s)?/i);
+  const retryMs = Math.max(
+    retryDelayMatch ? Number(retryDelayMatch[1]) * 1000 : 0,
+    retryInMatch ? ((Number(retryInMatch[1]) || 0) * 3600 +
+      (Number(retryInMatch[2]) || 0) * 60 +
+      (Number(retryInMatch[3]) || 0)) * 1000 : 0,
+  );
+  return {
+    model: modelMatch?.[1] || attemptedModel,
+    cooldownMs: Math.min(retryMs || 24 * 60 * 60 * 1000, 24 * 60 * 60 * 1000),
+  };
 }
 
 function isGeminiModelUnavailable(error: any, knownStatus = 0): boolean {
@@ -723,6 +773,11 @@ export async function executeWithKeyRotation<T>(
         } catch (error: any) {
           lastError = error;
           const kind = draftingMode ? getDraftingGeminiErrorKind(error) : getGeminiErrorKind(error);
+          const modelQuota = draftingMode ? getDraftingModelQuotaCooldown(error, model) : null;
+          if (modelQuota) {
+            draftingModelQuotaCooldownUntil.set(modelQuota.model, Math.max(draftingModelQuotaCooldownUntil.get(modelQuota.model) || 0, Date.now() + modelQuota.cooldownMs));
+            console.warn('[Gemini drafting rotation] model quota cooldown applied', { model: modelQuota.model, cooldownMs: modelQuota.cooldownMs });
+          }
           const status = Number(error?.status || error?.statusCode || error?.response?.status || error?.response?.statusCode || error?.code || error?.error?.code || 0);
           if (draftingMode && kind === 'temporary') lastTemporaryError = error;
           console.warn('[Gemini rotation] attempt failed', {
@@ -862,6 +917,11 @@ export async function executeWithKeyRotationStream(
         } catch (error: any) {
           lastError = error;
           const kind = draftingMode ? getDraftingGeminiErrorKind(error) : getGeminiErrorKind(error);
+          const modelQuota = draftingMode ? getDraftingModelQuotaCooldown(error, model) : null;
+          if (modelQuota) {
+            draftingModelQuotaCooldownUntil.set(modelQuota.model, Math.max(draftingModelQuotaCooldownUntil.get(modelQuota.model) || 0, Date.now() + modelQuota.cooldownMs));
+            console.warn('[Gemini drafting rotation] model quota cooldown applied', { model: modelQuota.model, cooldownMs: modelQuota.cooldownMs });
+          }
           const status = Number(error?.status || error?.statusCode || error?.response?.status || error?.response?.statusCode || error?.code || error?.error?.code || 0);
           console.warn('[Gemini stream rotation] attempt failed', {
             key: maskGeminiKey(currentKey),
