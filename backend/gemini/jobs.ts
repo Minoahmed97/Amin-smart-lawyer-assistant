@@ -720,13 +720,13 @@ async function retryDeadlineDeconstructionJob(
   jobId: string, userId: string, payload: Record<string, string>, partialText: string, error: unknown,
 ): Promise<boolean> {
   const message = String((error as any)?.message || error || '');
-  const status = Number((error as any)?.statusCode || (error as any)?.status || (message.match(/"(?:code|status)"\s*:\s*(\\d{3})/i) || message.match(/(?:HTTP|statusCode|code)[^0-9]{0,8}(408|425|429|500|502|503|504)/i) || [])[1] || 0);
+  const status = Number((error as any)?.statusCode || (error as any)?.status || (message.match(/"(?:code|status)"\s*:\s*(\d{3})/i) || message.match(/(?:HTTP|statusCode|code)[^0-9]{0,8}(408|425|429|500|502|503|504)/i) || [])[1] || 0);
   const quotaInfo = getModelScopedQuotaInfo(message);
   const quotaExhaustedModel = quotaInfo?.model || null;
   const retryable = [408, 425, 429, 500, 502, 503, 504].includes(status) ||
     /deadline.?exceeded|deadline expired|انتهى الوقت المتاح|انتهت المهلة|timed?\s*out|high demand|service unavailable|temporarily unavailable|fetch failed|econnreset|socket hang up/i.test(message);
   const attempts = Math.max(0, Number(payload._deconstructRetryCount || 0));
-  if (!retryable || attempts >= 4) return false;
+  if (!retryable || attempts >= 8) return false;
 
   let previouslyExcluded: string[] = [];
   let quotaUntil: Record<string, number> = {};
@@ -760,9 +760,15 @@ async function retryDeadlineDeconstructionJob(
     const futureResets = Object.values(quotaUntil).filter((until) => until > Date.now());
     const nextReset = futureResets.length ? Math.min(...futureResets) : 0;
     const delaySeconds = allModelsBlocked && nextReset ? Math.max(60, Math.ceil((nextReset-Date.now())/1000)+30) : 45;
+    nextPayload._deconstructRetryAt = String(Date.now() + delaySeconds * 1000);
+    const savedRetryAt = await neonJobStore(
+      `${JOB_TABLE}?id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.deconstruct&status=eq.queued`,
+      { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ payload: nextPayload, updated_at: new Date().toISOString() }) },
+    );
+    if (!savedRetryAt.ok) throw new Error(`تعذر حفظ موعد إعادة محاولة التفنيد (${savedRetryAt.status}).`);
     await enqueueDurableAiJob(jobId, delaySeconds);
   } catch (queueError: any) {
-    scheduleBackground(dispatchQueuedJob(jobId));
+    if (delaySeconds <= 45) scheduleBackground(dispatchQueuedJob(jobId));
     console.warn('Deconstruction continuation delivery deferred:', safeDiagnosticMessage(queueError?.message || queueError));
   }
   console.info('[deconstruct-resume] checkpoint queued', {
@@ -1238,7 +1244,10 @@ export default async function handler(req: any, res: any) {
       // A queued row can outlive a lost/undelivered queue message. Re-publish it
       // after 60 seconds using a conditional timestamp claim, so polling can
       // repair a stalled queue without creating a second generation job.
-      if (job.status === 'queued' && Number.isFinite(lastActivityAt) && Date.now() - lastActivityAt >= 60_000) {
+      const queuedPayload = job.payload && typeof job.payload === 'object' ? job.payload : {};
+      const deconstructRetryAt = Number(queuedPayload._deconstructRetryAt || 0);
+      const waitingForDeconstructionQuotaReset = job.task_type === 'deconstruct' && Number.isFinite(deconstructRetryAt) && deconstructRetryAt > Date.now();
+      if (job.status === 'queued' && !waitingForDeconstructionQuotaReset && Number.isFinite(lastActivityAt) && Date.now() - lastActivityAt >= 60_000) {
         const queuedAgain = await neonJobStore(
           `${JOB_TABLE}?id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(session.userId)}&status=eq.queued&updated_at=lt.${encodeURIComponent(new Date(Date.now() - 60_000).toISOString())}`,
           {
