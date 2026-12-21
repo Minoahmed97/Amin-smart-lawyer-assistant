@@ -601,11 +601,11 @@ async function promoteTemplateSidebarToRepeatingHeader(zip: JSZip): Promise<void
   const defaultReference = headerReferences.find((item) => item.getAttributeNS(ns, 'type') === 'default') || headerReferences[0];
   let headerPath = '';
   let relId = defaultReference?.getAttributeNS(officeRelNs, 'id') || '';
-  let relationship = relationships.find((item) => item.getAttribute('Id') === relId && /\\/header$/.test(item.getAttribute('Type') || ''));
+  let relationship = relationships.find((item) => item.getAttribute('Id') === relId && String(item.getAttribute('Type') || '').endsWith('/header'));
 
   if (relationship) {
     const target = relationship.getAttribute('Target') || '';
-    headerPath = target.startsWith('/') ? target.slice(1) : target.startsWith('word/') ? target : 'word/' + target.replace(/^\\.\\//, '');
+    headerPath = target.startsWith('/') ? target.slice(1) : target.startsWith('word/') ? target : 'word/' + (target.startsWith('./') ? target.slice(2) : target);
   } else {
     let headerNumber = 1;
     while (zip.file('word/header' + headerNumber + '.xml')) headerNumber += 1;
