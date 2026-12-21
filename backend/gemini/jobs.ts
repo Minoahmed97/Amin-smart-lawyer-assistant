@@ -388,11 +388,11 @@ function scheduleBackground(task: Promise<unknown>) {
   }
 }
 
-async function enqueueDurableAiJob(jobId: string): Promise<void> {
+async function enqueueDurableAiJob(jobId: string, delaySeconds = 0): Promise<void> {
   let lastError: unknown = null;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
-      await send('amin-ai-jobs', { jobId });
+      await send('amin-ai-jobs', { jobId }, delaySeconds > 0 ? { delaySeconds } : undefined);
       return;
     } catch (error) {
       lastError = error;
@@ -687,19 +687,37 @@ async function retryDeadlineDraftingJob(
   return true;
 }
 
+function getModelScopedQuotaModel(message: string): string | null {
+  const normalized = String(message || '').replace(/\\"/g, '"').replace(/\\n/g, ' ');
+  if (!/GenerateRequestsPerDayPerProjectPerModel|PerProjectPerModel/i.test(normalized)) return null;
+  const match = normalized.match(/quota.?dimensions[\s\S]{0,300}?model["'\s:=]+(gemini-[a-z0-9.-]+)/i) ||
+    normalized.match(/model\s*[:=]\s*["']?(gemini-[a-z0-9.-]+)/i);
+  return match?.[1] || null;
+}
+
 async function retryDeadlineDeconstructionJob(
   jobId: string, userId: string, payload: Record<string, string>, partialText: string, error: unknown,
 ): Promise<boolean> {
   const message = String((error as any)?.message || error || '');
   const status = Number((error as any)?.statusCode || (error as any)?.status || (message.match(/"(?:code|status)"\s*:\s*(\\d{3})/i) || message.match(/(?:HTTP|statusCode|code)[^0-9]{0,8}(408|425|429|500|502|503|504)/i) || [])[1] || 0);
+  const quotaExhaustedModel = getModelScopedQuotaModel(message);
   const retryable = [408, 425, 429, 500, 502, 503, 504].includes(status) ||
     /deadline.?exceeded|deadline expired|انتهى الوقت المتاح|انتهت المهلة|timed?\s*out|high demand|service unavailable|temporarily unavailable|fetch failed|econnreset|socket hang up/i.test(message);
   const attempts = Math.max(0, Number(payload._deconstructRetryCount || 0));
   if (!retryable || attempts >= 4) return false;
 
+  let previouslyExcluded: string[] = [];
+  try {
+    const parsed = JSON.parse(payload._deconstructExcludedModels || '[]');
+    if (Array.isArray(parsed)) previouslyExcluded = parsed.filter((value: unknown) => typeof value === 'string');
+  } catch {}
+  const excludedModels = quotaExhaustedModel
+    ? [...new Set([...previouslyExcluded, quotaExhaustedModel])]
+    : previouslyExcluded;
   const nextPayload: Record<string, string> = {
     ...payload,
     _deconstructRetryCount: String(attempts + 1),
+    ...(excludedModels.length ? { _deconstructExcludedModels: JSON.stringify(excludedModels) } : {}),
     ...(partialText.trim() ? { _resumePartialText: partialText } : {}),
   };
   const response = await neonJobStore(
@@ -720,7 +738,8 @@ async function retryDeadlineDeconstructionJob(
   const rows = await response.json().catch(() => []);
   if (!Array.isArray(rows) || !rows.length) return false;
   try {
-    await enqueueDurableAiJob(jobId);
+    // Let transient model/pair cooldowns expire before the durable retry is delivered.
+    await enqueueDurableAiJob(jobId, 45);
   } catch (queueError: any) {
     scheduleBackground(dispatchQueuedJob(jobId));
     console.warn('Deconstruction continuation delivery deferred:', safeDiagnosticMessage(queueError?.message || queueError));
