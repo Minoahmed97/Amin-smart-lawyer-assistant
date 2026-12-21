@@ -618,7 +618,9 @@ async function prepareDocxTemplateBlob(templateBlob: Blob): Promise<Blob> {
       element.getElementsByTagNameNS(ns, 'pict').length > 0 ||
       element.getElementsByTagNameNS(ns, 'txbxContent').length > 0;
   });
+  const sectionProperties = Array.from(anchorParent.children).find((node) => (node as Element).localName === 'sectPr') as Element | undefined;
   if (trailingLayoutNode) anchorParent.insertBefore(endMarker, trailingLayoutNode);
+  else if (sectionProperties) anchorParent.insertBefore(endMarker, sectionProperties);
   else anchorParent.appendChild(endMarker);
   zip.file('word/document.xml', new XMLSerializer().serializeToString(xmlDoc));
   return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
