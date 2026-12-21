@@ -400,6 +400,21 @@ function replaceDocxBodyXml(documentXml: string, content: string, templateId: st
   const markerParagraphs = Array.from(xmlDoc.getElementsByTagNameNS(ns, 'p'));
   const markerTokens = ['[[AMIN_BODY_START]]', '[[AMIN_BODY_END]]', ...serializedMarkerKinds().map((kind) => '[[AMIN_STYLE_' + kind + ']]'), '[[AMIN_SIDEBAR_SUBJECT]]', '[[AMIN_SIDEBAR_SESSION]]', '[[AMIN_SIDEBAR_ROLE]]'];
   markerParagraphs.forEach((paragraph) => markerTokens.forEach((token) => replaceTokenInParagraph(paragraph, token, '', ns)));
+  // Replace the sample values inside the original floating sidebar text box.
+  // Keep its border, position, dimensions, paragraph styles and office furniture.
+  const sidebarValues = [
+    options.sidebarSubject || options.caseTitle || options.workType || 'إجراء قضائي',
+    options.sidebarSession || options.sessionDate || 'ــــــــــــــــ',
+    options.sidebarRole || options.clientRole || 'وكيل الطالب/ة',
+  ];
+  Array.from(xmlDoc.getElementsByTagNameNS(ns, 'txbxContent')).forEach((box) => {
+    const boxParagraphs = Array.from(box.children).filter((node) => (node as Element).localName === 'p') as Element[];
+    const firstText = boxParagraphs[0]
+      ? Array.from(boxParagraphs[0].getElementsByTagNameNS(ns, 't')).map((node) => node.textContent || '').join('').trim()
+      : '';
+    if (normalizeTemplateText(firstText) !== normalizeTemplateText('الموضوع') || boxParagraphs.length < 4) return;
+    sidebarValues.forEach((value, index) => setTemplateTextboxParagraph(boxParagraphs[index + 1], value, xmlDoc, ns));
+  });
   const serialized = new XMLSerializer().serializeToString(xmlDoc);
   if (!serialized || !serialized.includes('document')) throw new Error('تعذر إعادة إنشاء محتوى مستند وورد.');
   if (/\[\[AMIN_(BODY_START|BODY_END|STYLE_|SIDEBAR_)/.test(serialized)) throw new Error('تعذر استبدال جميع علامات بناء قالب وورد.');
@@ -436,6 +451,62 @@ function cloneTemplateMarker(source: Element, marker: string, xmlDoc: XMLDocumen
   setTemplateMarkerText(paragraph, marker, xmlDoc, ns);
   return paragraph;
 }
+function moveFirstPageSidebarBesideBody(doc: XMLDocument, ns: string): void {
+  const body = doc.getElementsByTagNameNS(ns, 'body')[0];
+  if (!body) return;
+  const isInsideTextBox = (paragraph: Element) => {
+    let parent = paragraph.parentElement;
+    while (parent && parent !== body) {
+      if (parent.localName === 'txbxContent') return true;
+      parent = parent.parentElement;
+    }
+    return false;
+  };
+  const paragraphs = Array.from(body.getElementsByTagNameNS(ns, 'p')).filter((p) => !isInsideTextBox(p));
+  const textboxText = (paragraph: Element) => Array.from(paragraph.getElementsByTagNameNS(ns, 'txbxContent'))
+    .map((box) => Array.from(box.getElementsByTagNameNS(ns, 't')).map((node) => node.textContent || '').join(' '))
+    .join(' ');
+  const sidebarParagraph = paragraphs.find((p) => /الموضوع/.test(textboxText(p)) && /(وكيل|المحام)/.test(textboxText(p)));
+  const officeParagraph = paragraphs.find((p) => /مكتب/.test(textboxText(p)) && /(المحام|أحمد)/.test(textboxText(p)));
+  if (!sidebarParagraph || !officeParagraph || sidebarParagraph === officeParagraph) return;
+
+  const shapeRuns = Array.from(sidebarParagraph.children).filter((node) => {
+    const element = node as Element;
+    return element.getElementsByTagNameNS(ns, 'drawing').length > 0 || element.getElementsByTagNameNS(ns, 'pict').length > 0;
+  }) as Element[];
+  if (!shapeRuns.length) return;
+
+  // The sidebar is a first-page floating object, not a repeating page header.
+  // Make Word wrap the first-page body around its real shape; later pages then
+  // regain the full text width automatically when the shape ends.
+  shapeRuns.forEach((run) => {
+    const anchors = Array.from(run.getElementsByTagNameNS('http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing', 'anchor'));
+    anchors.forEach((anchor) => {
+      const oldWrap = Array.from(anchor.children).find((child) => child.localName.startsWith('wrap'));
+      if (oldWrap) {
+        const wrap = doc.createElementNS('http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing', 'wp:wrapSquare');
+        wrap.setAttribute('wrapText', 'bothSides');
+        anchor.replaceChild(wrap, oldWrap);
+      }
+    });
+    officeParagraph.appendChild(run);
+  });
+}
+
+function setTemplateTextboxParagraph(paragraph: Element, value: string, xmlDoc: XMLDocument, ns: string): void {
+  const textNodes = Array.from(paragraph.getElementsByTagNameNS(ns, 't'));
+  if (textNodes.length) {
+    textNodes.forEach((node, index) => { node.textContent = index === 0 ? value : ''; });
+    return;
+  }
+  const run = xmlDoc.createElementNS(ns, 'w:r');
+  const text = xmlDoc.createElementNS(ns, 'w:t');
+  text.setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve');
+  text.textContent = value;
+  run.appendChild(text);
+  paragraph.appendChild(run);
+}
+
 async function prepareDocxTemplateBlob(templateBlob: Blob): Promise<Blob> {
   // Keep the uploaded DOCX package intact. Its header/footer, logos, page borders,
   // section geometry, tables, sidebars, relationships and margins belong to the
@@ -449,6 +520,7 @@ async function prepareDocxTemplateBlob(templateBlob: Blob): Promise<Blob> {
   if (xmlDoc.getElementsByTagName('parsererror').length) throw new Error('تعذر قراءة بنية قالب Word الأصلي.');
   const body = xmlDoc.getElementsByTagNameNS(ns, 'body')[0];
   if (!body) throw new Error('لم يتم العثور على متن داخل قالب Word.');
+  moveFirstPageSidebarBesideBody(xmlDoc, ns);
   const getText = (element: Element) => Array.from(element.getElementsByTagNameNS(ns, 't')).map((node) => node.textContent || '').join('').trim();
   // Paragraphs inside floating text boxes are fixed template furniture, not body text.
   const isInsideTextBox = (paragraph: Element): boolean => {
@@ -679,7 +751,9 @@ async function makeTemplateDocxBlob(content: string, templateBlob: Blob, templat
   // Template mode intentionally preserves the DOCX's own section/page margins.
   const updatedXml = replaceDocxBodyXml(new XMLSerializer().serializeToString(xmlDoc), content, templateId, options);
   zip.file('word/document.xml', updatedXml);
-  await promoteTemplateSidebarToRepeatingHeader(zip);
+  // Keep the original sidebar anchored on page one; do not move it to the
+  // repeating header, which shifts it after the generated body and leaves
+  // phantom side margins on subsequent pages.
   return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
 }
 function xmlEscape(value: string): string {
