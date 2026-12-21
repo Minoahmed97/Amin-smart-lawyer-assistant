@@ -27,7 +27,7 @@ const sanitizeDocumentHtml = (value: string): string => {
   const source = value.replace(/^```(?:html)?\s*/i, '').replace(/\s*```$/, '');
   const doc = new DOMParser().parseFromString(source, 'text/html');
   const allowedTags = new Set(['P','DIV','SPAN','BR','STRONG','B','EM','I','U','S','SUB','SUP','MARK','H1','H2','H3','H4','UL','OL','LI','TABLE','THEAD','TBODY','TR','TH','TD','BLOCKQUOTE','HR']);
-  const allowedStyles = new Set(['text-align','direction','font-family','font-size','font-weight','font-style','text-decoration','border','border-top','border-bottom','border-left','border-right','padding','margin','background-color','width','height','vertical-align','line-height','text-indent','break-before','page-break-before']);
+  const allowedStyles = new Set(['text-align','direction','font-family','font-size','font-weight','font-style','text-decoration','border','border-top','border-bottom','border-left','border-right','border-style','padding','margin','margin-left','margin-top','background-color','width','height','left','right','top','position','z-index','box-sizing','vertical-align','line-height','text-indent','break-before','page-break-before']);
   const clean = (element: Element) => {
     Array.from(element.attributes).forEach((attribute) => {
       const name = attribute.name.toLowerCase();
@@ -102,7 +102,41 @@ const enrichDocxLayout = async (file: File, html: string): Promise<string> => {
       if (fill && fill !== 'auto') target.style.backgroundColor = '#' + fill;
       if (border || fill) target.style.padding = target.style.padding || '8px';
     });
-    return htmlDoc.body.innerHTML;
+    const pageSection = xml.getElementsByTagNameNS('http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'sectPr')[0];
+    const pageBorders = pageSection?.getElementsByTagNameNS('http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'pgBorders')[0];
+    const borderEdge = pageBorders ? Array.from(pageBorders.children).find((edge) => !['nil','none'].includes(edge.getAttribute('w:val') || '')) : undefined;
+    const borderKind = borderEdge?.getAttribute('w:val') || 'single';
+    const borderStyle = /threeDEngrave/i.test(borderKind) ? 'ridge' : /threeDEmboss/i.test(borderKind) ? 'groove' : borderKind === 'double' ? 'double' : 'solid';
+    const borderSize = Math.max(1, Number(borderEdge?.getAttribute('w:sz') || 8) / 4) + 'px';
+    const borderColor = borderEdge?.getAttribute('w:color') && borderEdge.getAttribute('w:color') !== 'auto' ? '#' + borderEdge.getAttribute('w:color') : '#333333';
+    const pageBorderCss = pageBorders ? `border:${borderSize} ${borderStyle} ${borderColor};` : 'border:1px solid #cbd5e1;';
+    const textBoxes = Array.from(xml.getElementsByTagNameNS('http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'txbxContent'));
+    const furnitureHtml = textBoxes.map((box, index) => {
+      const text = Array.from(box.getElementsByTagNameNS('http://schemas.openxmlformats.org/wordprocessingml/2006/main', 't')).map((node) => node.textContent || '').join('').trim();
+      if (!text) return '';
+      let shape: Element | null = box;
+      while (shape && !['shape','wsp'].includes(shape.localName.toLowerCase())) shape = shape.parentElement;
+      const rawStyle = shape?.getAttribute('style') || '';
+      const readMeasure = (name: string, fallback: number) => {
+        const match = rawStyle.match(new RegExp('(?:^|;)\\s*' + name + '\\s*:\\s*(-?[\\d.]+)pt', 'i'));
+        return match ? Number(match[1]) * 1.333 : fallback;
+      };
+      const width = Math.max(72, Math.min(420, readMeasure('width', 150)));
+      const height = Math.max(60, Math.min(900, readMeasure('height', 420)));
+      const left = readMeasure('margin-left', 0);
+      const top = readMeasure('margin-top', 70);
+      const paragraphs = Array.from(box.getElementsByTagNameNS('http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'p'))
+        .map((paragraph) => Array.from(paragraph.getElementsByTagNameNS('http://schemas.openxmlformats.org/wordprocessingml/2006/main', 't')).map((node) => node.textContent || '').join('').trim())
+        .filter(Boolean);
+      const inner = (paragraphs.length ? paragraphs : [text]).map((line) => '<p>' + escapeHtml(line) + '</p>').join('');
+      return '<aside data-template-furniture="' + index + '" style="position:absolute;left:' + Math.max(0, left + 12) + 'px;top:' + Math.max(0, top) + 'px;width:' + width + 'px;min-height:' + height + 'px;box-sizing:border-box;border:1px solid #222;background:#fff;padding:8px 6px;z-index:2;overflow:hidden;font-size:10px;line-height:1.5;text-align:center">' + inner + '</aside>';
+    }).join('');
+    const pagePadding = pageSection?.getElementsByTagNameNS('http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'pgMar')[0];
+    const topMargin = Number(pagePadding?.getAttribute('w:top') || 720) / 20;
+    const rightMargin = Number(pagePadding?.getAttribute('w:right') || 720) / 20;
+    const bottomMargin = Number(pagePadding?.getAttribute('w:bottom') || 720) / 20;
+    const leftMargin = Number(pagePadding?.getAttribute('w:left') || 720) / 20;
+    return '<div class="amin-word-template-page" style="position:relative;box-sizing:border-box;min-height:1050px;padding:' + topMargin + 'px ' + rightMargin + 'px ' + bottomMargin + 'px ' + leftMargin + 'px;' + pageBorderCss + 'background:#fff;overflow:hidden">' + furnitureHtml + '<div style="position:relative;z-index:1">' + htmlDoc.body.innerHTML + '</div></div>';
   } catch { return html; }
 };
 
@@ -241,7 +275,8 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
               ? 'memo'
               : 'other';
         const converted = await mammoth.convertToHtml({ arrayBuffer: await template.blob.arrayBuffer() });
-        const bodyHtml = sanitizeDocumentHtml(converted.value || '');
+        const enrichedHtml = await enrichDocxLayout(template.blob, converted.value || '');
+        const bodyHtml = sanitizeDocumentHtml(enrichedHtml);
         if (!active) return;
         setTemplatePreview({
           kind,
