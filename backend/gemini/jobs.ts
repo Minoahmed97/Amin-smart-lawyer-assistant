@@ -693,7 +693,7 @@ function getModelScopedQuotaInfo(message: string): { model: string | null; retry
   const visit = (value: any, depth = 0): void => {
     if (value == null || depth > 8) return;
     if (typeof value === 'string') {
-      const normalized = value.replace(/\\\\n/g, ' ').replace(/\\\\"/g, '"').replace(/\\\\_/g, '_');
+      const normalized = value.replace(/\\n/g, ' ').replace(/\\"/g, '"').replace(/\\_/g, '_');
       fragments.push(normalized);
       const first = normalized.indexOf('{'), last = normalized.lastIndexOf('}');
       if (first >= 0 && last > first) { try { visit(JSON.parse(normalized.slice(first, last + 1)), depth + 1); } catch {} }
@@ -705,12 +705,12 @@ function getModelScopedQuotaInfo(message: string): { model: string | null; retry
     for (const key of ['message','status','code','details','error','cause','response','data','body','quotaDimensions','violations','metadata']) if (value[key] !== undefined) visit(value[key], depth + 1);
   };
   visit(message);
-  const normalized = fragments.join(' ').replace(/\\\\n/g, ' ').replace(/\\\\"/g, '"').toLowerCase();
+  const normalized = fragments.join(' ').replace(/\\n/g, ' ').replace(/\\"/g, '"').toLowerCase();
   const dailyQuota = /generaterequestsperdayperprojectpermodel|generate requests per day per project per model|requests per day per project per model/.test(normalized);
   if (!dailyQuota) return null;
-  const modelMatch = normalized.match(/quota.?dimensions[\\s\\S]{0,500}?model["'\\s:=,}]+(gemini-[a-z0-9.-]+)/i) || normalized.match(/["']key["']\\s*:\\s*["']model["'][\\s\\S]{0,160}?["']value["']\\s*:\\s*["'](gemini-[a-z0-9.-]+)/i) || normalized.match(/model\\s*[:=]\\s*["']?(gemini-[a-z0-9.-]+)/i);
-  const retryDelayMatch = normalized.match(/retrydelay["']?\\s*[:=]\\s*["']?(\\d+(?:\\.\\d+)?)s/i);
-  const retryInMatch = normalized.match(/retry in\\s+(?:(\\d+)h\\s*)?(?:(\\d+)m\\s*)?(?:(\\d+)s)?/i);
+  const modelMatch = normalized.match(/quota.?dimensions[\s\S]{0,500}?model["'\s:=,}]+(gemini-[a-z0-9.-]+)/i) || normalized.match(/["']key["']\s*:\s*["']model["'][\s\S]{0,160}?["']value["']\s*:\s*["'](gemini-[a-z0-9.-]+)/i) || normalized.match(/model\s*[:=]\s*["']?(gemini-[a-z0-9.-]+)/i);
+  const retryDelayMatch = normalized.match(/retrydelay["']?\s*[:=]\s*["']?(\d+(?:\.\d+)?)s/i);
+  const retryInMatch = normalized.match(/retry in\s+(?:(\d+)h\s*)?(?:(\d+)m\s*)?(?:(\d+)s)?/i);
   const retryMs = Math.max(retryDelayMatch ? Number(retryDelayMatch[1]) * 1000 : 0, retryInMatch ? ((Number(retryInMatch[1])||0)*3600+(Number(retryInMatch[2])||0)*60+(Number(retryInMatch[3])||0))*1000 : 0);
   return { model: modelMatch?.[1] || null, retryDelayMs: Math.min(retryMs || 16*60*60*1000, 7*24*60*60*1000) };
 }
