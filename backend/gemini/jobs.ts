@@ -311,11 +311,7 @@ async function patchJob(id: string, userId: string, values: Record<string, unkno
 
 // OCR only: atomically claim the terminal transition. The database condition
 // makes cancellation and completion mutually exclusive, even when they race.
-async function finalizeOcrJob(
-  id: string,
-  userId: string,
-  values: Record<string, unknown>,
-): Promise<boolean> {
+async function finalizeOcrJob( id: string, userId: string, values: Record<string, unknown>, ): Promise<boolean> {
   const res = await neonJobStore(
     `${JOB_TABLE}?id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.ocr&status=not.in.(completed,failed)`,
     {
@@ -618,9 +614,7 @@ async function retryTransientOcrJob(jobId: string, userId: string, payload: Reco
   return true;
 }
 
-async function retryDeadlineDraftingJob(
-  jobId: string, userId: string, payload: Record<string, string>, partialText: string, error: unknown,
-): Promise<boolean> {
+async function retryDeadlineDraftingJob( jobId: string, userId: string, payload: Record<string, string>, partialText: string, error: unknown, ): Promise<boolean> {
   const message = String((error as any)?.message || error || '');
   const status = Number((error as any)?.statusCode || (error as any)?.status || (message.match(/"(?:code|status)"\s*:\s*(\d{3})/i) || message.match(/(?:HTTP|statusCode|code)[^0-9]{0,8}(425|429|503|504)/i) || [])[1] || 0);
   // Persist model-scoped daily quota separately from transient provider timeouts.
@@ -761,9 +755,7 @@ function getModelScopedQuotaInfo(message: string): { model: string | null; retry
 }
 
 
-async function retryDeadlineDeconstructionJob(
-  jobId: string, userId: string, payload: Record<string, string>, partialText: string, error: unknown,
-): Promise<boolean> {
+async function retryDeadlineDeconstructionJob( jobId: string, userId: string, payload: Record<string, string>, partialText: string, error: unknown, ): Promise<boolean> {
   const message = String((error as any)?.message || error || '');
   const status = Number((error as any)?.statusCode || (error as any)?.status || (message.match(/"(?:code|status)"\s*:\s*(\d{3})/i) || message.match(/(?:HTTP|statusCode|code)[^0-9]{0,8}(408|425|429|500|502|503|504)/i) || [])[1] || 0);
   const quotaInfo = getModelScopedQuotaInfo(message);
@@ -864,6 +856,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
   let streamError = '';
   let reviewFailed = false;
   let stageYielded = false;
+  const processStartedAt = Date.now();
   let handlerJson: any = null;
   let phase = 'start';
   let lastGeminiConnection: { key: string; model: string } | null = null;
@@ -958,7 +951,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
 
     // Review only the proposed court document, never the analytical report.
     // Keep the first-stage report intact and append the reviewed document separately.
-    if (['counter-brief', 'reply'].includes(taskType) && fakeRes.statusCode < 400 && !streamError && fullText.trim()) {
+    if ((taskType === 'counter-brief' || (taskType === 'deconstruct' && payload.taskMode === 'reply' && Date.now() - processStartedAt < 150_000 && fullText.includes('[[/AMIN_DOCUMENT]]'))) && fakeRes.statusCode < 400 && !streamError && fullText.trim()) {
       const reviewStartedAt = Date.now();
       const firstStageText = fullText;
       const isDeconstructionReport = taskType === 'deconstruct' && payload.taskMode !== 'reply' && payload.taskMode !== 'drafting';
