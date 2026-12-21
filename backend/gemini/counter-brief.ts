@@ -443,7 +443,7 @@ export default async function handler(req: any, res: any) {
     } catch {}
     for (const model of draftingExcludedModels) {
       const normalized = model.toLowerCase();
-      if (!draftingQuotaUntil[normalized]) draftingQuotaUntil[normalized] = Date.now() + 16 * 60 * 60 * 1000;
+      if (!draftingQuotaUntil[normalized]) draftingQuotaUntil[normalized] = Date.now() + 24 * 60 * 60 * 1000;
     }
     const activeDraftingExcludedModels = Object.entries(draftingQuotaUntil)
       .filter(([, until]) => until > Date.now())
