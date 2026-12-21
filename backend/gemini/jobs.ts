@@ -673,14 +673,7 @@ async function retryDeadlineDraftingJob(
     const normalized = model.toLowerCase();
     if (!quotaUntil[normalized]) quotaUntil[normalized] = Date.now() + 24 * 60 * 60 * 1000;
   }
-  if (quotaInfo?.freeTierQuota) {
-    // The worker has already exhausted its complete managed model/key rotation.
-    // Persist a project free-tier wait for every configured drafting model so
-    // the next worker does not restart the same 429 loop on a fresh instance.
-    for (const model of allModels) quotaUntil[model] = Math.max(quotaUntil[model] || 0, Date.now() + quotaInfo.retryDelayMs);
-  } else if (quotaInfo?.model) {
-    quotaUntil[quotaInfo.model.toLowerCase()] = Date.now() + quotaInfo.retryDelayMs;
-  }
+  if (quotaInfo?.model) quotaUntil[quotaInfo.model.toLowerCase()] = Date.now() + quotaInfo.retryDelayMs;
 
   const now = Date.now();
   const excludedModels = Object.entries(quotaUntil)
@@ -690,7 +683,7 @@ async function retryDeadlineDraftingJob(
   if (isPersistedQuotaWait && !allModelsBlocked) return false;
 
   const attempts = Math.max(0, Number(mergedPayload._draftingRetryCount || 0));
-  if (attempts >= 12 && !quotaInfo && !isPersistedQuotaWait) return false;
+  if (attempts >= 12) return false;
   const futureResets = Object.entries(quotaUntil)
     .filter(([model, until]) => allModels.includes(model) && until > Date.now())
     .map(([, until]) => until);
@@ -700,7 +693,7 @@ async function retryDeadlineDraftingJob(
 
   const nextPayload: Record<string, string> = {
     ...mergedPayload,
-    _draftingRetryCount: String(quotaInfo || isPersistedQuotaWait ? attempts : attempts + 1),
+    _draftingRetryCount: String(attempts + 1),
     _draftingExcludedModels: JSON.stringify(excludedModels),
     _draftingModelQuotaUntil: JSON.stringify(quotaUntil),
     _draftingRetryAt: String(Date.now() + delaySeconds * 1000),
@@ -739,7 +732,7 @@ async function retryDeadlineDraftingJob(
   return true;
 }
 
-function getModelScopedQuotaInfo(message: string): { model: string | null; retryDelayMs: number; freeTierQuota: boolean } | null {
+function getModelScopedQuotaInfo(message: string): { model: string | null; retryDelayMs: number } | null {
   const fragments: string[] = [];
   const seen = new Set<any>();
   const visit = (value: any, depth = 0): void => {
@@ -758,14 +751,13 @@ function getModelScopedQuotaInfo(message: string): { model: string | null; retry
   };
   visit(message);
   const normalized = fragments.join(' ').replace(/\\n/g, ' ').replace(/\\"/g, '"').toLowerCase();
-  const freeTierQuota = /generate_content_free_tier_requests|free.?tier.{0,80}requests/.test(normalized);
-  const dailyQuota = freeTierQuota || /generaterequestsperdayperprojectpermodel|generate requests per day per project per model|requests per day per project per model/.test(normalized);
+  const dailyQuota = /generaterequestsperdayperprojectpermodel|generate requests per day per project per model|requests per day per project per model/.test(normalized);
   if (!dailyQuota) return null;
   const modelMatch = normalized.match(/quota.?dimensions[\s\S]{0,500}?model["'\s:=,}]+(gemini-[a-z0-9.-]+)/i) || normalized.match(/["']key["']\s*:\s*["']model["'][\s\S]{0,160}?["']value["']\s*:\s*["'](gemini-[a-z0-9.-]+)/i) || normalized.match(/model\s*[:=]\s*["']?(gemini-[a-z0-9.-]+)/i);
   const retryDelayMatch = normalized.match(/retrydelay["']?\s*[:=]\s*["']?(\d+(?:\.\d+)?)s/i);
   const retryInMatch = normalized.match(/retry in\s+(?:(\d+)h\s*)?(?:(\d+)m\s*)?(?:(\d+)s)?/i);
   const retryMs = Math.max(retryDelayMatch ? Number(retryDelayMatch[1]) * 1000 : 0, retryInMatch ? ((Number(retryInMatch[1])||0)*3600+(Number(retryInMatch[2])||0)*60+(Number(retryInMatch[3])||0))*1000 : 0);
-  return { model: modelMatch?.[1] || null, retryDelayMs: Math.min(retryMs || 24*60*60*1000, 7*24*60*60*1000), freeTierQuota };
+  return { model: modelMatch?.[1] || null, retryDelayMs: Math.min(retryMs || 24*60*60*1000, 7*24*60*60*1000) };
 }
 
 
