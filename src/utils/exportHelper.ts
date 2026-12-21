@@ -206,59 +206,87 @@ function replaceTokenInParagraph(paragraph: Element, token: string, replacement:
   }
 }
 function replaceLegacyDocxBodyXml(documentXml: string, content: string, xmlDoc: XMLDocument, body: Element, direct: Element[], sectPr: Element | null, ns: string): string {
-  const getText = (el: Element) => Array.from(el.getElementsByTagNameNS(ns, 't')).map((n) => n.textContent || '').join('').replace(/\s+/g, ' ').trim();
+  const getText = (el: Element) => Array.from(el.getElementsByTagNameNS(ns, 't')).map((n) => n.textContent || '').join('').replace(/\\s+/g, ' ').trim();
   const allParagraphs = Array.from(body.getElementsByTagNameNS(ns, 'p')).filter((paragraph) => paragraph.closest('body') === body);
-  const isFixedLetterhead = (value: string) => /بسم\s+الله|إن\s+الحكم\s+إلا\s+لله|مكتب\s+.{0,50}محام|المحامي\s*[:：]|ميدان\s+السيد\s+البدوي|طنطا/.test(value);
-  const isDocumentBodyStart = (value: string) => /مذكرة\s*(?:بدفاع|دفاع)?|صحيفة\s+(?:دعوى|استئناف|طعن)|أمام\s+محكمة|الوقائع|أسباب\s+الطعن|المدعي\s*[:：]|المدعى\s+عليه|المعلن\s+إليه|الموضوع\s*[:：]|إنه\s+في\s+يوم|انه\s+في\s+يوم|محضر\s+إعلان|محضر\s+اعلان|إنذار\s+رسمي|طلبات\s+المدعي|بناءً?\s+عليه|لذلك|تظلم\s+من/.test(value);
-  let target = allParagraphs.find((paragraph) => isDocumentBodyStart(getText(paragraph)));
-  if (!target) {
-    target = allParagraphs.find((paragraph) => {
+  const isFixedLetterhead = (value: string) => /بسم\\s+الله|إن\\s+الحكم\\s+إلا\\s+لله|مكتب\\s+.{0,50}محام|المحامي\\s*[:：]|ميدان\\s+السيد\\s+البدوي|طنطا/.test(value);
+  const isDocumentBodyStart = (value: string) => /مذكرة\\s*(?:بدفاع|دفاع)?|صحيفة\\s+(?:دعوى|استئناف|طعن)|أمام\\s+محكمة|الوقائع|أسباب\\s+الطعن|المدعي\\s*[:：]|المدعى\\s+عليه|المعلن\\s+إليه|الموضوع\\s*[:：]|إنه\\s+في\\s+يوم|انه\\s+في\\s+يوم|محضر\\s+إعلان|محضر\\s+اعلان|إنذار\\s+رسمي|طلبات\\s+المدعي|بناءً?\\s+عليه|لذلك|تظلم\\s+من|بناءً?\\s+على\\s+طلب/.test(value);
+  const target = allParagraphs.find((paragraph) => isDocumentBodyStart(getText(paragraph)) && !paragraph.getElementsByTagNameNS(ns, 'drawing').length && !paragraph.getElementsByTagNameNS(ns, 'pict').length)
+    || allParagraphs.find((paragraph) => {
       const value = getText(paragraph);
-      return value.length > 0 && !isFixedLetterhead(value) && !/^(المحكمة|محكمة|مجلس\s+الدولة|باسم\s+الشعب)/.test(value);
+      return value.length > 0 && !isFixedLetterhead(value) && !paragraph.getElementsByTagNameNS(ns, 'drawing').length && !paragraph.getElementsByTagNameNS(ns, 'pict').length;
     });
-  }
-  if (!target) throw new Error('لم أستطع تحديد بداية متن القالب بأمان؛ لم يتم تنزيل الملف الأصلي دون استبدال.');
+  if (!target) throw new Error('لم أستطع تحديد بداية متن القالب بأمان؛ لم يتم تنزيل الملف حتى لا يتلف تصميمه.');
 
   const headingSource = allParagraphs.find((paragraph) => paragraph !== target && isHeadingLike(getText(paragraph), paragraph)) || target;
-  const bodySource = allParagraphs.find((paragraph) => paragraph !== target && getText(paragraph).length > 0 && !isHeadingLike(getText(paragraph), paragraph)) || target;
-  const lines = content.replace(/\r\n?/g, '\n').split('\n');
+  const bodySource = allParagraphs.find((paragraph) => paragraph !== target && getText(paragraph).length > 0 && !isHeadingLike(getText(paragraph), paragraph) && !paragraph.getElementsByTagNameNS(ns, 'drawing').length && !paragraph.getElementsByTagNameNS(ns, 'pict').length) || target;
+  const lines = content.replace(/\\r\\n?/g, '\\n').split('\\n');
   if (!lines.some((line) => line.trim())) throw new Error('المحتوى الجديد فارغ.');
 
   const parent = target.parentNode;
   if (!parent) throw new Error('تعذر تحديد موضع متن المستند داخل القالب.');
   const created = lines.map((line) => createTemplateParagraph(isGeneratedHeading(line) ? headingSource : bodySource, line, xmlDoc, ns));
-  created.forEach((paragraph) => parent.insertBefore(paragraph, target!));
+  created.forEach((paragraph) => parent.insertBefore(paragraph, target));
 
-  // Remove the old body from the first detected content paragraph onward.
-  // Keep the containing table/cell structure and parallel sidebar cells intact.
-  const targetParent = target.parentNode;
-  if (!targetParent) throw new Error('تعذر تحديد موضع متن المستند داخل القالب.');
-  let oldSibling = target.nextSibling;
-  while (oldSibling) {
-    const nextSibling = oldSibling.nextSibling;
-    if (!(targetParent === body && oldSibling === sectPr)) targetParent.removeChild(oldSibling);
-    oldSibling = nextSibling;
-  }
-  targetParent.removeChild(target);
-  let branch: Node = targetParent;
-  while (branch !== body) {
-    const owner = branch.parentNode;
-    if (!owner) break;
-    // A table row may contain a separate sidebar cell; do not delete sibling cells.
-    if ((owner as Element).localName !== 'tr') {
-      let sibling = branch.nextSibling;
-      while (sibling) {
-        const nextSibling = sibling.nextSibling;
-        if (!(owner === body && sibling === sectPr)) owner.removeChild(sibling);
-        sibling = nextSibling;
+  const hasFloatingLayout = (node: Node): boolean => {
+    if (node.nodeType !== Node.ELEMENT_NODE) return false;
+    const element = node as Element;
+    return element.getElementsByTagNameNS(ns, 'drawing').length > 0 ||
+      element.getElementsByTagNameNS(ns, 'pict').length > 0 ||
+      element.getElementsByTagNameNS(ns, 'txbxContent').length > 0;
+  };
+  const clearTextOutsideShapes = (element: Element) => {
+    Array.from(element.getElementsByTagNameNS(ns, 't')).forEach((textNode) => {
+      let owner: Element | null = textNode.parentElement;
+      let insideShape = false;
+      while (owner && owner !== element) {
+        if (['drawing', 'pict', 'txbxContent'].includes(owner.localName)) { insideShape = true; break; }
+        owner = owner.parentElement;
       }
+      if (!insideShape) textNode.textContent = '';
+    });
+  };
+  const removeOrKeep = (node: Node, owner: Node) => {
+    if (node.nodeType === Node.ELEMENT_NODE && (node as Element).localName === 'sectPr') return;
+    if (hasFloatingLayout(node)) clearTextOutsideShapes(node as Element);
+    else owner.removeChild(node);
+  };
+
+  // Clear the old body from the anchor forward, but preserve floating Word
+  // drawings/text boxes wherever they occur (letterhead, sidebars, office panels).
+  // When the body sits in one table cell, sibling cells are never touched.
+  let branch: Node = target;
+  let owner = branch.parentNode;
+  while (owner) {
+    let sibling = branch.nextSibling;
+    while (sibling) {
+      const next = sibling.nextSibling;
+      if (owner === body && sibling === sectPr) break;
+      if (owner.nodeType === Node.ELEMENT_NODE && (owner as Element).localName === 'tr') {
+        // Other cells in the same row are independent page furniture.
+        break;
+      }
+      removeOrKeep(sibling, owner);
+      sibling = next;
     }
+    if (owner === body) break;
     branch = owner;
+    owner = branch.parentNode;
   }
+  if (target.parentNode) target.parentNode.removeChild(target);
+
+  // A template may mix final body text and a floating sidebar in the same
+  // paragraph. Keep the floating objects and their textbox text, not the old
+  // ordinary paragraph text.
+  allParagraphs.filter((paragraph) => paragraph !== target && hasFloatingLayout(paragraph)).forEach(clearTextOutsideShapes);
 
   const serialized = new XMLSerializer().serializeToString(xmlDoc);
   if (!serialized || !serialized.includes('document')) throw new Error('تعذر إعادة إنشاء محتوى مستند وورد.');
   if (!created.some((paragraph) => paragraph.parentNode)) throw new Error('لم يتم إدراج المحتوى الجديد في القالب؛ أوقف التصدير.');
+  const outputDoc = new DOMParser().parseFromString(serialized, 'application/xml');
+  const outputBody = outputDoc.getElementsByTagNameNS(ns, 'body')[0];
+  const outputText = Array.from(outputBody?.getElementsByTagNameNS(ns, 't') || []).map((node) => node.textContent || '').join('');
+  const newPlainText = content.replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ').trim();
+  if (!outputText.trim() || !newPlainText) throw new Error('تعذر التحقق من المتن الجديد داخل ملف Word.');
   return serialized;
 }
 function createTemplatePageBreak(xmlDoc: XMLDocument, ns: string): Element {
