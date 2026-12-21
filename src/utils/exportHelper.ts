@@ -207,7 +207,15 @@ function replaceTokenInParagraph(paragraph: Element, token: string, replacement:
 }
 function replaceLegacyDocxBodyXml(documentXml: string, content: string, xmlDoc: XMLDocument, body: Element, direct: Element[], sectPr: Element | null, ns: string): string {
   const getText = (el: Element) => Array.from(el.getElementsByTagNameNS(ns, 't')).map((n) => n.textContent || '').join('').replace(/\\s+/g, ' ').trim();
-  const allParagraphs = Array.from(body.getElementsByTagNameNS(ns, 'p')).filter((paragraph) => paragraph.closest('body') === body);
+  const allParagraphs = Array.from(body.getElementsByTagNameNS(ns, 'p')).filter((paragraph) => {
+    if (paragraph.closest('body') !== body) return false;
+    let ancestor = paragraph.parentElement;
+    while (ancestor && ancestor !== body) {
+      if (ancestor.localName === 'txbxContent') return false;
+      ancestor = ancestor.parentElement;
+    }
+    return true;
+  });
   const isFixedLetterhead = (value: string) => /بسم\\s+الله|إن\\s+الحكم\\s+إلا\\s+لله|مكتب\\s+.{0,50}محام|المحامي\\s*[:：]|ميدان\\s+السيد\\s+البدوي|طنطا/.test(value);
   const isDocumentBodyStart = (value: string) => /مذكرة\\s*(?:بدفاع|دفاع)?|صحيفة\\s+(?:دعوى|استئناف|طعن)|أمام\\s+محكمة|الوقائع|أسباب\\s+الطعن|المدعي\\s*[:：]|المدعى\\s+عليه|المعلن\\s+إليه|الموضوع\\s*[:：]|إنه\\s+في\\s+يوم|انه\\s+في\\s+يوم|محضر\\s+إعلان|محضر\\s+اعلان|إنذار\\s+رسمي|طلبات\\s+المدعي|بناءً?\\s+عليه|لذلك|تظلم\\s+من|بناءً?\\s+على\\s+طلب/.test(value);
   const target = allParagraphs.find((paragraph) => isDocumentBodyStart(getText(paragraph)) && !paragraph.getElementsByTagNameNS(ns, 'drawing').length && !paragraph.getElementsByTagNameNS(ns, 'pict').length)
@@ -307,7 +315,15 @@ function replaceDocxBodyXml(documentXml: string, content: string, templateId: st
   const direct = Array.from(body.children) as Element[];
   const sectPr = direct.find((element) => element.localName === 'sectPr') || null;
   const getText = (element: Element) => Array.from(element.getElementsByTagNameNS(ns, 't')).map((node) => node.textContent || '').join('').trim();
-  const paragraphs = Array.from(body.getElementsByTagNameNS(ns, 'p'));
+  const isInsideTextBox = (paragraph: Element): boolean => {
+    let ancestor = paragraph.parentElement;
+    while (ancestor && ancestor !== body) {
+      if (ancestor.localName === 'txbxContent') return true;
+      ancestor = ancestor.parentElement;
+    }
+    return false;
+  };
+  const paragraphs = Array.from(body.getElementsByTagNameNS(ns, 'p')).filter((paragraph) => !isInsideTextBox(paragraph));
   const anchor = paragraphs.find((paragraph) => getText(paragraph) === '[[AMIN_BODY_START]]');
   if (!anchor) return replaceLegacyDocxBodyXml(documentXml, content, xmlDoc, body, direct, sectPr, ns);
   const parentNode = anchor.parentNode;
@@ -434,7 +450,16 @@ async function prepareDocxTemplateBlob(templateBlob: Blob): Promise<Blob> {
   const body = xmlDoc.getElementsByTagNameNS(ns, 'body')[0];
   if (!body) throw new Error('لم يتم العثور على متن داخل قالب Word.');
   const getText = (element: Element) => Array.from(element.getElementsByTagNameNS(ns, 't')).map((node) => node.textContent || '').join('').trim();
-  const paragraphs = Array.from(body.getElementsByTagNameNS(ns, 'p'));
+  // Paragraphs inside floating text boxes are fixed template furniture, not body text.
+  const isInsideTextBox = (paragraph: Element): boolean => {
+    let ancestor = paragraph.parentElement;
+    while (ancestor && ancestor !== body) {
+      if (ancestor.localName === 'txbxContent') return true;
+      ancestor = ancestor.parentElement;
+    }
+    return false;
+  };
+  const paragraphs = Array.from(body.getElementsByTagNameNS(ns, 'p')).filter((paragraph) => !isInsideTextBox(paragraph));
   const existingAnchor = paragraphs.find((paragraph) => getText(paragraph) === '[[AMIN_BODY_START]]');
   const existingEnd = paragraphs.find((paragraph) => getText(paragraph) === '[[AMIN_BODY_END]]' && paragraph.parentNode === existingAnchor?.parentNode);
   let anchor = existingAnchor || null;
@@ -537,7 +562,14 @@ async function promoteTemplateSidebarToRepeatingHeader(zip: JSZip): Promise<void
   const sectPr = body ? Array.from(body.children).find((node) => (node as Element).localName === 'sectPr') as Element | undefined : undefined;
   if (!body || !sectPr || sectPr.getElementsByTagNameNS(ns, 'headerReference').length) return;
 
-  const paragraphs = Array.from(body.getElementsByTagNameNS(ns, 'p'));
+  const paragraphs = Array.from(body.getElementsByTagNameNS(ns, 'p')).filter((paragraph) => {
+    let ancestor = paragraph.parentElement;
+    while (ancestor && ancestor !== body) {
+      if (ancestor.localName === 'txbxContent') return false;
+      ancestor = ancestor.parentElement;
+    }
+    return true;
+  });
   const sidebarParagraph = paragraphs.find((paragraph) => {
     const boxes = Array.from(paragraph.getElementsByTagNameNS(ns, 'txbxContent'));
     return boxes.some((box) => {
@@ -569,14 +601,9 @@ async function promoteTemplateSidebarToRepeatingHeader(zip: JSZip): Promise<void
   paragraph.appendChild(pPr);
   shapeNodes.forEach((shape) => {
     const clone = headerDoc.importNode(shape, true) as Element;
-    Array.from(clone.getElementsByTagNameNS('http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing', 'positionH')).forEach((position) => position.setAttribute('relativeFrom', 'page'));
-    Array.from(clone.getElementsByTagNameNS('http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing', 'positionV')).forEach((position) => position.setAttribute('relativeFrom', 'page'));
-    Array.from(clone.getElementsByTagNameNS('urn:schemas-microsoft-com:vml', 'shape')).forEach((shapeNode) => {
-      const style = shapeNode.getAttribute('style') || '';
-      shapeNode.setAttribute('style', style
-        .replace(/mso-position-horizontal-relative:text/gi, 'mso-position-horizontal-relative:page')
-        .replace(/mso-position-vertical-relative:text/gi, 'mso-position-vertical-relative:page'));
-    });
+    // Keep the original column/paragraph coordinate system and offsets. Moving
+    // the anchor into a repeating header stabilizes it on each page; converting
+    // it to page coordinates shifts the sidebar away from its designed position.
     paragraph.appendChild(clone);
     shape.remove();
   });
