@@ -295,9 +295,8 @@ function getDraftingModelQuotaCooldown(error: any, attemptedModel: string): { mo
   };
   visit(error);
   const normalized = fragments.join(' ').replace(/\\"/g, '"').replace(/\\n/g, ' ').toLowerCase();
-  const freeTierQuota = /generate_content_free_tier_requests|free.?tier.{0,80}requests/.test(normalized);
   const modelScopedDailyQuota =
-    (freeTierQuota || /generate requests per day per project per model|generaterequestsperdayperprojectpermodel|perprojectpermodel/.test(normalized)) &&
+    /generate requests per day per project per model|generaterequestsperdayperprojectpermodel|perprojectpermodel/.test(normalized) &&
     /quota.?dimensions[\s\S]{0,300}model|model[\s\S]{0,100}gemini-/.test(normalized);
   if (!modelScopedDailyQuota) return null;
 
@@ -312,10 +311,7 @@ function getDraftingModelQuotaCooldown(error: any, attemptedModel: string): { mo
       (Number(retryInMatch[3]) || 0)) * 1000 : 0,
   );
   return {
-    // A free-tier 429 is returned for the actual request being attempted.
-    // Prefer that model over a possibly stale model name embedded in Google's
-    // nested quota diagnostic, otherwise other models can be retried forever.
-    model: freeTierQuota ? attemptedModel : (modelMatch?.[1] || attemptedModel),
+    model: modelMatch?.[1] || attemptedModel,
     cooldownMs: Math.min(retryMs || 24 * 60 * 60 * 1000, 24 * 60 * 60 * 1000),
   };
 }
