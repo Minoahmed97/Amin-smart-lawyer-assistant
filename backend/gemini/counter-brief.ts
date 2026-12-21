@@ -441,10 +441,13 @@ export default async function handler(req: any, res: any) {
         : body?._draftingExcludedModels;
       if (Array.isArray(parsed)) draftingExcludedModels = parsed.filter((value: unknown): value is string => typeof value === 'string');
     } catch {}
-    const activeDraftingExcludedModels = Array.from(new Set([
-      ...draftingExcludedModels.map((model) => model.toLowerCase()),
-      ...Object.entries(draftingQuotaUntil).filter(([, until]) => until > Date.now()).map(([model]) => model),
-    ]));
+    for (const model of draftingExcludedModels) {
+      const normalized = model.toLowerCase();
+      if (!draftingQuotaUntil[normalized]) draftingQuotaUntil[normalized] = Date.now() + 16 * 60 * 60 * 1000;
+    }
+    const activeDraftingExcludedModels = Object.entries(draftingQuotaUntil)
+      .filter(([, until]) => until > Date.now())
+      .map(([model]) => model);
     if (directExecution) {
       limitBodyString(executionReport, 260000, 'تقرير التفنيد المنقول للتنفيذ');
       limitBodyString(mandatoryRequests, 12000, 'الطلبات الإلزامية');
