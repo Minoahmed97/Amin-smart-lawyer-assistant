@@ -60,14 +60,7 @@ function isCooling(map: Map<string, number>, id: string, now = Date.now()): bool
   return true;
 }
 
-function markRotationFailure(
-  key: string,
-  model: string,
-  error: any,
-  pool: 'general' | 'ocr' = 'general',
-  kindOverride?: 'quota' | 'invalid' | 'temporary' | 'other',
-  quotaOnlyKeyExclusion = false,
-): 'quota' | 'invalid' | 'temporary' | 'other' {
+function markRotationFailure( key: string, model: string, error: any, pool: 'general' | 'ocr' = 'general', kindOverride?: 'quota' | 'invalid' | 'temporary' | 'other', quotaOnlyKeyExclusion = false, ): 'quota' | 'invalid' | 'temporary' | 'other' {
   const keyCooldowns = pool === 'ocr' ? ocrKeyCooldownUntil : keyCooldownUntil;
   const pairCooldowns = pool === 'ocr' ? ocrKeyModelCooldownUntil : keyModelCooldownUntil;
   const invalidKeys = pool === 'ocr' ? permanentlyInvalidOCRKeys : permanentlyInvalidKeys;
@@ -158,7 +151,8 @@ function createGeminiClient(apiKey: string, timeoutMs?: number): GoogleGenAI {
 }
 
 function getGeminiErrorKind(err: any): 'quota' | 'invalid' | 'temporary' | 'other' {
-  const msg = String(err?.message || err?.error?.message || err?.response?.data?.error?.message || '').toLowerCase();
+  const msg = String(err?.message || err?.error?.message || err?.response?.data?.error?.message || '').toLowerCase()
+    .replace(/https?:\/\/\S+/g, ' '); // the docs link contains "rate-limits"
   const status = Number(err?.status || err?.statusCode || err?.response?.status || err?.response?.statusCode);
   const confirmedQuota = /quota[^.]{0,100}(exceed|exhaust|limit)|(?:exceed|exhaust)[^.]{0,100}quota|current quota|daily quota|per day quota|limit:\s*0/.test(msg);
   const rateLimit = /rate.?limit|too many requests|requests per minute|requests per second/.test(msg);
@@ -173,12 +167,7 @@ function maskGeminiKey(key: string): string {
   return key.length > 8 ? key.slice(0, 4) + '...' + key.slice(-4) : '****';
 }
 
-async function persistGeminiAttemptStatus(
-  key: string,
-  model: string,
-  kind: 'success' | 'quota' | 'invalid' | 'temporary' | 'other',
-  error?: any,
-): Promise<void> {
+async function persistGeminiAttemptStatus( key: string, model: string, kind: 'success' | 'quota' | 'invalid' | 'temporary' | 'other', error?: any, ): Promise<void> {
   const runtimeStatus = kind === 'success' ? 'working'
     : kind === 'invalid' ? 'invalid'
     : kind === 'quota' ? 'quota'
@@ -253,7 +242,9 @@ function getDraftingGeminiErrorKind(error: any): 'quota' | 'invalid' | 'temporar
   // model-specific or rate-specific limit. Try the other models and keys.
   // Exclude a whole key only when the response explicitly says project-wide
   // quota or billing/spend cap.
-  if (explicitSpendCap || explicitProjectQuota) return 'quota';
+  // A spent daily quota will not recover in minutes: exclude the key and move on.
+  const dailyQuota = /requests ?per ?day/.test(normalizedMessage);
+  if (explicitSpendCap || explicitProjectQuota || dailyQuota) return 'quota';
 
   if (status === 401 || /api key not valid|invalid api key|api_key_invalid|key.{0,20}(invalid|revoked|deleted)|credential.{0,20}invalid/.test(normalizedMessage)) {
     return 'invalid';
@@ -587,11 +578,7 @@ export function getVercelGeminiKeys(): string[] {
   return keys;
 }
 
-async function getAvailableGeminiKeys(
-  timeoutMs?: number,
-  managedOnly = false,
-  forceRefresh = false,
-): Promise<string[]> {
+async function getAvailableGeminiKeys( timeoutMs?: number, managedOnly = false, forceRefresh = false, ): Promise<string[]> {
   // Legal drafting uses the platform-managed key vault in Supabase as its
   // single source of truth. Do not silently fall back to Vercel env vars or
   // local files if the managed-key read fails.
@@ -775,7 +762,7 @@ export async function executeWithKeyRotation<T>(
           const kind = draftingMode ? getDraftingGeminiErrorKind(error) : getGeminiErrorKind(error);
           const modelQuota = draftingMode ? getDraftingModelQuotaCooldown(error, model) : null;
           if (modelQuota) {
-            draftingModelQuotaCooldownUntil.set(modelQuota.model, Math.max(draftingModelQuotaCooldownUntil.get(modelQuota.model) || 0, Date.now() + modelQuota.cooldownMs));
+            keyModelCooldownUntil.set(rotationPairKey(currentKey, modelQuota.model), Date.now() + modelQuota.cooldownMs); // this key+model only
             console.warn('[Gemini drafting rotation] model quota cooldown applied', { model: modelQuota.model, cooldownMs: modelQuota.cooldownMs });
           }
           const status = Number(error?.status || error?.statusCode || error?.response?.status || error?.response?.statusCode || error?.code || error?.error?.code || 0);
@@ -817,7 +804,8 @@ export async function executeWithKeyRotation<T>(
     });
   }
 
-  if (quotaExhaustedKeys.size === keys.length && keys.length > 0) {
+  if (quotaExhaustedKeys.size === keys.length && keys.length > 0 &&
+      keys.every((k) => preferredModels.every((m) => isCooling(keyModelCooldownUntil, rotationPairKey(k, m))))) {
     if (draftingMode && lastTemporaryError) throw lastTemporaryError;
     const quotaError: any = new Error('تأكد نفاد حصة جميع مفاتيح Gemini المتاحة؛ لم يُستخدم أي مزود احتياطي.');
     quotaError.allGeminiQuotasExhausted = true;
@@ -828,14 +816,7 @@ export async function executeWithKeyRotation<T>(
   throw lastError || timeoutError();
 }
 
-export async function executeWithKeyRotationStream(
-  action: (ai: GoogleGenAI, key: string, model: string) => Promise<AsyncIterable<any>>,
-  onChunk: (text: string) => void,
-  preferredModels: string[] = GEMINI_MODELS,
-  _ignoredClientFallbackKey?: string,
-  _legacyForceGeminiFallback = false,
-  executionOptions?: KeyRotationExecutionOptions
-): Promise<void> {
+export async function executeWithKeyRotationStream( action: (ai: GoogleGenAI, key: string, model: string) => Promise<AsyncIterable<any>>, onChunk: (text: string) => void, preferredModels: string[] = GEMINI_MODELS, _ignoredClientFallbackKey?: string, _legacyForceGeminiFallback = false, executionOptions?: KeyRotationExecutionOptions ): Promise<void> {
   const deadlineAt = Number(executionOptions?.deadlineAt || (Date.now() + 270000));
   const timeoutError = () => Object.assign(new Error('انتهت المهلة المتاحة للتوليد.'), { status: 504, statusCode: 504 });
   const draftingMode = executionOptions?.draftingMode === true;
@@ -919,7 +900,7 @@ export async function executeWithKeyRotationStream(
           const kind = draftingMode ? getDraftingGeminiErrorKind(error) : getGeminiErrorKind(error);
           const modelQuota = draftingMode ? getDraftingModelQuotaCooldown(error, model) : null;
           if (modelQuota) {
-            draftingModelQuotaCooldownUntil.set(modelQuota.model, Math.max(draftingModelQuotaCooldownUntil.get(modelQuota.model) || 0, Date.now() + modelQuota.cooldownMs));
+            keyModelCooldownUntil.set(rotationPairKey(currentKey, modelQuota.model), Date.now() + modelQuota.cooldownMs); // this key+model only
             console.warn('[Gemini drafting rotation] model quota cooldown applied', { model: modelQuota.model, cooldownMs: modelQuota.cooldownMs });
           }
           const status = Number(error?.status || error?.statusCode || error?.response?.status || error?.response?.statusCode || error?.code || error?.error?.code || 0);
@@ -980,7 +961,8 @@ export async function executeWithKeyRotationStream(
       avoidPairs: undefined,
     });
   }
-  if (quotaExhaustedKeys.size === keys.length && keys.length > 0) {
+  if (quotaExhaustedKeys.size === keys.length && keys.length > 0 &&
+      keys.every((k) => preferredModels.every((m) => isCooling(keyModelCooldownUntil, rotationPairKey(k, m))))) {
     const quotaError: any = new Error('تأكد نفاد حصة جميع مفاتيح Gemini المتاحة أثناء البث.');
     quotaError.allGeminiQuotasExhausted = true;
     quotaError.status = 429;
