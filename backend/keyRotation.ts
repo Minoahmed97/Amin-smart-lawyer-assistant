@@ -81,15 +81,14 @@ function markRotationFailure(
     const detailsText = (() => {
       try { return JSON.stringify(error); } catch { return message; }
     })().toLowerCase();
-    const retrySeconds = [
-      ...detailsText.matchAll(/(?:retrydelay|retry_delay)[^0-9]{0,40}(\\d+(?:\\.\\d+)?)s/gi),
-      ...message.matchAll(/retry in\\s+(?:(\\d+)h\\s*)?(?:(\\d+)m\\s*)?(?:(\\d+)s)?/gi),
-    ];
-    let retryMs = 0;
-    for (const match of retrySeconds) {
-      if (match[1] && match[2] === undefined && match[3] === undefined) retryMs = Math.max(retryMs, Number(match[1]) * 1000);
-      else if (match[1] !== undefined) retryMs = Math.max(retryMs, ((Number(match[1]) || 0) * 3600 + (Number(match[2]) || 0) * 60 + (Number(match[3]) || 0)) * 1000);
-    }
+    const retryDelayMatch = detailsText.match(/(?:retrydelay|retry_delay)[^0-9]{0,40}(\\d+(?:\\.\\d+)?)s/i);
+    const retryInMatch = message.match(/retry in\\s+(?:(\\d+)h\\s*)?(?:(\\d+)m\\s*)?(?:(\\d+)s)?/i);
+    const retryMs = Math.max(
+      retryDelayMatch ? Number(retryDelayMatch[1]) * 1000 : 0,
+      retryInMatch ? ((Number(retryInMatch[1]) || 0) * 3600 +
+        (Number(retryInMatch[2]) || 0) * 60 +
+        (Number(retryInMatch[3]) || 0)) * 1000 : 0,
+    );
     const dailyQuota = /per day|daily|requests per day|quota exceeded for metric|limit: *0/.test(message);
     const modelCooldownMs = retryMs > 0 ? Math.min(retryMs, 24 * 60 * 60 * 1000) : (dailyQuota ? 24 * 60 * 60 * 1000 : KEY_QUOTA_COOLDOWN_MS);
     ocrModelCooldownUntil.set(model, Math.max(ocrModelCooldownUntil.get(model) || 0, now + modelCooldownMs));
