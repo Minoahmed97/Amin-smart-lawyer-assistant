@@ -546,9 +546,9 @@ async function promoteTemplateSidebarToRepeatingHeader(zip: JSZip): Promise<void
     });
   });
   if (!sidebarParagraph) return;
+  // Move the complete floating group (including its border/frame fallback), not just the text-bearing shape.
   const shapeNodes = Array.from(sidebarParagraph.children).filter((node) =>
-    ['drawing', 'pict'].includes((node as Element).localName) &&
-    (node as Element).getElementsByTagNameNS(ns, 'txbxContent').length > 0
+    ['drawing', 'pict'].includes((node as Element).localName)
   ) as Element[];
   if (!shapeNodes.length) return;
 
@@ -580,6 +580,7 @@ async function promoteTemplateSidebarToRepeatingHeader(zip: JSZip): Promise<void
     paragraph.appendChild(clone);
     shape.remove();
   });
+  if (!Array.from(sidebarParagraph.getElementsByTagNameNS(ns, 't')).some((node) => (node.textContent || '').trim()) && !sidebarParagraph.getElementsByTagNameNS(ns, 'drawing').length && !sidebarParagraph.getElementsByTagNameNS(ns, 'pict').length) sidebarParagraph.remove();
   header.appendChild(paragraph);
   zip.file(headerPath, new XMLSerializer().serializeToString(headerDoc));
 
