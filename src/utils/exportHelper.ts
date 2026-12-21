@@ -476,18 +476,28 @@ function moveFirstPageSidebarBesideBody(doc: XMLDocument, ns: string): void {
   }) as Element[];
   if (!shapeRuns.length) return;
 
-  // The sidebar is a first-page floating object, not a repeating page header.
-  // Make Word wrap the first-page body around its real shape; later pages then
-  // regain the full text width automatically when the shape ends.
+  // Keep the sidebar as a first-page body drawing. It must not be promoted
+  // to a repeating header: the original drawing is anchored near the end of
+  // the source document, so re-anchor its vertical coordinate to page one
+  // before attaching it to the office letterhead paragraph.
+  const drawingNs = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
   shapeRuns.forEach((run) => {
-    const anchors = Array.from(run.getElementsByTagNameNS('http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing', 'anchor'));
+    const anchors = Array.from(run.getElementsByTagNameNS(drawingNs, 'anchor'));
     anchors.forEach((anchor) => {
-      const oldWrap = Array.from(anchor.children).find((child) => child.localName.startsWith('wrap'));
-      if (oldWrap) {
-        const wrap = doc.createElementNS('http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing', 'wp:wrapSquare');
-        wrap.setAttribute('wrapText', 'bothSides');
-        anchor.replaceChild(wrap, oldWrap);
+      const vertical = Array.from(anchor.children).find((child) => child.localName === 'positionV');
+      if (vertical) vertical.setAttribute('relativeFrom', 'page');
+      const wrap = Array.from(anchor.children).find((child) => child.localName.startsWith('wrap'));
+      if (wrap) {
+        const square = doc.createElementNS(drawingNs, 'wp:wrapSquare');
+        square.setAttribute('wrapText', 'bothSides');
+        anchor.replaceChild(square, wrap);
+      } else {
+        const square = doc.createElementNS(drawingNs, 'wp:wrapSquare');
+        square.setAttribute('wrapText', 'bothSides');
+        const extent = Array.from(anchor.children).find((child) => child.localName === 'extent');
+        anchor.insertBefore(square, extent || null);
       }
+      anchor.setAttribute('layoutInCell', '1');
     });
     officeParagraph.appendChild(run);
   });
