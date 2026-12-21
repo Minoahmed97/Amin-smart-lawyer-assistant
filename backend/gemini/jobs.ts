@@ -657,7 +657,7 @@ async function retryDeadlineDraftingJob(
   const allModels = GEMINI_MODELS.map((model) => model.toLowerCase());
   const isPersistedQuotaWait = /النماذج المتاحة.*مستنفدة الحصة|drafting models exhausted quota/i.test(message);
   const retryable = [425, 503, 504].includes(status) || Boolean(quotaInfo) || isPersistedQuotaWait ||
-    /deadline.?exceeded|deadline expired|انتهى الوقت المتاح|انتهت المهلة|timed?\\s*out|high demand|service unavailable|temporarily unavailable/i.test(message);
+    /deadline.?exceeded|deadline expired|انتهى الوقت المتاح|انتهت المهلة|timed?\s*out|high demand|service unavailable|temporarily unavailable/i.test(message);
   if (!retryable) return false;
 
   let quotaUntil: Record<string, number> = {};
