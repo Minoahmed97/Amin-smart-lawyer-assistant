@@ -5,6 +5,7 @@ import { enforceAiCooldown, consumeOperation } from '../auth.ts';
 import { rateLimit, limitBodyString } from '../security.ts';
 
 export default async function handler(req: any, res: any) {
+  const chatDeadlineAt = Date.now() + 270_000;
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method Not Allowed' });
   }
@@ -203,7 +204,7 @@ export default async function handler(req: any, res: any) {
       );
       const prompt = `أنت أمين، مساعد قانوني مصري شاطر وتفهم العامية المصرية بطلاقة. هذه متابعة لمهمة (${taskLabel}). أجب على طلب أو سؤال المحامي التالي في الشات مباشرة. إذا طلب عرض المذكرة أو جزء منها في الشات، اعرض المطلوب في الشات. لا تقم بتعديل المستند الأساسي. [تقرير العقل القانوني المنظم للسياق والنتيجة والمحادثة السابقة — مرجع شامل للمهمة الحالية]\n${legalChatContext}\n[طلب أو سؤال المحامي الحالي]\n${latestUserMessage}`;
 
-      const rawAnswer = await generateDeepLegalResponse(prompt);
+      const rawAnswer = await generateDeepLegalResponse(prompt, undefined, { deadlineAt: chatDeadlineAt });
 
       answer = rawAnswer
         .replace(/^```(?:text|markdown|json)?\s*/i, '')
