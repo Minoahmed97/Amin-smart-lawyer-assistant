@@ -26,8 +26,8 @@ const htmlToText = (value: string) => {
 const sanitizeDocumentHtml = (value: string): string => {
   const source = value.replace(/^```(?:html)?\s*/i, '').replace(/\s*```$/, '');
   const doc = new DOMParser().parseFromString(source, 'text/html');
-  const allowedTags = new Set(['P','DIV','SPAN','BR','STRONG','B','EM','I','U','S','SUB','SUP','MARK','H1','H2','H3','H4','UL','OL','LI','TABLE','THEAD','TBODY','TR','TH','TD','BLOCKQUOTE','HR']);
-  const allowedStyles = new Set(['text-align','direction','font-family','font-size','font-weight','font-style','text-decoration','border','border-top','border-bottom','border-left','border-right','border-style','padding','margin','margin-left','margin-top','background-color','width','height','left','right','top','position','z-index','box-sizing','vertical-align','line-height','text-indent','break-before','page-break-before']);
+  const allowedTags = new Set(['P','DIV','ASIDE','SPAN','BR','STRONG','B','EM','I','U','S','SUB','SUP','MARK','H1','H2','H3','H4','UL','OL','LI','TABLE','THEAD','TBODY','TR','TH','TD','BLOCKQUOTE','HR']);
+  const allowedStyles = new Set(['text-align','direction','font-family','font-size','font-weight','font-style','text-decoration','border','border-top','border-bottom','border-left','border-right','border-style','padding','margin','margin-left','margin-top','background-color','width','height','min-height','overflow','left','right','top','position','z-index','box-sizing','vertical-align','line-height','text-indent','break-before','page-break-before']);
   const clean = (element: Element) => {
     Array.from(element.attributes).forEach((attribute) => {
       const name = attribute.name.toLowerCase();
@@ -55,6 +55,34 @@ const sanitizeDocumentHtml = (value: string): string => {
 const resultHtml = (value: string): string => {
   const cleaned = sanitizeDocumentHtml(value);
   return /<(p|div|h[1-4]|table|ul|ol|blockquote|hr)\b/i.test(cleaned) ? cleaned : textToHtml(value);
+};
+
+const buildAppliedTemplatePreview = (templateHtml: string, currentDocumentHtml: string): string => {
+  try {
+    const templateDoc = new DOMParser().parseFromString(templateHtml, 'text/html');
+    const page = templateDoc.body.firstElementChild;
+    if (!page) return templateHtml;
+    const contentLayer = Array.from(page.children).find((element) =>
+      element.tagName === 'DIV' && /z-index\s*:\s*1/i.test(element.getAttribute('style') || '')
+    );
+    if (!contentLayer) return templateHtml;
+    const blocks = Array.from(contentLayer.children);
+    const bodyStart = /بناء[اً]*\s+على\s+طلب|انه\s+فى\s+يوم|انه\s+في\s+يوم|إنه\s+في\s+يوم|مذكرة\s+بدفاع|صحيفة\s+دعوى|محضر\s+محكمة|الوقائع/i;
+    let startIndex = blocks.findIndex((element) => bodyStart.test(element.textContent || ''));
+    if (startIndex < 0) {
+      startIndex = blocks.findIndex((element) => {
+        const value = (element.textContent || '').trim();
+        return value.length > 35 && !/بسم\s+الله|مكتب|المحام[ىي]|ميدان\s+السيد\s+البدوي/i.test(value);
+      });
+    }
+    if (startIndex < 0) return templateHtml;
+    blocks.slice(startIndex).forEach((element) => element.remove());
+    const currentDoc = new DOMParser().parseFromString(sanitizeDocumentHtml(currentDocumentHtml), 'text/html');
+    Array.from(currentDoc.body.children).forEach((element) => contentLayer.appendChild(element.cloneNode(true)));
+    return templateDoc.body.innerHTML;
+  } catch {
+    return templateHtml;
+  }
 };
 
 const enrichDocxLayout = async (file: File, html: string): Promise<string> => {
@@ -199,6 +227,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
   const [formatPainterActive, setFormatPainterActive] = useState(false);
   const [lineSpacing, setLineSpacing] = useState('2');
   const [pageCount, setPageCount] = useState(1);
+  const [editorContentRevision, setEditorContentRevision] = useState(0);
 
   useEffect(() => {
     const workspace = paperWorkspaceRef.current;
@@ -217,6 +246,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
   const persistHtml = () => {
     const html = editorRef.current?.innerHTML || '';
     setPageCount(Math.max(1, Math.ceil((editorRef.current?.scrollHeight || 1123) / 1143)));
+    setEditorContentRevision((revision) => revision + 1);
     try {
       localStorage.setItem(storageKey, html);
       localStorage.setItem(storageKey + '_template', selectedTemplateId);
@@ -675,7 +705,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
             <div className="max-h-[440px] overflow-auto rounded-lg bg-[#e9edf2] p-3" dir="rtl">
               <div className="mx-auto min-h-[520px] w-full max-w-[794px] border border-slate-300 bg-white p-8 text-right text-black shadow-xl" style={{ fontFamily, fontSize, lineHeight: lineSpacing }}>
                 
-                <div contentEditable={false} aria-label="معاينة تقريبية للقالب الأصلي" dangerouslySetInnerHTML={{ __html: templatePreview.bodyHtml }} className="min-h-[460px] outline-none"/>
+                <div contentEditable={false} aria-label="معاينة القالب بعد استبدال المتن" data-preview-revision={editorContentRevision} dangerouslySetInnerHTML={{ __html: approvedTemplateId === selectedTemplateId ? buildAppliedTemplatePreview(templatePreview.bodyHtml, editorRef.current?.innerHTML || '') : templatePreview.bodyHtml }} className="min-h-[460px] outline-none"/>
               </div>
             </div>
           </section>
