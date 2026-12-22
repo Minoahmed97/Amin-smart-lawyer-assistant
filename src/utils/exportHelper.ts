@@ -652,15 +652,13 @@ async function prepareDocxTemplateBlob(templateBlob: Blob): Promise<Blob> {
   // a paragraph. Place the end marker after the final ordinary body paragraph,
   // not before the first floating object; otherwise all later sample paragraphs
   // survive the replacement and are appended after the newly generated text.
-  const bodyParagraphs = Array.from(anchorParent.children).filter((node) =>
-    (node as Element).localName === 'p' &&
-    getText(node as Element) &&
-    !headerPattern.test(getText(node as Element))
-  ) as Element[];
-  const lastBodyParagraph = bodyParagraphs[bodyParagraphs.length - 1];
+  // End the replaceable range at the actual end of the Word body, immediately
+  // before section properties. This prevents old paragraphs (including final
+  // summons/closing lines) from surviving because they mention the office city.
+  // Floating drawings/textboxes in the range are retained by replaceDocxBodyXml;
+  // section geometry remains untouched.
   const sectionProperties = Array.from(anchorParent.children).find((node) => (node as Element).localName === 'sectPr') as Element | undefined;
-  if (lastBodyParagraph?.nextSibling) anchorParent.insertBefore(endMarker, lastBodyParagraph.nextSibling);
-  else if (sectionProperties) anchorParent.insertBefore(endMarker, sectionProperties);
+  if (sectionProperties) anchorParent.insertBefore(endMarker, sectionProperties);
   else anchorParent.appendChild(endMarker);
   zip.file('word/document.xml', new XMLSerializer().serializeToString(xmlDoc));
   return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
