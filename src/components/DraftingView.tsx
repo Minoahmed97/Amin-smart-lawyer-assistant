@@ -10,7 +10,7 @@ import {
   getSavedDraftJobReference,
   clearSavedDraftJobReference,
 } from '../services/aiService.ts';
-import { getAllLawModels } from '../utils/legalVaultService.ts';
+import { getAllLawModels, recommendLawyerReference, type LawVaultReferenceRecommendation } from '../utils/legalVaultService.ts';
 import {
   FileText,
   Sparkles,
@@ -135,6 +135,9 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
   const [fontFamily, setFontFamily] = useState<'traditional' | 'amiri'>('traditional');
   const [isLiveEditing, setIsLiveEditing] = useState<boolean>(false);
   const [vaultModelsCount, setVaultModelsCount] = useState<number>(0);
+  const [pendingVaultReference, setPendingVaultReference] = useState<LawVaultReferenceRecommendation | null>(null);
+  const [rejectedVaultReferenceIds, setRejectedVaultReferenceIds] = useState<string[]>([]);
+
   const [wordTemplates, setWordTemplates] = useState<LegalDocTemplate[]>([]);
   const [templateMode, setTemplateMode] = useState<'auto' | 'manual'>('auto');
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
@@ -496,12 +499,45 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
   }, [userId, draftCaseFingerprint, caseSelectionRevision]);
 
 
-  const generateDraft = async () => {
-    if (isUploadingDoc) return;
+  const generateDraft = () => {
+    if (isUploadingDoc || isLoading) return;
     if (!formData.facts.trim()) {
       setDraftError('يرجى كتابة وقائع الدعوى أو رفع ملف المستندات أولاً.');
       return;
     }
+    const requestedWorkType = formData.judicialWorkType === '__custom__'
+      ? (formData.customJudicialWorkType || '').trim()
+      : (formData.judicialWorkType || formData.briefType || formData.caseContext?.selectedDocumentType || '').trim();
+    const recommendation = recommendLawyerReference({
+      courtType: formData.courtType,
+      briefType: formData.briefType,
+      judicialWorkType: requestedWorkType,
+      factsOrSubject: formData.facts,
+    }, userId, rejectedVaultReferenceIds);
+    if (!recommendation) {
+      setDraftError('لم يتبقَّ نموذج مرجعي متاح للمراجعة في الخزينة. أزل رفض النماذج أو أضف نموذجاً مناسباً ثم أعد المحاولة.');
+      return;
+    }
+    setPendingVaultReference(recommendation);
+  };
+
+  const rejectPendingVaultReference = () => {
+    if (!pendingVaultReference) return;
+    const rejected = [...rejectedVaultReferenceIds, pendingVaultReference.model.id];
+    setRejectedVaultReferenceIds(rejected);
+    const requestedWorkType = formData.judicialWorkType === '__custom__'
+      ? (formData.customJudicialWorkType || '').trim()
+      : (formData.judicialWorkType || formData.briefType || formData.caseContext?.selectedDocumentType || '').trim();
+    const next = recommendLawyerReference({
+      courtType: formData.courtType,
+      briefType: formData.briefType,
+      judicialWorkType: requestedWorkType,
+      factsOrSubject: formData.facts,
+    }, userId, rejected);
+    setPendingVaultReference(next);
+  };
+
+  const startDraftGeneration = async (referenceModelId: string, referenceMode: 'full' | 'style-only') => {
 
     resultCaseIdRef.current = formData.caseContext?.caseId || null;
     caseResultIdRef.current = formData.caseContext?.caseId ? `result-${formData.caseContext.caseId}-draft-${Date.now()}` : null;
@@ -559,6 +595,8 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
           ? (formData.customJudicialWorkType || '').trim()
           : formData.briefType,
         userId,
+        vaultReferenceModelId: referenceModelId,
+        vaultReferenceMode: referenceMode,
       }, (chunk) => {
         if (operationId === resultOperationRef.current) {
           const savedPartial = persistentStorage.getItem(draftResultStorageKey, '');
@@ -1119,6 +1157,35 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
             />
           </div>
 
+          {pendingVaultReference && (
+            <div className="rounded-xl border border-amber-400/60 bg-slate-950 p-4 space-y-3" role="dialog" aria-modal="true" aria-labelledby="vault-reference-review-title">
+              <div className="flex items-center justify-between gap-2">
+                <h4 id="vault-reference-review-title" className="text-sm font-bold text-amber-200">مراجعة النموذج المرجعي قبل الصياغة</h4>
+                <span className="text-[10px] rounded-full border border-amber-500/40 px-2 py-1 text-amber-200">{pendingVaultReference.exactTypeMatch ? 'مطابقة نوع المستند' : 'مرجع أسلوبي قريب'}</span>
+              </div>
+              <div className="rounded-lg border border-slate-700 bg-slate-900 p-3 space-y-1 text-xs text-slate-200">
+                <p><strong className="text-white">اسم النموذج:</strong> {pendingVaultReference.model.title}</p>
+                <p><strong className="text-white">نوعه بالخزينة:</strong> {pendingVaultReference.model.judicialWorkType || pendingVaultReference.model.category || 'غير محدد'}</p>
+                <p><strong className="text-white">سبب الاختيار:</strong> {pendingVaultReference.exactTypeMatch ? 'مطابق لنوع العمل المطلوب، مع مراعاة المحكمة والفرع القانوني.' : 'أقرب نموذج متاح بحسب نوع العمل والفرع القضائي وموضوع المهمة؛ لا توجد مطابقة حرفية.'}</p>
+                <p><strong className="text-white">الغرض المقترح:</strong> {pendingVaultReference.exactTypeMatch ? 'البناء والأسلوب معاً، دون نقل بيانات القضية المرجعية.' : 'استخلاص الأسلوب فقط، دون استعارة الهيكل أو العناوين.'}</p>
+              </div>
+              <p className="text-[11px] leading-relaxed text-slate-400">لن تبدأ الصياغة قبل اختيارك. تظل وقائع القضية الحالية وطلباتها ونوع المستند هي المرجع الحاكم، ولا تُنقل بيانات النموذج المرجعي.</p>
+              <div className="flex flex-wrap gap-2">
+                {pendingVaultReference.exactTypeMatch && (
+                  <button type="button" onClick={() => { const id = pendingVaultReference.model.id; setPendingVaultReference(null); void startDraftGeneration(id, 'full'); }} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-600">موافقة واستخدام البناء والأسلوب</button>
+                )}
+                <button type="button" onClick={() => { const id = pendingVaultReference.model.id; setPendingVaultReference(null); void startDraftGeneration(id, 'style-only'); }} className="rounded-lg bg-sky-700 px-3 py-2 text-xs font-bold text-white hover:bg-sky-600">استخدام الأسلوب فقط</button>
+                <button type="button" onClick={rejectPendingVaultReference} className="rounded-lg border border-rose-500/50 bg-rose-950/40 px-3 py-2 text-xs font-bold text-rose-200 hover:bg-rose-900/50">رفض والبحث عن نموذج آخر</button>
+                <button type="button" onClick={() => setPendingVaultReference(null)} className="rounded-lg border border-slate-600 px-3 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800">إلغاء</button>
+              </div>
+            </div>
+          )}
+          {pendingVaultReference === null && rejectedVaultReferenceIds.length > 0 && (
+            <div className="rounded-lg border border-slate-700 bg-slate-900/70 p-2 text-[11px] text-slate-300">
+              تم استبعاد النماذج التي رفضتها من الترشيح الحالي. اضغط «الصياغة القانونية» لعرض النموذج التالي.
+              <button type="button" onClick={() => setRejectedVaultReferenceIds([])} className="mr-2 text-amber-300 underline">إعادة ضبط الرفض</button>
+            </div>
+          )}
           <button
             type="button"
             onClick={generateDraft}
