@@ -391,6 +391,34 @@ export function findSimilarModels(criteria: LawVaultSearchCriteria, userId?: str
   return rankVaultModels(models, criteria).map((item) => item.model);
 }
 
+export interface LawVaultReferenceRecommendation {
+  model: LawModelItem;
+  score: number;
+  exactTypeMatch: boolean;
+  sameDocumentFamily: boolean;
+  sameLegalFamily: boolean;
+  sameCourt: boolean;
+}
+
+export function recommendLawyerReference(
+  criteria: LawVaultSearchCriteria,
+  userId?: string,
+  excludedModelIds: string[] = [],
+): LawVaultReferenceRecommendation | null {
+  const models = getAllLawModels(userId).filter((model) => String(model.content || '').trim());
+  const excluded = new Set(excludedModelIds);
+  const candidate = rankVaultModels(models, criteria).find((item) => !excluded.has(item.model.id));
+  if (!candidate) return null;
+  return {
+    model: candidate.model,
+    score: candidate.score,
+    exactTypeMatch: candidate.exactTypeMatch,
+    sameDocumentFamily: candidate.sameDocumentFamily,
+    sameLegalFamily: candidate.sameLegalFamily,
+    sameCourt: candidate.sameCourt,
+  };
+}
+
 function countPhrase(text: string, phrase: string): number {
   const normalizedText = normalizeVaultText(text);
   const normalizedPhrase = normalizeVaultText(phrase);
@@ -556,7 +584,7 @@ function stripLeadingOfficeLetterhead(value: string): string {
   return lines.filter((line, index) => index > 14 || !office.test(line)).join('\n').trim();
 }
 
-export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | string, userId?: string): string {
+export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | string, userId?: string, referenceOptions?: { modelId?: string; mode?: 'full' | 'style-only' }): string {
   let criteria: LawVaultSearchCriteria = {};
   if (typeof searchCriteria === 'string') criteria = { courtType: searchCriteria };
   else if (searchCriteria) criteria = searchCriteria;
@@ -570,20 +598,34 @@ export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | 
   }
 
   const ranked = rankVaultModels(models, criteria);
-  const best = ranked[0];
+  const best = referenceOptions?.modelId
+    ? ranked.find((item) => item.model.id === referenceOptions.modelId)
+    : ranked[0];
   if (!best) {
     return `[بصمة أسلوب المحامي — سياق للمهمة الحالية]
 [لا يوجد نموذج يحتوي على نص قابل للاستخدام في خزنة هذا الحساب. اكتب وفق المعلومات الحالية فقط.]`;
   }
 
   const content = stripLeadingOfficeLetterhead(String(best.model.content || '').trim()) || String(best.model.content || '').trim();
+  const metadata = [best.model.title, best.model.judicialWorkType, best.model.category].filter(Boolean).join(' — ');
+  if (referenceOptions?.mode === 'style-only') {
+    const styleProfileOnly = deriveStyleProfile(content, false);
+    return `[بصمة أسلوب المحامي — استخدام أسلوبي فقط]
+النموذج الذي وافق المحامي على استخدامه: ${metadata || 'نموذج شخصي محفوظ'}.
+نوع المستند الحالي يظل هو الحاكم؛ لا تستعر هيكل النموذج أو عناوينه أو طلباته.
+[الخصائص الأسلوبية المستخلصة]
+${styleProfileOnly}
+[قواعد ملزمة]
+- استخلص النبرة والمفردات وطول الجمل والفقرات وطريقة الانتقال واللغة المهنية فقط.
+- لا تنقل أي وقائع أو أسماء أو تواريخ أو أرقام أو مبالغ أو مستندات أو دفوع أو طلبات أو مواد قانونية من النموذج.
+- لا تغيّر نوع المستند المطلوب ولا تستعر ترتيب النموذج أو بنيته؛ ابنِ المستند وفق نوع المهمة الحالية ووقائعها وطلبات المحامي وحدها.`;
+  }
   // Send one continuous, substantially complete reference rather than a few
   // disconnected excerpts. Keep the payload bounded for the existing API.
   const MAX_REFERENCE_CHARS = 38000;
   const referenceText = content.slice(0, MAX_REFERENCE_CHARS);
   const wasTruncated = content.length > referenceText.length;
   const styleProfile = deriveStyleProfile(content, true);
-  const metadata = [best.model.title, best.model.judicialWorkType, best.model.category].filter(Boolean).join(' — ');
   const exactTypeMatch = best.exactTypeMatch;
   const typeLine = requestedType ? `نوع المستند المطلوب: ${requestedType}.` : 'يُحدد نوع المستند من طلب المستخدم ووقائعه.';
   const familyLine = requestedLegalFamily ? `الفرع القانوني الأقرب: ${requestedLegalFamily}.` : 'يراعى الفرع القانوني الثابت من وقائع المهمة.';
