@@ -5,10 +5,7 @@ type ReviewConnection = {
   model?: string;
 };
 
-/**
- * Round two is the same Gemini generation pipeline as round one.
- * Its only functional difference is the review/edit instruction and the first-pass document.
- */
+/** * Round two is the same Gemini generation pipeline as round one. * Its only functional difference is the review/edit instruction and the first-pass document. */
 function splitReviewDocument(text: string, maxCharacters = 14000): string[] {
   const paragraphs = String(text || '').replace(/\r/g, '').split(/\n{2,}/);
   const chunks: string[] = [];
@@ -35,16 +32,12 @@ function splitReviewDocument(text: string, maxCharacters = 14000): string[] {
 }
 
 /** Review-only second pass; long documents are processed in bounded segments. */
-export async function reviewLegalDocument(
-  documentText: string,
-  connection: ReviewConnection = {},
-  vaultContext = '',
-): Promise<{ document: string }> {
+export async function reviewLegalDocument( documentText: string, connection: ReviewConnection = {}, vaultContext = '', deadlineAt = Number.POSITIVE_INFINITY, ): Promise<{ document: string }> {
   const hasLawyerReference = vaultContext.includes('[النموذج المرجعي المختار') && vaultContext.includes('[بصمة أسلوب المحامي — مرجع فعلي');
   const chunks = splitReviewDocument(documentText);
   const reviewedChunks: string[] = [];
   const startedAt = Date.now();
-  const reviewDeadlineAt = startedAt + 240000;
+  const reviewDeadlineAt = Math.min(startedAt + 280000, deadlineAt);
 
   console.info('[legal-review] segmented review started', {
     documentCharacters: documentText.length,
