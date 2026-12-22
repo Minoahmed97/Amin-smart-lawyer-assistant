@@ -101,7 +101,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
   };
 
   const [legalCases, setLegalCases] = useState<LegalCaseRecord[]>([]);
-  const [activeCaseId, setActiveCaseId] = useState<string>(() => persistentStorage.getItem(`amin_active_legal_case_${String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`, ''));
+  const [activeCaseId, setActiveCaseId] = useState<string>('');
   const [caseSelectionRevision, setCaseSelectionRevision] = useState(0);
   const [caseStorageStatus, setCaseStorageStatus] = useState<'loading' | 'cloud' | 'local' | 'error'>('loading');
 
@@ -141,16 +141,8 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
       if (!active) return;
       setLegalCases(cases);
       setCaseStorageStatus(cloudAvailable ? 'cloud' : 'local');
-      const storedActiveId = persistentStorage.getItem(`amin_active_legal_case_${String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`, '');
-      const selected = cases.find((row) => row.case_id === storedActiveId) || null;
-      if (selected) {
-        setActiveCaseId(selected.case_id);
-        restoreCaseIntoDrafting(selected.case_data);
-        // Initial restoration is not a user-selected case change; preserve any saved drafting output.
-      } else {
-        setActiveCaseId('');
-        persistentStorage.removeItem(`amin_active_legal_case_${String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`);
-      }
+      // Load the saved-case list without opening the last case automatically.
+      // A case enters the drafting form only after the lawyer explicitly selects it.
     }).catch(() => { if (active) setCaseStorageStatus('error'); });
     return () => { active = false; };
   }, [userId]);
