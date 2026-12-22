@@ -159,6 +159,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
   const resultCaseIdRef = useRef<string | null>(null);
   const caseResultIdRef = useRef<string | null>(null);
   const resultOperationRef = useRef(0);
+  const draftRestoreRef = useRef(0);
   const clearPersistenceRef = useRef(false);
 
   const statuteVerification = splitStatuteVerificationReport(generatedBrief);
@@ -477,9 +478,9 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
   // A newer generation/case switch invalidates this asynchronous read.
   useEffect(() => {
     let active = true;
-    const operationId = resultOperationRef.current;
+    const restoreId = ++draftRestoreRef.current;
     void getDraftResult(userId, draftCaseFingerprint).then((durableResult) => {
-      if (!active || operationId !== resultOperationRef.current || !durableResult.trim()) return;
+      if (!active || restoreId !== draftRestoreRef.current || !durableResult.trim()) return;
       const localResult = persistentStorage.getItem(draftResultStorageKey, '');
       if (durableResult.length >= localResult.length) {
         persistentStorage.setItem(draftResultStorageKey, durableResult);
@@ -575,6 +576,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
 
   const startDraftGeneration = async (referenceModelId: string, referenceMode: 'full' | 'style-only') => {
 
+    draftRestoreRef.current += 1;
     resultCaseIdRef.current = formData.caseContext?.caseId || null;
     caseResultIdRef.current = formData.caseContext?.caseId ? `result-${formData.caseContext.caseId}-draft-${Date.now()}` : null;
     const operationId = ++resultOperationRef.current;
