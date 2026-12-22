@@ -230,6 +230,8 @@ function canonicalDocumentType(value: string): string {
   if (text.includes('حافظة') && text.includes('مستند')) return 'حافظة مستندات';
   if (text.includes('صحيفة') && text.includes('مستند')) return 'صحيفة مستندات';
   if (text.includes('اعادة') && text.includes('اعلان')) return 'اعادة اعلان';
+  if (text.includes('صحه') && text.includes('توقيع')) return 'صحيفة دعوى صحة توقيع';
+  if (text.includes('صحه') && text.includes('نفاذ')) return 'صحيفة دعوى صحة ونفاذ';
   if (text.includes('طعن') && text.includes('نقض')) return 'طعن بالنقض';
   if (text.includes('استئناف') && (text.includes('صحيفة') || text.includes('مذكرة'))) return text.includes('مذكرة') ? 'مذكرة استئناف' : 'صحيفة استئناف';
   if ((text.includes('الغاء') || text.includes('إلغاء')) && (text.includes('صحيفة') || text.includes('دعوى') || text.includes('عريضة'))) return 'صحيفة دعوى الغاء';
