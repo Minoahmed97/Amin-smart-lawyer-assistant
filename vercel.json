@@ -38,10 +38,12 @@
   ],
   "functions": {
     "api/index.ts": {
-      "maxDuration": 300
+      "maxDuration": 300,
+      "includeFiles": "legal-library/**"
     },
     "api/queue-worker.ts": {
       "maxDuration": 300,
+      "includeFiles": "legal-library/**",
       "experimentalTriggers": [
         {
           "type": "queue/v2beta",
@@ -50,5 +52,6 @@
         }
       ]
     }
-  }
+  },
+  "installCommand": "bun install"
 }
