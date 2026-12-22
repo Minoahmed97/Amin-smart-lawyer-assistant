@@ -843,7 +843,7 @@ export async function deconstructBrief( params: { taskMode?: 'deconstruct' | 're
   }
 }
 
-export async function draftCounterBrief(params: { courtType?: string; circuit?: string; briefType?: string; judicialWorkType?: string; customJudicialWorkType?: string; clientRole?: string; clientName?: string; opponentName?: string; caseNumber?: string; sessionDate?: string; facts: string; defenses?: string; requests?: string; customInstructions?: string; caseAnalysisContext?: string; executionMode?: 'deconstruction-transfer' | 'free'; executionReport?: string; sourceDocumentType?: string; mandatoryRequests?: string; caseContext?: LegalCaseContext; userId?: string; }, onChunk?: (text: string) => void, onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void ): Promise<string> {
+export async function draftCounterBrief(params: { courtType?: string; circuit?: string; briefType?: string; judicialWorkType?: string; customJudicialWorkType?: string; clientRole?: string; clientName?: string; opponentName?: string; caseNumber?: string; sessionDate?: string; facts: string; defenses?: string; requests?: string; customInstructions?: string; caseAnalysisContext?: string; executionMode?: 'deconstruction-transfer' | 'free'; executionReport?: string; sourceDocumentType?: string; mandatoryRequests?: string; caseContext?: LegalCaseContext; userId?: string; vaultReferenceModelId?: string; vaultReferenceMode?: 'full' | 'style-only'; }, onChunk?: (text: string) => void, onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void ): Promise<string> {
   await throttleRequests();
   const effectiveWorkType =
     params.customJudicialWorkType?.trim()
@@ -859,9 +859,9 @@ export async function draftCounterBrief(params: { courtType?: string; circuit?: 
     briefType: params.briefType,
     judicialWorkType: effectiveWorkType,
     factsOrSubject: params.facts,
-  }, params.userId);
+  }, params.userId, { modelId: params.vaultReferenceModelId, mode: params.vaultReferenceMode || 'full' });
   try {
-    const { userId: _userId, caseAnalysisContext: _caseAnalysisContext, ...requestParams } = params;
+    const { userId: _userId, caseAnalysisContext: _caseAnalysisContext, vaultReferenceModelId: _vaultReferenceModelId, vaultReferenceMode: _vaultReferenceMode, ...requestParams } = params;
     const requestPayload = {
       ...requestParams,
       _draftCaseFingerprint: getDraftCaseFingerprint(params),
