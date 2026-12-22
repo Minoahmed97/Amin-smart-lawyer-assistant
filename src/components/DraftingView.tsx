@@ -419,6 +419,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
 
   const clearForm = () => {
     resultOperationRef.current += 1;
+    draftRestoreRef.current += 1;
     setIsLoading(false);
     setIsRefining(false);
     setDraftError('');
