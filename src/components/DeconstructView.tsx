@@ -40,6 +40,7 @@ interface DeconstructViewProps {
   userId: string;
   taskMode?: 'deconstruct' | 'reply';
   caseContext?: LegalCaseContext;
+  caseSelectionRevision?: number;
   onSwitchTab?: (tab: 'draft' | 'deconstruct' | 'qualify' | 'defenses' | 'vault') => void;
   onTransferToDrafting?: (transfer: DeconstructionDraftingTransfer) => void;
   onSaveCaseResult?: (result: LegalCaseResult) => void;
@@ -49,6 +50,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
   userId,
   taskMode = 'deconstruct',
   caseContext,
+  caseSelectionRevision = 0,
   onSwitchTab,
   onTransferToDrafting,
   onSaveCaseResult,
@@ -100,6 +102,27 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
   const caseResultIdRef = useRef<string | null>(null);
   const resultOperationRef = useRef(0);
   const clearPersistenceRef = useRef(false);
+  const appliedCaseSelectionRef = useRef<number>(-1);
+
+  // Load only the explicitly selected case into the deconstruction inputs.
+  // Never hydrate these fields from the previously active case on initial mount.
+  useEffect(() => {
+    if (appliedCaseSelectionRef.current === caseSelectionRevision) return;
+    appliedCaseSelectionRef.current = caseSelectionRevision;
+    const materials = caseContext?.materials || [];
+    const latest = (kind: string) => [...materials].reverse().find((item) => item.kind === kind)?.content || '';
+    const opponentSource = latest('opponent_pleading') || latest('supporting_document');
+    const caseFacts = latest('case_facts');
+    setOpponentBriefText(opponentSource);
+    setAdditionalFacts(caseFacts);
+    setCourtType(caseContext?.court || '');
+    setCaseNature(caseContext?.caseNature || '');
+    setMandatoryRequests(caseContext?.requests || '');
+    setOurPosition(caseContext?.defenses || '');
+    setAnalysisResult('');
+    resultCaseIdRef.current = null;
+    caseResultIdRef.current = null;
+  }, [caseSelectionRevision, caseContext?.caseId]);
 
   const statuteVerification = splitStatuteVerificationReport(analysisResult);
   const deconstructOutput = splitLegalStrategyOutput(statuteVerification.document);
