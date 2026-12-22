@@ -37,6 +37,7 @@ import { copyTextSafely, shareLegalDoc } from '../utils/clipboardHelper.ts';
 import { exportLegalDocToWord } from '../utils/exportHelper.ts';
 import { getLegalDocTemplates, LegalDocTemplate } from '../utils/legalTemplateService.ts';
 import { persistentStorage } from '../utils/persistentStorage.ts';
+import { getDraftResult, setDraftResult, removeDraftResult } from '../utils/draftResultStorage.ts';
 import { AppliedRulesAuditBadge } from './AppliedRulesAuditBadge.tsx';
 import { LegalFollowupChat } from './LegalFollowupChat.tsx';
 import { LegalFactsCompletenessReview } from './LegalFactsCompletenessReview.tsx';
@@ -116,6 +117,20 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
   // Keep each saved result tied to the exact active case/input snapshot.
   const draftCaseFingerprint = getDraftCaseFingerprint(formData);
   const draftResultStorageKey = `amin_judicial_draft_result_user_${sanitizeDraftJobUserId(userId)}_${draftCaseFingerprint}`;
+  const persistDraftResult = (value: string) => {
+    persistentStorage.setItem(draftResultStorageKey, value || '');
+    if (value?.trim()) {
+      void setDraftResult(userId, draftCaseFingerprint, value).catch((error) => {
+        console.warn('Durable draft result save failed:', error);
+      });
+    }
+  };
+  const clearPersistedDraftResult = () => {
+    persistentStorage.removeItem(draftResultStorageKey);
+    void removeDraftResult(userId, draftCaseFingerprint).catch((error) => {
+      console.warn('Durable draft result cleanup failed:', error);
+    });
+  };
 
   const [uploadedDocName, setUploadedDocName] = useState<string>(() => {
     return persistentStorage.getItem('amin_judicial_draft_docname', '');
@@ -288,8 +303,9 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
   useEffect(() => {
     // Never let the previous case's render write into the newly selected case.
     if (generatedBriefFingerprint !== draftCaseFingerprint) return;
-    if (clearPersistenceRef.current) persistentStorage.removeItem(draftResultStorageKey);
-    else persistentStorage.setItem(draftResultStorageKey, generatedBrief || '');
+    if (clearPersistenceRef.current) clearPersistedDraftResult();
+    else if (generatedBrief.trim()) persistDraftResult(generatedBrief);
+    // Empty transient renders must not overwrite a durable completed result.
   }, [generatedBrief, generatedBriefFingerprint, draftCaseFingerprint, draftResultStorageKey]);
 
   useEffect(() => {
@@ -435,7 +451,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     setGeneratedBrief('');
     setRefineNote('');
     persistentStorage.removeItem('amin_judicial_draft_form');
-    persistentStorage.removeItem(draftResultStorageKey);
+    clearPersistedDraftResult();
     clearSavedDraftJobReference(userId, draftCaseFingerprint);
     persistentStorage.removeItem('amin_judicial_draft_docname');
 
@@ -456,6 +472,25 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     setGeneratedBrief(persistentStorage.getItem(draftResultStorageKey, ''));
     setGeneratedBriefFingerprint(draftCaseFingerprint);
   }, [draftCaseFingerprint, draftResultStorageKey, generatedBriefFingerprint]);
+
+  // Restore large completed results from IndexedDB when localStorage was quota-limited.
+  // A newer generation/case switch invalidates this asynchronous read.
+  useEffect(() => {
+    let active = true;
+    const operationId = resultOperationRef.current;
+    void getDraftResult(userId, draftCaseFingerprint).then((durableResult) => {
+      if (!active || operationId !== resultOperationRef.current || !durableResult.trim()) return;
+      const localResult = persistentStorage.getItem(draftResultStorageKey, '');
+      if (durableResult.length >= localResult.length) {
+        persistentStorage.setItem(draftResultStorageKey, durableResult);
+        setGeneratedBrief(durableResult);
+        setGeneratedBriefFingerprint(draftCaseFingerprint);
+      }
+    }).catch((error) => {
+      console.warn('Durable draft result restore failed:', error);
+    });
+    return () => { active = false; };
+  }, [userId, draftCaseFingerprint, draftResultStorageKey]);
 
   // Resume only when both the saved job and its payload belong to this case snapshot.
   useEffect(() => {
@@ -478,7 +513,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
       if (active && operationId === resultOperationRef.current) {
         const savedPartial = persistentStorage.getItem(draftResultStorageKey, '');
         const next = chunk.startsWith(savedPartial) ? chunk : savedPartial + chunk;
-        persistentStorage.setItem(draftResultStorageKey, next);
+        persistDraftResult(next);
         setGeneratedBrief(next);
         setGeneratedBriefFingerprint(draftCaseFingerprint);
       }
@@ -489,7 +524,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
       if (!active || operationId !== resultOperationRef.current) return;
       setGeneratedBrief(result);
       setGeneratedBriefFingerprint(draftCaseFingerprint);
-      persistentStorage.setItem(draftResultStorageKey, result);
+      persistDraftResult(result);
       setRefineNote('اكتملت مهمة الصياغة المحفوظة.');
     }).catch((err: any) => {
       if (active && operationId === resultOperationRef.current) setDraftError(err?.message || 'تعذر استعادة مهمة الصياغة المحفوظة.');
@@ -544,7 +579,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     caseResultIdRef.current = formData.caseContext?.caseId ? `result-${formData.caseContext.caseId}-draft-${Date.now()}` : null;
     const operationId = ++resultOperationRef.current;
     setGeneratedBriefFingerprint(draftCaseFingerprint);
-    persistentStorage.removeItem(draftResultStorageKey);
+    clearPersistedDraftResult();
     setIsLoading(true);
     setGenerationStage('drafting');
     setRefineNote('');
@@ -601,7 +636,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
       }, (chunk) => {
         if (operationId === resultOperationRef.current) {
           const savedPartial = persistentStorage.getItem(draftResultStorageKey, '');
-          persistentStorage.setItem(draftResultStorageKey, savedPartial + chunk);
+          persistDraftResult(savedPartial + chunk);
           setGeneratedBriefFingerprint(draftCaseFingerprint);
           setGeneratedBrief((current) => current + chunk);
         }
@@ -609,7 +644,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
       if (aiText && operationId === resultOperationRef.current) {
         setGeneratedBrief(aiText);
         setGeneratedBriefFingerprint(draftCaseFingerprint);
-        persistentStorage.setItem(draftResultStorageKey, aiText);
+        persistDraftResult(aiText);
         setRefineNote('تمت العملية بنجاح.');
       }
     } catch (err: any) {
@@ -674,7 +709,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
         const finalDocument = refinedOutput.document || refined;
         const finalOutput = combineLegalStrategyOutput(finalStrategy, finalDocument);
         setGeneratedBrief(finalOutput);
-        persistentStorage.setItem(draftResultStorageKey, finalOutput);
+        persistDraftResult(finalOutput);
         const notes: Record<string, string> = {
           moreDecisive: 'تم تعزيز العبارات القضائية وجعل الصياغة أكثر حسماً.',
           addPrecedents: 'تم تدعيم المذكرة بأحدث مبادئ وأحكام محكمة النقض المصرية.',
@@ -1453,7 +1488,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
                     onChange={(e) => {
                       const updated = combineLegalStrategyOutput(legalStrategyRecommendation, e.target.value);
                       setGeneratedBrief(updated);
-                      persistentStorage.setItem(draftResultStorageKey, updated);
+                      persistDraftResult(updated);
                     }}
                     className="w-full p-4 border border-amber-500/60 rounded-xl text-white bg-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500 font-sans"
                     style={{
@@ -1564,7 +1599,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
         generatedText={generatedDocument}
         isComplete={!isLoading && !isRefining}
       />}
-      {generatedBrief && <LegalFollowupChat taskType="draft" userId={userId} originalContext={JSON.stringify(formData)} result={generatedDocument} onResultChange={(nextResult) => { const updated = combineLegalStrategyOutput(legalStrategyRecommendation, nextResult); setGeneratedBrief(updated); persistentStorage.setItem(draftResultStorageKey, updated); }} />}
+      {generatedBrief && <LegalFollowupChat taskType="draft" userId={userId} originalContext={JSON.stringify(formData)} result={generatedDocument} onResultChange={(nextResult) => { const updated = combineLegalStrategyOutput(legalStrategyRecommendation, nextResult); setGeneratedBrief(updated); persistDraftResult(updated); }} />}
     </div>
   );
 };
