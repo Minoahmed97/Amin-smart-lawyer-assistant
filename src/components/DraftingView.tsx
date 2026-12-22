@@ -119,11 +119,6 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
   const draftResultStorageKey = `amin_judicial_draft_result_user_${sanitizeDraftJobUserId(userId)}_${draftCaseFingerprint}`;
   const persistDraftResult = (value: string) => {
     persistentStorage.setItem(draftResultStorageKey, value || '');
-    if (value?.trim()) {
-      void setDraftResult(userId, draftCaseFingerprint, value).catch((error) => {
-        console.warn('Durable draft result save failed:', error);
-      });
-    }
   };
   const clearPersistedDraftResult = () => {
     persistentStorage.removeItem(draftResultStorageKey);
@@ -305,7 +300,12 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     // Never let the previous case's render write into the newly selected case.
     if (generatedBriefFingerprint !== draftCaseFingerprint) return;
     if (clearPersistenceRef.current) clearPersistedDraftResult();
-    else if (generatedBrief.trim()) persistDraftResult(generatedBrief);
+    else if (generatedBrief.trim()) {
+      persistDraftResult(generatedBrief);
+      void setDraftResult(userId, draftCaseFingerprint, generatedBrief).catch((error) => {
+        console.warn('Durable draft result save failed:', error);
+      });
+    }
     // Empty transient renders must not overwrite a durable completed result.
   }, [generatedBrief, generatedBriefFingerprint, draftCaseFingerprint, draftResultStorageKey]);
 
