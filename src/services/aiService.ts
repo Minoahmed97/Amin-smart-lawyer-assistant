@@ -1,5 +1,7 @@
 import { getLawyerStyleContext } from '../utils/legalVaultService.ts';
 import { getSessionToken } from './authService.ts';
+import { upload } from '@vercel/blob/client';
+import type { LegalCaseContext, SmartDocumentEditorRequest } from '../types.ts';
 
 // Throttling control to prevent burst requests
 let lastRequestTimestamp = 0;
@@ -23,20 +25,6 @@ export function getRequestHeaders(): Record<string, string> {
   return headers;
 }
 
-export async function fetchSavedAiJob(jobId: string): Promise<{
-  jobId: string; status: string; partialResult: string; result: string; error: string | null;
-}> {
-  if (!/^[0-9a-f-]{36}$/i.test(jobId)) throw new Error('معرّف المهمة غير صالح.');
-  const response = await fetch(`/api/gemini/jobs?id=${encodeURIComponent(jobId)}`, {
-    method: 'GET',
-    headers: { ...getRequestHeaders(), 'Cache-Control': 'no-store' },
-    cache: 'no-store',
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data?.error || 'تعذر استرجاع نتيجة المهمة.');
-  return data;
-}
-
 export function cleanDirectResponse(rawText: string): string {
   if (!rawText) return '';
   let text = rawText.trim();
@@ -58,7 +46,7 @@ export function formatFriendlyLegalAiError(rawMsg: string): string {
 }
 
 
-type SavedJobType = 'counter-brief' | 'deconstruct' | 'qualify' | 'refine' | 'ocr';
+type SavedJobType = 'counter-brief' | 'deconstruct' | 'reply' | 'qualify' | 'refine' | 'ocr';
 
 export interface SavedOcrJob {
   jobId: string;
@@ -71,6 +59,7 @@ export interface SavedOcrJob {
 
 export interface SavedOcrTaskLifecycle {
   onStatus?: (status: 'queued' | 'processing' | 'completed' | 'failed') => void | Promise<void>;
+  onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void;
   signal?: AbortSignal;
   enqueueOnly?: boolean;
   deferQueue?: boolean;
@@ -78,6 +67,76 @@ export interface SavedOcrTaskLifecycle {
 
 function sanitizeStoragePart(value: string): string {
   return String(value || 'default').replace(/[^a-zA-Z0-9_-]/g, '_');
+}
+
+/** Stable local identity for a drafting snapshot; ignores volatile updatedAt fields. */
+export function getDraftCaseFingerprint(input: any): string {
+  let context: any = input?.caseContext || null;
+  if (typeof context === 'string') {
+    try { context = JSON.parse(context); } catch { context = null; }
+  }
+  const materials = Array.isArray(context?.materials)
+    ? context.materials.filter((item: any) => item && item.kind !== 'drafting_snapshot')
+        .map((item: any) => ({ kind: String(item.kind || ''), title: String(item.title || ''), content: String(item.content || '') }))
+    : [];
+  const identity = JSON.stringify({
+    caseId: String(context?.caseId || ''),
+    caseTitle: String(input?.caseTitle || context?.caseTitle || ''),
+    court: String(input?.courtType || context?.court || ''),
+    circuit: String(input?.circuit || context?.circuit || ''),
+    caseNumber: String(input?.caseNumber || context?.caseNumber || ''),
+    clientName: String(input?.clientName || context?.clientName || ''),
+    clientRole: String(input?.clientRole || context?.clientRole || ''),
+    opponentName: String(input?.opponentName || context?.opponentName || ''),
+    workType: String(input?.customJudicialWorkType || input?.judicialWorkType || input?.briefType || context?.selectedDocumentType || ''),
+    facts: String(input?.facts || ''),
+    defenses: String(input?.defenses || context?.defenses || ''),
+    requests: String(input?.requests || context?.requests || ''),
+    customInstructions: String(input?.customInstructions || ''),
+    executionMode: String(input?.executionMode || ''),
+    executionReport: String(input?.executionReport || ''),
+    sourceDocumentType: String(input?.sourceDocumentType || ''),
+    mandatoryRequests: String(input?.mandatoryRequests || ''),
+    materials,
+  });
+  let hashA = 0x811c9dc5;
+  let hashB = 5381;
+  for (let index = 0; index < identity.length; index += 1) {
+    const code = identity.charCodeAt(index);
+    hashA = Math.imul(hashA ^ code, 0x01000193);
+    hashB = Math.imul(hashB, 33) ^ code;
+  }
+  return `case-${(hashA >>> 0).toString(36)}-${(hashB >>> 0).toString(36)}-${identity.length.toString(36)}`;
+}
+
+export interface SavedDraftJobReference { jobId: string; caseFingerprint: string; updatedAt: string; }
+function draftJobReferenceStorageKey(userId: string | undefined, fingerprint: string): string {
+  return `amin_judicial_draft_job_ref_${sanitizeStoragePart(userId || 'default')}_${sanitizeStoragePart(fingerprint)}`;
+}
+export function getSavedDraftJobReference(userId: string | undefined, fingerprint: string): SavedDraftJobReference | null {
+  if (!fingerprint) return null;
+  try {
+    const raw = localStorage.getItem(draftJobReferenceStorageKey(userId, fingerprint));
+    const value = raw ? JSON.parse(raw) : null;
+    return value && typeof value.jobId === 'string' && value.caseFingerprint === fingerprint ? value as SavedDraftJobReference : null;
+  } catch { return null; }
+}
+function saveDraftJobReference(userId: string | undefined, jobId: string, fingerprint: string): void {
+  if (!jobId || !fingerprint) return;
+  try { localStorage.setItem(draftJobReferenceStorageKey(userId, fingerprint), JSON.stringify({ jobId, caseFingerprint: fingerprint, updatedAt: new Date().toISOString() } satisfies SavedDraftJobReference)); }
+  catch (error) { console.warn('Draft recovery reference could not be saved:', error); }
+}
+export function clearSavedDraftJobReference(userId: string | undefined, fingerprint: string, expectedJobId?: string): void {
+  if (!fingerprint) return;
+  const reference = getSavedDraftJobReference(userId, fingerprint);
+  if (expectedJobId && reference?.jobId !== expectedJobId) return;
+  try {
+    localStorage.removeItem(draftJobReferenceStorageKey(userId, fingerprint));
+    if (reference) {
+      const currentJobKey = jobStorageKey('counter-brief', userId);
+      if (localStorage.getItem(currentJobKey) === reference.jobId) localStorage.removeItem(currentJobKey);
+    }
+  } catch {}
 }
 
 function ocrJobsStorageKey(scope: string, userId?: string): string {
@@ -147,6 +206,54 @@ function jobStorageKey(type: SavedJobType, userId?: string, storageScope?: strin
   return `amin_ai_job_${type}_${user}`;
 }
 
+function draftJobPayloadKey(userId: string | undefined, fingerprint: string, jobId: string): string {
+  return `amin_judicial_draft_job_payload_${sanitizeStoragePart(userId || 'default')}_${sanitizeStoragePart(fingerprint)}_${sanitizeStoragePart(jobId)}`;
+}
+function savedTaskPayloadKey(type: SavedJobType, userId?: string, scope?: string): string {
+  const base = `amin_ai_job_payload_${sanitizeStoragePart(type)}_${sanitizeStoragePart(userId || 'default')}`;
+  return type === 'counter-brief' && scope ? `${base}_${sanitizeStoragePart(scope)}` : base;
+}
+function savedTaskPartialKey(type: SavedJobType, userId?: string, scope?: string): string {
+  const base = `amin_ai_job_partial_${sanitizeStoragePart(type)}_${sanitizeStoragePart(userId || 'default')}`;
+  return type === 'counter-brief' && scope ? `${base}_${sanitizeStoragePart(scope)}` : base;
+}
+function saveTaskPayload(type: SavedJobType, userId: string | undefined, payload: Record<string, any>, scope?: string): void {
+  try { localStorage.setItem(savedTaskPayloadKey(type, userId, scope), JSON.stringify(payload)); } catch {}
+}
+function readTaskPayload(type: SavedJobType, userId?: string, scope?: string): Record<string, any> | null {
+  try {
+    const raw = localStorage.getItem(savedTaskPayloadKey(type, userId, scope));
+    const value = raw ? JSON.parse(raw) : null;
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+  } catch { return null; }
+}
+function saveTaskPartial(type: SavedJobType, userId: string | undefined, text: string, scope?: string): void {
+  try { if (text) localStorage.setItem(savedTaskPartialKey(type, userId, scope), text); } catch {}
+}
+function readTaskPartial(type: SavedJobType, userId?: string, scope?: string): string {
+  try { return localStorage.getItem(savedTaskPartialKey(type, userId, scope)) || ''; } catch { return ''; }
+}
+function clearTaskRecovery(type: SavedJobType, userId?: string, scope?: string): void {
+  try {
+    localStorage.removeItem(savedTaskPayloadKey(type, userId, scope));
+    localStorage.removeItem(savedTaskPartialKey(type, userId, scope));
+  } catch {}
+}
+function saveDraftJobPayload(userId: string | undefined, fingerprint: string, jobId: string, payload: Record<string, any>): void {
+  try { localStorage.setItem(draftJobPayloadKey(userId, fingerprint, jobId), JSON.stringify(payload)); }
+  catch (error) { console.warn('Draft recovery payload could not be persisted locally:', error); }
+}
+function readDraftJobPayload(userId: string | undefined, fingerprint: string, jobId: string): Record<string, any> | null {
+  try {
+    const raw = localStorage.getItem(draftJobPayloadKey(userId, fingerprint, jobId));
+    const value = raw ? JSON.parse(raw) : null;
+    return value && typeof value === 'object' && typeof value.facts === 'string' && value._draftCaseFingerprint === fingerprint ? value : null;
+  } catch { return null; }
+}
+function clearDraftJobPayload(userId: string | undefined, fingerprint: string, jobId: string): void {
+  try { localStorage.removeItem(draftJobPayloadKey(userId, fingerprint, jobId)); } catch {}
+}
+
 export async function enableCompletionPushNotifications(): Promise<'enabled' | 'denied' | 'unsupported' | 'failed'> {
   try {
     if (typeof window === 'undefined' || !('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) return 'unsupported';
@@ -157,7 +264,11 @@ export async function enableCompletionPushNotifications(): Promise<'enabled' | '
       headers: getRequestHeaders(),
       cache: 'no-store',
     });
-    if (!keyResponse.ok) return 'failed';
+    if (!keyResponse.ok) {
+      const keyError = await keyResponse.json().catch(() => ({}));
+      console.warn('Completion push server configuration is unavailable:', keyResponse.status, keyError?.error || '');
+      return 'failed';
+    }
     const keyData = await keyResponse.json().catch(() => ({}));
     const publicKey = String(keyData?.publicKey || '').trim();
     if (!publicKey) return 'failed';
@@ -179,7 +290,8 @@ export async function enableCompletionPushNotifications(): Promise<'enabled' | '
       body: JSON.stringify({ action: 'subscribe-push', subscription: subscription.toJSON() }),
     });
     if (!response.ok) {
-      console.warn('Could not save completion notification subscription.');
+      const subscriptionError = await response.json().catch(() => ({}));
+      console.warn('Could not save completion notification subscription:', response.status, subscriptionError?.error || '');
       return 'failed';
     }
     return 'enabled';
@@ -226,6 +338,17 @@ async function requestSavedJob<T extends Record<string, any>>(
   lifecycle?: SavedOcrTaskLifecycle,
 ): Promise<string> {
   const key = jobStorageKey(type, userId, storageScope);
+  const jobId = resumeId || forcedJobId || makeJobId();
+  let jobPayload: T = payload;
+  const initialDraftFingerprint = type === 'counter-brief' ? String((jobPayload as any)._draftCaseFingerprint || '') : '';
+  const recoveryScopeKey = type === 'counter-brief' ? `${initialDraftFingerprint}_${jobId}` : undefined;
+  const hasProvidedPayload = Object.values(jobPayload).some((value) => value !== undefined && value !== null && String(value).length > 0);
+  const savedPayload = type === 'counter-brief' && recoveryScopeKey ? readDraftJobPayload(userId, initialDraftFingerprint, jobId) : readTaskPayload(type, userId);
+  if (!hasProvidedPayload && savedPayload) jobPayload = savedPayload as T;
+  if (Object.values(jobPayload).some((value) => value !== undefined && value !== null && String(value).length > 0)) {
+    saveTaskPayload(type, userId, jobPayload, recoveryScopeKey);
+    if (type === 'counter-brief' && recoveryScopeKey) saveDraftJobPayload(userId, initialDraftFingerprint, jobId, jobPayload);
+  }
   let storage: Storage | null = null;
   try {
     if (typeof localStorage !== 'undefined') storage = localStorage;
@@ -236,7 +359,7 @@ async function requestSavedJob<T extends Record<string, any>>(
   // allowed when the caller explicitly invokes one of the resume functions.
   // Keep the newly generated id before POST so a lost response can be recovered
   // idempotently without charging for a second generation.
-  const jobId = resumeId || forcedJobId || makeJobId();
+  if (type === 'counter-brief' && recoveryScopeKey) saveDraftJobReference(userId, jobId, initialDraftFingerprint);
   const reportOcrStatus = async (status: 'queued' | 'processing' | 'completed' | 'failed') => {
     try {
       await lifecycle?.onStatus?.(status);
@@ -264,6 +387,7 @@ async function requestSavedJob<T extends Record<string, any>>(
   }
   const clearJobReference = () => {
     try { if (hasLocalJobReference()) storage?.removeItem(key); } catch {}
+    if (type === 'counter-brief' && recoveryScopeKey) clearSavedDraftJobReference(userId, recoveryScopeKey, jobId);
     if (type === 'ocr' && storageScope) {
       writeSavedOcrJobs(storageScope, userId, readSavedOcrJobs(storageScope, userId).filter((row) => row.jobId !== jobId));
     }
@@ -279,58 +403,66 @@ async function requestSavedJob<T extends Record<string, any>>(
   };
   let created = Boolean(resumeId);
   if (!resumeId) {
-    // Push permission is requested only from the explicit notification-enable button.
-    // Do not create a durable server job if the user removed the file while
-    // notification setup was waiting for permission or service-worker readiness.
+    // Retry transient create responses with the same ID; this is idempotent and cannot duplicate generation.
     await cancelIfAborted();
     let receivedHttpResponse = false;
-    try {
-      const createResponse = await fetch('/api/gemini/jobs', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          taskType: type,
-          payload,
-          jobId,
-          deferQueue: type === 'ocr' && lifecycle?.deferQueue === true,
-        }),
-      });
-      receivedHttpResponse = true;
-      if (!createResponse.ok) {
-        const error = await createResponse.json().catch(() => ({}));
-        clearJobReference();
-        throw new Error(error?.error || `تعذر حفظ المهمة (${createResponse.status}).`);
+    let createData: any = null;
+    for (let attempt = 0; attempt < 4 && !created; attempt += 1) {
+      receivedHttpResponse = false;
+      try {
+        const createResponse = await fetch('/api/gemini/jobs', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            taskType: String(jobPayload._routeTaskType || type),
+            payload: jobPayload,
+            jobId,
+            deferQueue: type === 'ocr' && lifecycle?.deferQueue === true,
+          }),
+        });
+        receivedHttpResponse = true;
+        if (!createResponse.ok) {
+          const error = await createResponse.json().catch(() => ({}));
+          if ([408, 425, 429, 500, 502, 503, 504].includes(createResponse.status) && attempt < 3) {
+            await new Promise((resolve) => setTimeout(resolve, 700 * (attempt + 1)));
+            continue;
+          }
+          const failure: any = new Error(error?.error || `تعذر حفظ المهمة (${createResponse.status}).`);
+          failure.status = createResponse.status;
+          failure.statusCode = createResponse.status;
+          clearJobReference();
+          throw failure;
+        }
+        createData = await createResponse.json().catch(() => ({}));
+        created = true;
+      } catch (err: any) {
+        // A lost response may mean the server accepted the job, so keep the same ID and poll it.
+        if (receivedHttpResponse || (!hasLocalJobReference() && !forcedJobId)) throw err;
+        if (attempt < 3) {
+          await new Promise((resolve) => setTimeout(resolve, 700 * (attempt + 1)));
+          continue;
+        }
       }
-      const createdData = await createResponse.json().catch(() => ({}));
-      created = true;
-      if (type === 'ocr') {
-        const initialStatus = String(createdData?.status || 'queued');
-        const normalizedInitialStatus: 'queued' | 'processing' | 'completed' | 'failed' = initialStatus === 'running' ? 'processing'
-          : initialStatus === 'completed' ? 'completed'
-            : initialStatus === 'failed' ? 'failed'
-              : 'queued';
-        await reportOcrStatus(normalizedInitialStatus);
-      }
-    } catch (err: any) {
-      // Only a transport failure can mean the server accepted the idempotent POST
-      // but its response was lost. HTTP/application errors must be shown immediately.
-      if (receivedHttpResponse || (!hasLocalJobReference() && !forcedJobId)) throw err;
+    }
+    if (created && type === 'ocr') {
+      const initialStatus = String(createData?.status || 'queued');
+      const normalizedInitialStatus: 'queued' | 'processing' | 'completed' | 'failed' = initialStatus === 'running' ? 'processing'
+        : initialStatus === 'completed' ? 'completed'
+          : initialStatus === 'failed' ? 'failed'
+            : 'queued';
+      await reportOcrStatus(normalizedInitialStatus);
     }
   }
 
   await cancelIfAborted();
-  // Batch uploads first persist every server-side OCR job ID, then resume and
-  // collect results in a separate pass. This avoids waiting on file 1 before
-  // file 2..N have even been submitted.
+  // Batch image uploads first create all server-side job records, then start the ordered queue.
   if (type === 'ocr' && lifecycle?.enqueueOnly) return '';
   let lastText = '';
   let lastReportedOcrStatus = '';
   let transientFailures = 0;
-  const startedAt = Date.now();
-  const NO_PROGRESS_TIMEOUT_MS = type === 'ocr' ? 5 * 60 * 1000 + 10 * 1000 : 4 * 60 * 1000 + 30 * 1000;
-  let lastProgressAt = Date.now();
-  let lastObservedStatus = '';
-  while (Date.now() - startedAt < 1000 * 60 * 20) {
+  let consecutiveNotFound = 0;
+  let recoveryAttempted = false;
+  while (true) {
     await cancelIfAborted();
     try {
       const response = await fetch(`/api/gemini/jobs?id=${encodeURIComponent(jobId)}`, {
@@ -341,6 +473,8 @@ async function requestSavedJob<T extends Record<string, any>>(
       });
       if (!response.ok) {
         const error = await response.json().catch(() => ({}));
+        if (response.status === 404) consecutiveNotFound++;
+        else consecutiveNotFound = 0;
         const failure: any = new Error(
           error?.error || (response.status === 404
             ? 'لم يتم العثور على المهمة المحفوظة لهذا الحساب.'
@@ -351,6 +485,8 @@ async function requestSavedJob<T extends Record<string, any>>(
       }
       const data = await response.json();
       transientFailures = 0;
+      consecutiveNotFound = 0;
+      if (lifecycle?.onStage && ['drafting', 'reviewing', 'completed', 'failed'].includes(String(data?.stage || ''))) lifecycle.onStage(data.stage);
       if (type === 'ocr') {
         const currentStatus = String(data?.status || '');
         const normalizedStatus = currentStatus === 'completed' || currentStatus === 'failed'
@@ -362,29 +498,28 @@ async function requestSavedJob<T extends Record<string, any>>(
         }
       }
       const currentText = String(data?.partialResult || data?.result || '');
-      const currentJobStatus = String(data?.status || '');
-      // A real state transition or newly persisted text is progress. The backend
-      // heartbeat only refreshes updatedAt and must not keep a stalled OCR job alive.
-      if (currentJobStatus && currentJobStatus !== lastObservedStatus) {
-        lastProgressAt = Date.now();
-        lastObservedStatus = currentJobStatus;
-      }
-      if (currentText.length > lastText.length) {
-        lastProgressAt = Date.now();
-      }
+      // Worker heartbeat updates updatedAt even when the model emits no text.
+      // Only newly generated text counts as actual generation progress.
       if (currentText.length > lastText.length && currentText.startsWith(lastText)) {
         const delta = currentText.slice(lastText.length);
         if (delta && onChunk) onChunk(delta);
         lastText = currentText;
+        saveTaskPartial(type, userId, lastText, recoveryScopeKey);
       } else if (currentText && !lastText) {
         if (onChunk) onChunk(currentText);
         lastText = currentText;
+        saveTaskPartial(type, userId, lastText, recoveryScopeKey);
       }
 
       if (data.status === 'completed') {
         const result = String(data.result || lastText);
         if (type === 'ocr' && storageScope) updateSavedOcrJob(storageScope, userId, jobId, 'completed');
-        else if (storage) storage.removeItem(key);
+        else if (hasLocalJobReference()) storage?.removeItem(key);
+        clearTaskRecovery(type, userId, recoveryScopeKey);
+        if (type === 'counter-brief' && recoveryScopeKey) {
+          clearDraftJobPayload(userId, initialDraftFingerprint, jobId);
+          clearSavedDraftJobReference(userId, initialDraftFingerprint, jobId);
+        }
         return result;
       }
       if (data.status === 'failed') {
@@ -393,13 +528,7 @@ async function requestSavedJob<T extends Record<string, any>>(
         failure.jobId = jobId;
         if (type === 'ocr' && storageScope) updateSavedOcrJob(storageScope, userId, jobId, 'failed', failure.message);
         else clearJobReference();
-        throw failure;
-      }
-      const noProgressForTooLong = Date.now() - lastProgressAt >= NO_PROGRESS_TIMEOUT_MS;
-      if (noProgressForTooLong) {
-        const failure: any = new Error('لم يصل أي تحديث للمهمة خلال 4 دقائق ونصف. توقفت متابعة الانتظار، واحتُفظ بمعرّفها لمحاولة استعادة حالتها دون بدء توليد جديد.');
-        failure.noProgressTimeout = true;
-        failure.savedJobPending = type === 'ocr';
+        if (type === 'counter-brief' && recoveryScopeKey) clearDraftJobPayload(userId, initialDraftFingerprint, jobId);
         throw failure;
       }
     } catch (err: any) {
@@ -407,54 +536,105 @@ async function requestSavedJob<T extends Record<string, any>>(
         await cancelIfAborted();
       }
       const statusCode = Number(err?.statusCode);
-      const permanentClientError = statusCode >= 400 && statusCode < 500 && statusCode !== 408 && statusCode !== 429;
-      if (err?.noProgressTimeout || err?.terminalJobError || permanentClientError || (err?.message && /فشلت المهمة المحفوظة|لم يتم العثور على المهمة/.test(err.message))) {
-        if (statusCode === 404) clearJobReference();
+      if (statusCode === 404 && consecutiveNotFound >= 2 && ['counter-brief', 'deconstruct', 'qualify'].includes(type) &&
+          !recoveryAttempted && Object.values(jobPayload).some((value) => typeof value === 'string' && value.trim())) {
+        recoveryAttempted = true;
+        const restoreResponse = await fetch('/api/gemini/jobs', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ taskType: type, payload: { ...jobPayload, _resumePartialText: lastText || readTaskPartial(type, userId, recoveryScopeKey) }, jobId }),
+        }).catch(() => null);
+        if (restoreResponse?.ok) {
+          consecutiveNotFound = 0;
+          transientFailures = 0;
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+          continue;
+        }
+        const restoreError = await restoreResponse?.json().catch(() => ({}));
+        const restoreStatus = Number(restoreResponse?.status || 0);
+        if (restoreStatus >= 400 && restoreStatus < 500 && restoreStatus !== 408 && restoreStatus !== 429) {
+          const failure: any = new Error(restoreError?.error || 'تعذر استعادة مهمة الصياغة بنفس معرّفها وبياناتها المحفوظة.');
+          failure.statusCode = restoreStatus;
+          failure.savedJobPending = true;
+          throw failure;
+        }
+        consecutiveNotFound = 0;
+        transientFailures = 0;
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        continue;
+      }
+      const permanentClientError = statusCode >= 400 && statusCode < 500 && statusCode !== 408 && statusCode !== 425 && statusCode !== 429 && statusCode !== 404;
+      if (err?.terminalJobError || permanentClientError || (statusCode === 404 && consecutiveNotFound >= 6)) {
+        if (statusCode === 404) {
+          err.message = 'لم يتم العثور على المهمة مؤقتًا في سجل الخادم بعد عدة محاولات. احتفظنا بمعرّفها والجزء المحفوظ؛ لم نبدأ توليدًا جديدًا ولم نحذف مرجع الاستعادة. أعد فتح التطبيق للمحاولة مرة أخرى.';
+          err.savedJobPending = true;
+        }
         throw err;
       }
       transientFailures++;
       if (transientFailures >= 8) {
-        if (type === 'ocr') {
-          // Keep attempting lightweight status checks while the page is open;
-          // a temporary client/network outage must not discard the OCR watcher.
-          transientFailures = 0;
-          await new Promise((resolve) => setTimeout(resolve, 5000));
-          continue;
-        }
-        const failure: any = new Error('انقطع الاتصال مؤقتًا. تم الاحتفاظ بمعرّف المهمة؛ ارجع للتطبيق وحاول استعادة نفس المهمة دون بدء توليد جديد.');
-        failure.savedJobPending = false;
-        throw failure;
+        // A temporary mobile-network outage is not a failed generation.
+        // Keep polling the same durable job; never discard its ID or restart Gemini.
+        transientFailures = 0;
+        await new Promise((resolve) => setTimeout(resolve, 5000));
+        continue;
       }
     }
     await new Promise((resolve) => setTimeout(resolve, 1500));
   }
   const failure: any = new Error('المهمة ما زالت قيد المعالجة. ارجع لاحقًا لاستعادة النتيجة المحفوظة دون بدء توليد جديد.');
-  failure.savedJobPending = type === 'ocr';
+  failure.savedJobPending = true;
   throw failure;
 }
 
-export async function resumeDraftCounterBrief(jobId: string, onChunk?: (text: string) => void, userId?: string): Promise<string> {
-  return requestSavedJob('counter-brief', {}, onChunk, userId, jobId);
+export async function resumeDraftCounterBrief( jobId: string, onChunk?: (text: string) => void, userId?: string, fallbackPayload?: Record<string, any>, onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void, expectedCaseFingerprint = '', ): Promise<string> {
+  const reference = getSavedDraftJobReference(userId, expectedCaseFingerprint);
+  if (!reference || reference.jobId !== jobId) throw new Error('تم منع استعادة مهمة صياغة لا تخص القضية المفتوحة حالياً.');
+  let payload = readDraftJobPayload(userId, expectedCaseFingerprint, jobId) || fallbackPayload || {};
+  if (payload._draftCaseFingerprint !== expectedCaseFingerprint) throw new Error('بيانات استعادة الصياغة لا تخص ملف القضية الحالي. لم نبدأ توليداً جديداً.');
+  if (typeof payload.facts === 'string' && payload.facts.trim() && !payload.effectiveWorkType) {
+    payload = { ...payload, effectiveWorkType: String(payload.customJudicialWorkType || payload.judicialWorkType || payload.briefType || payload.caseContext?.selectedDocumentType || '').trim() };
+  }
+  const partial = readTaskPartial('counter-brief', userId, `${expectedCaseFingerprint}_${jobId}`);
+  if (partial && !payload._resumePartialText) payload = { ...payload, _resumePartialText: partial };
+  if (typeof payload.facts === 'string' && payload.facts.trim()) saveDraftJobPayload(userId, expectedCaseFingerprint, jobId, payload);
+  return requestSavedJob('counter-brief', payload, onChunk, userId, jobId, undefined, undefined, undefined, { onStage });
 }
 
 
-export async function resumeSavedAiTask(type: 'deconstruct' | 'qualify', jobId: string, onChunk?: (text: string) => void, userId?: string): Promise<string> {
-  return requestSavedJob(type, {}, onChunk, userId, jobId);
+export async function resumeSavedAiTask(type: 'deconstruct' | 'reply' | 'qualify', jobId: string, onChunk?: (text: string) => void, userId?: string, onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void): Promise<string> {
+  const payload = readTaskPayload(type, userId) || {};
+  const partial = readTaskPartial(type, userId);
+  if (partial) payload._resumePartialText = partial;
+  return requestSavedJob(type, payload, onChunk, userId, jobId, undefined, undefined, undefined, { onStage });
 }
 
-export async function runSavedOcrTask(
-  base64Data: string,
-  mimeType: string,
-  fileName: string,
-  storageScope: string,
-  userId?: string,
-  requestedJobId?: string,
-  lifecycle?: SavedOcrTaskLifecycle,
-): Promise<{ text: string; jobId: string }> {
+export async function runSavedPdfOcrTask( file: File, storageScope: string, userId?: string, requestedJobId?: string, lifecycle?: SavedOcrTaskLifecycle, ): Promise<{ text: string; jobId: string }> {
+  const jobId = requestedJobId || makeJobId();
+  if (lifecycle?.signal?.aborted) throw Object.assign(new Error('تم إلغاء معالجة الملف.'), { name: 'AbortError' });
+  const sessionHeaders = getRequestHeaders();
+  const sessionToken = sessionHeaders.Authorization || sessionHeaders.authorization || '';
+  const pathname = `ocr/${jobId}/${file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-120)}`;
+  const blob = await upload(pathname, file, { access: 'private', handleUploadUrl: '/api/blob-upload', headers: sessionToken ? { Authorization: sessionToken } : {}, contentType: file.type || 'application/pdf', multipart: true, clientPayload: JSON.stringify({ fileName: file.name, fileSize: file.size }), abortSignal: lifecycle?.signal });
+  const text = await requestSavedJob(
+    'ocr',
+    { storagePath: String(blob.pathname), mimeType: file.type || 'application/pdf', fileName: file.name, recoveryScope: sanitizeStoragePart(storageScope) },
+    undefined,
+    userId,
+    undefined,
+    storageScope,
+    { fileName: file.name, mimeType: file.type || 'application/pdf' },
+    jobId,
+    lifecycle,
+  );
+  return { text, jobId };
+}
+
+export async function runSavedOcrTask( base64Data: string, mimeType: string, fileName: string, storageScope: string, userId?: string, requestedJobId?: string, lifecycle?: SavedOcrTaskLifecycle, extraPayload: Record<string, unknown> = {}, ): Promise<{ text: string; jobId: string }> {
   const jobId = requestedJobId || makeJobId();
   const text = await requestSavedJob(
     'ocr',
-    { base64Data, mimeType, fileName, recoveryScope: sanitizeStoragePart(storageScope) },
+    { base64Data, mimeType, fileName, recoveryScope: sanitizeStoragePart(storageScope), ...extraPayload },
     undefined,
     userId,
     undefined,
@@ -466,15 +646,7 @@ export async function runSavedOcrTask(
   return { text, jobId };
 }
 
-export async function runSavedOcrBatchTask(
-  images: Array<{ pageNumber: number; base64Data: string; mimeType: string }>,
-  pageTexts: Array<{ pageNumber: number; text: string }>,
-  fileName: string,
-  storageScope: string,
-  userId?: string,
-  requestedJobId?: string,
-  lifecycle?: SavedOcrTaskLifecycle,
-): Promise<{ text: string; jobId: string }> {
+export async function runSavedOcrBatchTask( images: Array<{ pageNumber: number; base64Data: string; mimeType: string }>, pageTexts: Array<{ pageNumber: number; text: string }>, fileName: string, storageScope: string, userId?: string, requestedJobId?: string, lifecycle?: SavedOcrTaskLifecycle, ): Promise<{ text: string; jobId: string }> {
   const jobId = requestedJobId || makeJobId();
   const text = await requestSavedJob(
     'ocr',
@@ -484,12 +656,7 @@ export async function runSavedOcrBatchTask(
   return { text, jobId };
 }
 
-export async function resumeSavedOcrTask(
-  jobId: string,
-  storageScope: string,
-  userId?: string,
-  lifecycle?: SavedOcrTaskLifecycle,
-): Promise<string> {
+export async function resumeSavedOcrTask( jobId: string, storageScope: string, userId?: string, lifecycle?: SavedOcrTaskLifecycle, ): Promise<string> {
   return requestSavedJob('ocr', {}, undefined, userId, jobId, storageScope, undefined, undefined, lifecycle);
 }
 
@@ -566,7 +733,7 @@ async function postWithSilentRetry( url: string, payload: any, maxRetries = 5, o
         return data;
       }
 
-      if (response.status === 429 || response.status >= 500) {
+      if (response.status === 425 || response.status === 429 || response.status >= 500) {
         if (attempt < maxRetries - 1) {
           await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
           continue;
@@ -611,38 +778,49 @@ async function callDirectGeminiApi(_prompt: string, _systemInstruction = EGYPTIA
   throw new Error('تعذر الاتصال بالخادم المركزي للذكاء الاصطناعي.');
 }
 
-export async function deconstructBrief( params: { opponentBriefText: string; courtType?: string; caseNature?: string; judicialWorkType?: string; ourPosition?: string; additionalFacts?: string; userId?: string; }, onChunk?: (text: string) => void ): Promise<string> {
+export async function deconstructBrief( params: { taskMode?: 'deconstruct' | 'reply'; opponentBriefText: string; courtType?: string; caseNature?: string; judicialWorkType?: string; sourceDocumentType?: string; mandatoryRequests?: string; ourPosition?: string; additionalFacts?: string; caseContext?: LegalCaseContext; referenceTemplate?: { title: string; content: string }; userId?: string; }, onChunk?: (text: string) => void, onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void ): Promise<string> {
   await throttleRequests();
-  const lawyerVaultContext = getLawyerStyleContext({
-    courtType: params.courtType,
-    judicialWorkType: params.judicialWorkType,
-    factsOrSubject: [params.caseNature, params.additionalFacts, params.opponentBriefText].filter(Boolean).join('\n'),
-  }, params.userId);
-
   const payload = {
+    taskMode: params.taskMode || 'deconstruct',
+    ...(params.taskMode === 'reply' ? { _routeTaskType: 'deconstruct' } : {}),
     opponentBriefText: params.opponentBriefText,
     courtType: params.courtType || '',
     caseNature: params.caseNature || '',
     judicialWorkType: params.judicialWorkType || '',
+    sourceDocumentType: params.sourceDocumentType || '',
+    mandatoryRequests: params.mandatoryRequests || '',
     ourPosition: params.ourPosition || '',
     additionalFacts: params.additionalFacts || '',
-    vaultContext: lawyerVaultContext,
+    caseContext: params.caseContext ? JSON.stringify(params.caseContext) : '',
+    // A template the lawyer picked outranks the automatic vault match.
+    vaultContext: params.referenceTemplate?.content.trim()
+      ? `[بصمة أسلوب المحامي — مرجع فعلي]\n[النموذج المرجعي المختار — ${params.referenceTemplate.title}]\n${params.referenceTemplate.content.slice(0, 38000)}\n\n[قواعد التطبيق]\nالنموذج للأسلوب والبناء فقط؛ لا تنقل منه وقائع أو أسماء أو طلبات، ولا يغيّر نوع المستند الذي يقرره التشخيص.`
+      : getLawyerStyleContext({
+      courtType: params.courtType,
+      judicialWorkType: params.judicialWorkType,
+      factsOrSubject: params.opponentBriefText,
+    }, params.userId),
   };
 
   try {
-    const result = await requestSavedJob('deconstruct', payload, onChunk, params.userId);
+    const jobType: SavedJobType = params.taskMode === 'reply' ? 'reply' : 'deconstruct';
+    const result = await requestSavedJob(jobType, payload, onChunk, params.userId, undefined, undefined, undefined, undefined, { onStage });
     return cleanDirectResponse(result);
   } catch (err: any) {
     throw new Error(err?.message || 'تعذر إتمام العملية عبر الخادم المركزي.');
   }
 }
 
-export async function draftCounterBrief(params: { courtType?: string; circuit?: string; briefType?: string; judicialWorkType?: string; customJudicialWorkType?: string; clientRole?: string; clientName?: string; opponentName?: string; caseNumber?: string; sessionDate?: string; facts: string; defenses?: string; requests?: string; customInstructions?: string; userId?: string; }, onChunk?: (text: string) => void ): Promise<string> {
+export async function draftCounterBrief(params: { courtType?: string; circuit?: string; briefType?: string; judicialWorkType?: string; customJudicialWorkType?: string; clientRole?: string; clientName?: string; opponentName?: string; caseNumber?: string; sessionDate?: string; facts: string; defenses?: string; requests?: string; customInstructions?: string; caseAnalysisContext?: string; executionMode?: 'deconstruction-transfer' | 'free'; executionReport?: string; sourceDocumentType?: string; mandatoryRequests?: string; caseContext?: LegalCaseContext; userId?: string; }, onChunk?: (text: string) => void, onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void ): Promise<string> {
   await throttleRequests();
   const effectiveWorkType =
     params.customJudicialWorkType?.trim()
       ? params.customJudicialWorkType.trim()
-      : params.judicialWorkType || params.briefType || '';
+      : params.judicialWorkType?.trim()
+        ? params.judicialWorkType.trim()
+        : params.briefType?.trim()
+          ? params.briefType.trim()
+          : String(params.caseContext?.selectedDocumentType || '').trim();
 
   const lawyerVaultContext = getLawyerStyleContext({
     courtType: params.courtType,
@@ -650,14 +828,26 @@ export async function draftCounterBrief(params: { courtType?: string; circuit?: 
     judicialWorkType: effectiveWorkType,
     factsOrSubject: params.facts,
   }, params.userId);
-
   try {
-    const { userId: _userId, ...requestParams } = params;
-    const result = await requestSavedJob('counter-brief', {
+    const { userId: _userId, caseAnalysisContext: _caseAnalysisContext, ...requestParams } = params;
+    const requestPayload = {
       ...requestParams,
+      _draftCaseFingerprint: getDraftCaseFingerprint(params),
+      caseContext: params.caseContext ? JSON.stringify(params.caseContext) : '',
       effectiveWorkType,
+      taskMode: 'drafting',
       vaultContext: lawyerVaultContext,
-    }, onChunk, params.userId);
+      caseAnalysisContext: '',
+    };
+    const existingPayloadLength = Object.entries(requestPayload).reduce(
+      (total, [key, value]) => total + (key !== 'caseAnalysisContext' && ['string', 'number', 'boolean'].includes(typeof value) ? String(value).length : 0),
+      0,
+    );
+    const contextBudget = Math.max(0, Math.min(150000, 1200000 - existingPayloadLength - 1024));
+    if (contextBudget && params.caseAnalysisContext?.trim()) {
+      requestPayload.caseAnalysisContext = params.caseAnalysisContext.trim().slice(0, contextBudget);
+    }
+    const result = await requestSavedJob('counter-brief', requestPayload, onChunk, params.userId, undefined, undefined, undefined, undefined, { onStage });
     return cleanDirectResponse(result);
   } catch (err: any) {
     throw new Error(err?.message || 'تعذر إتمام العملية عبر الخادم المركزي.');
@@ -680,20 +870,63 @@ export async function qualifyLegalCase( disputeDetails: string, clientGoals?: st
   }
 }
 
-export async function refineDraftText( draftText: string, enhancementType: 'moreDecisive' | 'addPrecedents' | 'addProceduralDefenses' | 'auditCheck', onChunk?: (text: string) => void, userId?: string ): Promise<string> {
+export async function refineDraftText( draftText: string, enhancementType: 'moreDecisive' | 'addPrecedents' | 'addProceduralDefenses' | 'auditCheck', onChunk?: (text: string) => void, userId?: string, caseContext?: string ): Promise<string> {
   await throttleRequests();
   const lawyerVaultContext = getLawyerStyleContext({
     factsOrSubject: draftText,
   }, userId);
 
   try {
-    const result = await requestSavedJob('refine', {
+    const requestPayload = {
       draftText,
       enhancementType,
       vaultContext: lawyerVaultContext,
-    }, onChunk, userId);
+      caseContext: '',
+    };
+    const existingPayloadLength = Object.entries(requestPayload).reduce(
+      (total, [key, value]) => total + (key !== 'caseContext' && ['string', 'number', 'boolean'].includes(typeof value) ? String(value).length : 0),
+      0,
+    );
+    const contextBudget = Math.max(0, Math.min(28000, 230000 - existingPayloadLength - 1024));
+    if (contextBudget && caseContext?.trim()) {
+      requestPayload.caseContext = caseContext.trim().slice(0, contextBudget);
+    }
+    const result = await requestSavedJob('refine', requestPayload, onChunk, userId);
     return cleanDirectResponse(result);
   } catch (err: any) {
     throw new Error(err?.message || 'تعذر إتمام العملية عبر الخادم المركزي.');
   }
+}
+
+
+export async function editLegalDocumentWithGemini(params: SmartDocumentEditorRequest, onChunk?: (text: string) => void): Promise<string> {
+  await throttleRequests();
+  const result = await requestSavedJob('refine', {
+    draftText: params.documentText || 'لا يوجد مستند مفتوح؛ أنشئ مستنداً جديداً بالاستناد إلى المستند المرجعي المرفق وفق أمر المحامي.',
+    operationMode: 'editor',
+    editorCommand: params.command,
+    selectedText: params.selectedText || '',
+    referenceText: params.referenceText || '',
+  }, onChunk, params.userId);
+  return cleanDirectResponse(result);
+}
+
+export interface LegalFactsAuditResult {
+  checked: number;
+  found: number;
+  missing: Array<{ source: string; kind: 'date' | 'amount' | 'identifier' | 'party'; value: string }>;
+  coveragePercent: number;
+  notice: string;
+}
+
+export async function auditLegalFactsCompleteness( sources: Array<{ label: string; text: string }>, generatedText: string, ): Promise<LegalFactsAuditResult> {
+  const response = await fetch('/api/legal/facts-audit', {
+    method: 'POST',
+    headers: getRequestHeaders(),
+    body: JSON.stringify({ sources, generatedText }),
+    cache: 'no-store',
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data?.error || 'تعذرت مراجعة اكتمال الوقائع.');
+  return data as LegalFactsAuditResult;
 }
