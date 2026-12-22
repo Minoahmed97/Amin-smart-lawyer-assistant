@@ -651,6 +651,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
                 userId={userId}
                 taskMode={aiWorkMode === 'reply' ? 'reply' : 'deconstruct'}
                 caseContext={draftingData.caseContext}
+                caseSelectionRevision={caseSelectionRevision}
                 onSwitchTab={handleTabChange}
                 onTransferToDrafting={handleTransferFromDeconstruct}
                 onSaveCaseResult={saveCaseResult}
