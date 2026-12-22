@@ -813,8 +813,37 @@ async function callDirectGeminiApi(_prompt: string, _systemInstruction = EGYPTIA
   throw new Error('تعذر الاتصال بالخادم المركزي للذكاء الاصطناعي.');
 }
 
+function buildEgyptianJurisdictionGuard(values: Array<string | undefined>): string {
+  const text = values.filter(Boolean).join(' ').replace(/[\\u064B-\\u065F\\u0670]/g, '').toLowerCase();
+  const isSignatureValidity = /صحه\\s*توقيع|صحة\\s*توقيع|دعوى\\s*صحه\\s*التوقيع|دعوى\\s*صحة\\s*التوقيع/.test(text);
+  const isCivilAppeal = /استئناف/.test(text) && /(مدني|مدنيه|صحه\\s*توقيع|صحة\\s*توقيع|عقد)/.test(text);
+  const isContractOrCivil = /عقد|مدني|مدنيه|مدنية|مطالبه|تعويض|فسخ/.test(text);
+  if (isSignatureValidity || isCivilAppeal) {
+    return `[قيد الاختصاص القضائي المصري — ملزم وغير قابل للتجاوز]
+نوع المنازعة: مدنية متعلقة بصحة التوقيع على عقد.
+جهة القضاء: القضاء العادي، والمحكمة الجزئية المدنية المختصة بحسب الاختصاص المحلي والنوعي.
+إذا كان المطلوب استئنافاً، فهو استئناف مدني تابع لدعوى صحة التوقيع أمام جهة الاستئناف المدنية المختصة.
+يحظر تماماً وصف النزاع بأنه إداري أو إحالة الاختصاص إلى مجلس الدولة أو محكمة القضاء الإداري أو المحكمة الإدارية العليا.
+لا تذكر مجلس الدولة أو أي جهة إدارية إلا إذا ورد في مستندات القضية الحالية نص صريح يثبت اتصال النزاع بها.
+لا تستنتج وقائع أو طلبات أو درجات تقاضٍ غير ثابتة بالمستندات؛ وإذا لم تتوافر بيانات تحديد المحكمة، اكتب "المحكمة الجزئية المختصة" دون اختراع اسم محكمة أو دائرة.`;
+  }
+  if (isContractOrCivil) {
+    return `[قيد الاختصاص القضائي المصري]
+المستند والوقائع الحالية تشير إلى علاقة تعاقدية/مدنية؛ الأصل عدم تحويلها إلى منازعة إدارية.
+لا تذكر مجلس الدولة أو محكمة القضاء الإداري أو أي جهة إدارية ما لم يثبت ذلك صراحةً من مستندات القضية الحالية.
+حدّد المحكمة المختصة وفق نوع الطلب والاختصاص الثابت، ولا تخترع جهة أو درجة تقاضٍ.`;
+  }
+  return '';
+}
+
 export async function deconstructBrief( params: { taskMode?: 'deconstruct' | 'reply'; opponentBriefText: string; courtType?: string; caseNature?: string; judicialWorkType?: string; sourceDocumentType?: string; mandatoryRequests?: string; ourPosition?: string; additionalFacts?: string; caseContext?: LegalCaseContext; userId?: string; }, onChunk?: (text: string) => void, onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void ): Promise<string> {
   await throttleRequests();
+  const jurisdictionGuard = buildEgyptianJurisdictionGuard([
+    params.courtType, params.caseNature, params.judicialWorkType,
+    params.sourceDocumentType, params.mandatoryRequests, params.opponentBriefText,
+    params.caseContext?.court, params.caseContext?.caseNature,
+    params.caseContext?.selectedDocumentType, params.caseContext?.requests,
+  ]);
   const payload = {
     taskMode: params.taskMode || 'deconstruct',
     ...(params.taskMode === 'reply' ? { _routeTaskType: 'deconstruct' } : {}),
@@ -827,11 +856,14 @@ export async function deconstructBrief( params: { taskMode?: 'deconstruct' | 're
     ourPosition: params.ourPosition || '',
     additionalFacts: params.additionalFacts || '',
     caseContext: params.caseContext ? JSON.stringify(params.caseContext) : '',
-    vaultContext: getLawyerStyleContext({
-      courtType: params.courtType,
-      judicialWorkType: params.judicialWorkType,
-      factsOrSubject: params.opponentBriefText,
-    }, params.userId),
+    vaultContext: [
+      jurisdictionGuard,
+      getLawyerStyleContext({
+        courtType: params.courtType,
+        judicialWorkType: params.judicialWorkType,
+        factsOrSubject: params.opponentBriefText,
+      }, params.userId),
+    ].filter(Boolean).join('\\n\\n'),
   };
 
   try {
@@ -854,12 +886,21 @@ export async function draftCounterBrief(params: { courtType?: string; circuit?: 
           ? params.briefType.trim()
           : String(params.caseContext?.selectedDocumentType || '').trim();
 
-  const lawyerVaultContext = getLawyerStyleContext({
-    courtType: params.courtType,
-    briefType: params.briefType,
-    judicialWorkType: effectiveWorkType,
-    factsOrSubject: params.facts,
-  }, params.userId, { modelId: params.vaultReferenceModelId, mode: params.vaultReferenceMode || 'full' });
+  const jurisdictionGuard = buildEgyptianJurisdictionGuard([
+    params.courtType, effectiveWorkType, params.briefType, params.sourceDocumentType,
+    params.facts, params.caseAnalysisContext, params.caseContext?.court,
+    params.caseContext?.caseNature, params.caseContext?.selectedDocumentType,
+    params.caseContext?.requests,
+  ]);
+  const lawyerVaultContext = [
+    jurisdictionGuard,
+    getLawyerStyleContext({
+      courtType: params.courtType,
+      briefType: params.briefType,
+      judicialWorkType: effectiveWorkType,
+      factsOrSubject: params.facts,
+    }, params.userId, { modelId: params.vaultReferenceModelId, mode: params.vaultReferenceMode || 'full' }),
+  ].filter(Boolean).join('\\n\\n');
   try {
     const { userId: _userId, caseAnalysisContext: _caseAnalysisContext, vaultReferenceModelId: _vaultReferenceModelId, vaultReferenceMode: _vaultReferenceMode, ...requestParams } = params;
     const requestPayload = {
