@@ -699,11 +699,19 @@ async function promoteTemplateSidebarToRepeatingHeader(zip: JSZip): Promise<void
   // paragraph child (usually that run), not only drawings that happen to be
   // direct paragraph children; otherwise the sidebar remains in the body flow
   // and is pushed to the last page as the generated text grows.
+  // The office letterhead and the sidebar may share one paragraph after
+  // first-page positioning. Move only the drawing whose textbox contains the
+  // sidebar fields; never move the office identity/logo with it.
   const shapeNodes = Array.from(sidebarParagraph.children).filter((node) => {
     const element = node as Element;
-    return ['drawing', 'pict'].includes(element.localName) ||
+    const hasDrawing = ['drawing', 'pict'].includes(element.localName) ||
       element.getElementsByTagNameNS(ns, 'drawing').length > 0 ||
       element.getElementsByTagNameNS(ns, 'pict').length > 0;
+    if (!hasDrawing) return false;
+    const text = Array.from(element.getElementsByTagNameNS(ns, 'txbxContent'))
+      .map((box) => Array.from(box.getElementsByTagNameNS(ns, 't')).map((item) => item.textContent || '').join(' '))
+      .join(' ');
+    return /الموضوع/.test(text) && /(وكيل|المحام)/.test(text);
   }) as Element[];
   if (!shapeNodes.length) return;
 
@@ -773,8 +781,22 @@ async function promoteTemplateSidebarToRepeatingHeader(zip: JSZip): Promise<void
   spacing.setAttributeNS(ns, 'w:after', '0');
   pPr.appendChild(spacing);
   paragraph.appendChild(pPr);
+  const drawingNs = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
   shapeNodes.forEach((shapeNode) => {
-    paragraph.appendChild(headerDoc.importNode(shapeNode, true));
+    const clonedShape = headerDoc.importNode(shapeNode, true) as Element;
+    Array.from(clonedShape.getElementsByTagNameNS(drawingNs, 'anchor')).forEach((anchor) => {
+      const horizontal = Array.from(anchor.children).find((child) => child.localName === 'positionH');
+      const vertical = Array.from(anchor.children).find((child) => child.localName === 'positionV');
+      if (horizontal) horizontal.setAttribute('relativeFrom', 'page');
+      if (vertical) vertical.setAttribute('relativeFrom', 'page');
+      Array.from(anchor.children).filter((child) => child.localName.startsWith('wrap')).forEach((wrap) => wrap.remove());
+      const square = headerDoc.createElementNS(drawingNs, 'wp:wrapSquare');
+      square.setAttribute('wrapText', 'bothSides');
+      const extent = Array.from(anchor.children).find((child) => child.localName === 'extent');
+      anchor.insertBefore(square, extent || null);
+      anchor.setAttribute('layoutInCell', '1');
+    });
+    paragraph.appendChild(clonedShape);
     shapeNode.remove();
   });
   header.appendChild(paragraph);
@@ -791,9 +813,10 @@ async function makeTemplateDocxBlob(content: string, templateBlob: Blob, templat
   // Template mode intentionally preserves the DOCX's own section/page margins.
   const updatedXml = replaceDocxBodyXml(new XMLSerializer().serializeToString(xmlDoc), content, templateId, options);
   zip.file('word/document.xml', updatedXml);
-  // Keep the original sidebar anchored on page one; do not move it to the
-  // repeating header, which shifts it after the generated body and leaves
-  // phantom side margins on subsequent pages.
+  // Repeat only the floating sidebar in the page header. Its page-relative
+  // anchor and square wrapping keep it beside the body on every page without
+  // moving the office letterhead or letting the drawing follow the final paragraph.
+  await promoteTemplateSidebarToRepeatingHeader(zip);
   return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
 }
 function xmlEscape(value: string): string {
