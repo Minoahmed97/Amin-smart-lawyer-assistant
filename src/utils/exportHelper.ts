@@ -314,7 +314,16 @@ function replaceDocxBodyXml(documentXml: string, content: string, templateId: st
   if (!body) throw new Error('لم يتم العثور على متن المستند داخل قالب وورد.');
   const direct = Array.from(body.children) as Element[];
   const sectPr = direct.find((element) => element.localName === 'sectPr') || null;
-  const getText = (element: Element) => Array.from(element.getElementsByTagNameNS(ns, 't')).map((node) => node.textContent || '').join('').trim();
+  const getText = (element: Element) => Array.from(element.getElementsByTagNameNS(ns, 't'))
+    .filter((textNode) => {
+      let owner: Element | null = textNode.parentElement;
+      while (owner && owner !== element) {
+        if (owner.localName === 'txbxContent') return false;
+        owner = owner.parentElement;
+      }
+      return true;
+    })
+    .map((node) => node.textContent || '').join('').trim();
   const isInsideTextBox = (paragraph: Element): boolean => {
     let ancestor = paragraph.parentElement;
     while (ancestor && ancestor !== body) {
@@ -377,20 +386,42 @@ function replaceDocxBodyXml(documentXml: string, content: string, templateId: st
   const endIndex = siblings.indexOf(endAnchor);
   if (startIndex < 0 || endIndex <= startIndex) throw new Error('موضع نهاية المتن غير صالح في القالب.');
   const bodyRange = siblings.slice(startIndex, endIndex + 1);
-  const protectedLayoutInsideBody = bodyRange.some((node) => {
-    if (node.nodeType !== Node.ELEMENT_NODE) return false;
-    const element = node as Element;
-    return element.localName === 'tbl' ||
-      element.getElementsByTagNameNS(ns, 'drawing').length > 0 ||
-      element.getElementsByTagNameNS(ns, 'pict').length > 0 ||
-      element.getElementsByTagNameNS(ns, 'txbxContent').length > 0;
-  });
-  if (protectedLayoutInsideBody) throw new Error('تم إيقاف التصدير لحماية إطار أو مربع نص أو هامش جانبي داخل القالب. أعد اختيار القالب حتى يُحدد نطاق المتن وحده.');
-  // Remove only the verified body range, including its markers and hidden style
-  // donors. All nodes outside it (letterhead, sidebars, page borders, headers,
-  // footers and section settings) remain untouched.
+  const clearOrdinaryTextBesideFloatingLayout = (element: Element) => {
+    Array.from(element.getElementsByTagNameNS(ns, 't')).forEach((textNode) => {
+      let owner: Element | null = textNode.parentElement;
+      let insideFloatingShape = false;
+      while (owner && owner !== element) {
+        if (['drawing', 'pict', 'txbxContent'].includes(owner.localName)) {
+          insideFloatingShape = true;
+          break;
+        }
+        owner = owner.parentElement;
+      }
+      if (!insideFloatingShape) textNode.textContent = '';
+    });
+  };
+  // Remove every old body node in the verified range. If a paragraph also
+  // carries a floating Word shape, retain that shape and its textbox content,
+  // but clear the paragraph's ordinary sample text. This prevents the original
+  // pleading from reappearing after the replacement while preserving the
+  // template's sidebar, office panel and page furniture.
   bodyRange.forEach((node) => {
-    if (node.parentNode === parentNode) parentNode.removeChild(node);
+    if (node.parentNode !== parentNode) return;
+    if (node === startMarker || node === endAnchor) {
+      parentNode.removeChild(node);
+      return;
+    }
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      const element = node as Element;
+      const hasFloatingLayout = element.getElementsByTagNameNS(ns, 'drawing').length > 0 ||
+        element.getElementsByTagNameNS(ns, 'pict').length > 0 ||
+        element.getElementsByTagNameNS(ns, 'txbxContent').length > 0;
+      if (hasFloatingLayout) {
+        clearOrdinaryTextBesideFloatingLayout(element);
+        return;
+      }
+    }
+    parentNode.removeChild(node);
   });
   // Clean up any style donors that were placed outside the body range.
   localParagraphs.filter((paragraph) => /^\[\[AMIN_STYLE_[A-Z_]+\]\]$/.test(getText(paragraph))).forEach((paragraph) => {
@@ -617,19 +648,18 @@ async function prepareDocxTemplateBlob(templateBlob: Blob): Promise<Blob> {
   });
 
   const endMarker = cloneTemplateMarker(anchor, '[[AMIN_BODY_END]]', xmlDoc, ns);
-  // Stop before floating Word drawings/text boxes and trailing layout objects.
-  // In real judicial templates these objects hold the office letterhead and the
-  // side annotation column; deleting them would destroy the template design.
-  const trailingLayoutNode = Array.from(anchorParent.childNodes).slice(anchorIndex + 1).find((node) => {
-    if (node.nodeType !== Node.ELEMENT_NODE) return false;
-    const element = node as Element;
-    return element.localName === 'tbl' ||
-      element.getElementsByTagNameNS(ns, 'drawing').length > 0 ||
-      element.getElementsByTagNameNS(ns, 'pict').length > 0 ||
-      element.getElementsByTagNameNS(ns, 'txbxContent').length > 0;
-  });
+  // The body may continue after a floating sidebar or a drawing embedded in
+  // a paragraph. Place the end marker after the final ordinary body paragraph,
+  // not before the first floating object; otherwise all later sample paragraphs
+  // survive the replacement and are appended after the newly generated text.
+  const bodyParagraphs = Array.from(anchorParent.children).filter((node) =>
+    (node as Element).localName === 'p' &&
+    getText(node as Element) &&
+    !headerPattern.test(getText(node as Element))
+  ) as Element[];
+  const lastBodyParagraph = bodyParagraphs[bodyParagraphs.length - 1];
   const sectionProperties = Array.from(anchorParent.children).find((node) => (node as Element).localName === 'sectPr') as Element | undefined;
-  if (trailingLayoutNode) anchorParent.insertBefore(endMarker, trailingLayoutNode);
+  if (lastBodyParagraph?.nextSibling) anchorParent.insertBefore(endMarker, lastBodyParagraph.nextSibling);
   else if (sectionProperties) anchorParent.insertBefore(endMarker, sectionProperties);
   else anchorParent.appendChild(endMarker);
   zip.file('word/document.xml', new XMLSerializer().serializeToString(xmlDoc));
