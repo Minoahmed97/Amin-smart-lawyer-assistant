@@ -37,7 +37,7 @@ export function applyTemplateChanges(template: string, changes: TemplateChange[]
     }
     const seen = new Set<string>();
     for (const replacement of raw.replacements) {
-      if (!replacement || typeof replacement.old !== 'string' || typeof replacement.value !== 'string') fail('رفضت تعديلات النموذج: استبدال غير صالح.');
+      if (!replacement || Object.keys(replacement as any).some((key) => !['old', 'value'].includes(key)) || typeof replacement.old !== 'string' || typeof replacement.value !== 'string') fail('رفضت تعديلات النموذج: استبدال غير صالح.');
       const oldValue = replacement.old;
       const newValue = replacement.value;
       if (oldValue.trim().length < 2 || oldValue.length > 100 || oldValue.includes('\n') ||
