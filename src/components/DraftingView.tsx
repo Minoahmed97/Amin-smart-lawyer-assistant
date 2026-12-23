@@ -582,7 +582,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     setPendingVaultReference(next);
   };
 
-  const startDraftGeneration = async (referenceModelId: string, referenceMode: 'full' | 'style-only') => {
+  const startDraftGeneration = async (referenceModelId: string) => {
 
     draftRestoreRef.current += 1;
     resultCaseIdRef.current = formData.caseContext?.caseId || null;
@@ -1207,20 +1207,17 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
             <div className="rounded-xl border border-amber-400/60 bg-slate-950 p-4 space-y-3" role="dialog" aria-modal="true" aria-labelledby="vault-reference-review-title">
               <div className="flex items-center justify-between gap-2">
                 <h4 id="vault-reference-review-title" className="text-sm font-bold text-amber-200">مراجعة النموذج المرجعي قبل الصياغة</h4>
-                <span className="text-[10px] rounded-full border border-amber-500/40 px-2 py-1 text-amber-200">{pendingVaultReference.exactTypeMatch ? 'مطابقة نوع المستند' : 'مرجع أسلوبي قريب'}</span>
+                <span className="text-[10px] rounded-full border border-amber-500/40 px-2 py-1 text-amber-200">{pendingVaultReference.exactTypeMatch ? 'مطابقة نوع المستند' : 'أقرب نموذج متاح — يُستخدم كاملاً'}</span>
               </div>
               <div className="rounded-lg border border-slate-700 bg-slate-900 p-3 space-y-1 text-xs text-slate-200">
                 <p><strong className="text-white">اسم النموذج:</strong> {pendingVaultReference.model.title}</p>
                 <p><strong className="text-white">نوعه بالخزينة:</strong> {pendingVaultReference.model.judicialWorkType || pendingVaultReference.model.category || 'غير محدد'}</p>
                 <p><strong className="text-white">سبب الاختيار:</strong> {pendingVaultReference.exactTypeMatch ? 'مطابق لنوع العمل المطلوب، مع مراعاة المحكمة والفرع القانوني.' : 'أقرب نموذج متاح بحسب نوع العمل والفرع القضائي وموضوع المهمة؛ لا توجد مطابقة حرفية.'}</p>
-                <p><strong className="text-white">الغرض المقترح:</strong> {pendingVaultReference.exactTypeMatch ? 'البناء والأسلوب معاً، دون نقل بيانات القضية المرجعية.' : 'استخلاص الأسلوب فقط، دون استعارة الهيكل أو العناوين.'}</p>
+                <p><strong className="text-white">الغرض المقترح:</strong> {pendingVaultReference.exactTypeMatch ? 'البناء والأسلوب وتسلسل الفقرات معاً، دون نقل بيانات القضية المرجعية.' : 'استخدام النموذج كاملاً كمرجع للبناء والأسلوب، مع تكييفه مع نوع المستند الحالي.'}</p>
               </div>
               <p className="text-[11px] leading-relaxed text-slate-400">لن تبدأ الصياغة قبل اختيارك. تظل وقائع القضية الحالية وطلباتها ونوع المستند هي المرجع الحاكم، ولا تُنقل بيانات النموذج المرجعي.</p>
               <div className="flex flex-wrap gap-2">
-                {pendingVaultReference.exactTypeMatch && (
-                  <button type="button" onClick={() => { const id = pendingVaultReference.model.id; setPendingVaultReference(null); void startDraftGeneration(id, 'full'); }} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-600">موافقة واستخدام البناء والأسلوب</button>
-                )}
-                <button type="button" onClick={() => { const id = pendingVaultReference.model.id; setPendingVaultReference(null); void startDraftGeneration(id, 'style-only'); }} className="rounded-lg bg-sky-700 px-3 py-2 text-xs font-bold text-white hover:bg-sky-600">استخدام الأسلوب فقط</button>
+                <button type="button" onClick={() => { const id = pendingVaultReference.model.id; setPendingVaultReference(null); void startDraftGeneration(id); }} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-600">موافقة واستخدام النموذج كاملاً</button>
                 <button type="button" onClick={rejectPendingVaultReference} className="rounded-lg border border-rose-500/50 bg-rose-950/40 px-3 py-2 text-xs font-bold text-rose-200 hover:bg-rose-900/50">رفض والبحث عن نموذج آخر</button>
                 <button type="button" onClick={() => setPendingVaultReference(null)} className="rounded-lg border border-slate-600 px-3 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800">إلغاء</button>
               </div>
