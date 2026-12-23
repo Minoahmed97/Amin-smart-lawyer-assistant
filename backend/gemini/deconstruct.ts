@@ -188,6 +188,130 @@ ${vaultContext}
 استخدم أسلوباً قانونياً مهنياً واضحاً، ولا تدّعِ محاكاة نموذج غير متاح.`;
     const verifiedFinalPrompt = `${finalPrompt}\n\n${sourceVerificationGate}\n\n${vaultEnforcementInstruction}`;
 
+    // Durable sequential deconstruction pipeline: one bounded Gemini request per
+    // queue invocation, with each checkpoint returned to the Neon-backed worker.
+    if (!isDrafting && taskMode !== 'reply' && String(body?._jobId || '').trim()) {
+      let pipelineState: any = { stage: 'extract', chunkIndex: 0, extractions: [] };
+      try {
+        const rawState = body?._deconstructPipelineState;
+        if (typeof rawState === 'string' && rawState.trim()) {
+          const parsed = JSON.parse(rawState);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) pipelineState = parsed;
+        }
+      } catch {
+        return res.status(400).json({ error: 'تعذر استعادة نقطة استكمال التفنيد المحفوظة.' });
+      }
+      const sourceText = String(opponentBriefText || '');
+      const chunkSize = 12000;
+      const chunks: string[] = [];
+      for (let offset = 0; offset < sourceText.length; offset += chunkSize) {
+        let end = Math.min(sourceText.length, offset + chunkSize);
+        if (end < sourceText.length) {
+          const boundary = sourceText.lastIndexOf('\n', end);
+          if (boundary > offset + Math.floor(chunkSize * 0.65)) end = boundary;
+        }
+        chunks.push(sourceText.slice(offset, end));
+        offset = end - chunkSize;
+      }
+      if (!Array.isArray(pipelineState.extractions)) pipelineState.extractions = [];
+      const emitCheckpoint = (nextState: any) => {
+        res.write(JSON.stringify({
+          type: 'yield',
+          payload: { _deconstructPipelineState: JSON.stringify(nextState) },
+        }) + '\n');
+        res.end();
+      };
+      const writeStageOutput = (text: string) => {
+        if (text) res.write(JSON.stringify({ type: 'chunk', text }) + '\n');
+      };
+      const generationOptions = {
+        deadlineAt,
+        excludedModels,
+        onConnection: typeof body?._onGeminiConnection === 'function' ? body._onGeminiConnection : undefined,
+      };
+
+      if (pipelineState.stage === 'extract') {
+        const index = Math.max(0, Number(pipelineState.chunkIndex || 0));
+        if (index >= chunks.length) {
+          pipelineState.stage = 'analyze';
+          emitCheckpoint(pipelineState);
+          return;
+        }
+        const extractionPrompt = `[مرحلة استخراج وقائع وادعاءات التفنيد — الجزء ${index + 1} من ${chunks.length}]
+اقرأ هذا الجزء وحده قراءة دقيقة، واستخرج في صياغة منظمة ومكثفة:
+1) الادعاءات والطلبات المنسوبة لكل طرف.
+2) الوقائع والأسماء والتواريخ والأرقام كما وردت حرفياً.
+3) المستندات المشار إليها وما يثبته النص فعلاً وما لا يثبته.
+4) التناقضات الظاهرة داخل هذا الجزء.
+5) نقاط تحتاج إلى تحقق ولا يجوز الجزم بها.
+لا تصدر رأياً نهائياً ولا تضف وقائع من خارج النص. احتفظ بإشارات الصفحات أو العناوين إن ظهرت. لا تتجاوز 2200 حرف في الناتج، ولا تكرر التعليمات.
+[بيانات الجزء]${chunks[index]}`;
+        let output = '';
+        await generateDeepLegalResponse(extractionPrompt, (part: string) => { output += part; }, generationOptions);
+        if (!output.trim()) throw new Error('لم تنتج مرحلة استخراج المستندات نتيجة صالحة.');
+        pipelineState.extractions[index] = output.trim().slice(0, 10000);
+        pipelineState.chunkIndex = index + 1;
+        if (pipelineState.chunkIndex < chunks.length) {
+          emitCheckpoint(pipelineState);
+          return;
+        }
+        pipelineState.stage = 'analyze';
+        emitCheckpoint(pipelineState);
+        return;
+      }
+
+      if (pipelineState.stage === 'analyze') {
+        const extracted = pipelineState.extractions.map((value: string, index: number) => `[ملخص الجزء ${index + 1}]\n${String(value || '')}`).join('\n\n');
+        const analysisPrompt = `[مرحلة التحليل القانوني المقارن — بعد اكتمال استخراج جميع أجزاء المستند]
+حلل الادعاءات والوقائع المستخرجة، واربطها بملف القضية والوقائع الإضافية ودفوع وطلبات المحامي. افصل بين الثابت والادعاء والاستنتاج وما يحتاج تحققاً. لا تخترع مادة أو حكماً أو واقعة. لكل ادعاء جوهري: اذكر ما يسنده، وحدود دلالته، وأوجه التناقض أو القصور، والرد القانوني المحتمل. حدد نقاط القوة والضعف والمعلومات الناقصة، وصنف جهة القضاء ونوع المستند الأصلي والعمل القضائي المقابل. أخرج مذكرة تحليل منظمة ومتكاملة ومكثفة، دون كتابة مستند قضائي نهائي.
+[نتائج استخراج أجزاء المستند]
+${extracted.slice(0, 42000)}
+[سياق القضية الإضافي]
+${String(additionalFacts || '').slice(0, 5000)}
+${String(defenses || '').slice(0, 3500)}
+${String(requests || '').slice(0, 3500)}
+${String(caseAnalysisContext || '').slice(0, 5000)}
+[بيانات القضية]
+المحكمة: ${String(courtType || '')} | طبيعة الدعوى: ${String(caseNature || '')} | موقفنا: ${String(ourPosition || '')} | الخصم: ${String(opponentName || '')} | رقم الدعوى: ${String(caseNumber || '')}
+[ملف القضية المنظم — مقتطف محدود]
+${caseContextText.slice(0, 12000)}
+[تعليمات المحامي]
+${String(customInstructions || '').slice(0, 3000)}
+${workTypeInstruction}
+${judicialSystemClassificationInstruction}`;
+        let output = '';
+        await generateDeepLegalResponse(analysisPrompt, (part: string) => { output += part; }, generationOptions);
+        if (!output.trim()) throw new Error('لم تنتج مرحلة التحليل القانوني نتيجة صالحة.');
+        pipelineState.analysis = output.trim().slice(0, 36000);
+        pipelineState.stage = 'compose';
+        emitCheckpoint(pipelineState);
+        return;
+      }
+
+      if (pipelineState.stage === 'compose') {
+        const selectedReference = String(vaultContext || '').slice(0, 12000);
+        const finalSequentialPrompt = `[المرحلة النهائية — إعداد تقرير التفنيد القانوني]
+أعد تقرير التفنيد النهائي الكامل بناءً على التحليل المرحلي أدناه. حافظ على الوقائع الجوهرية، ولا تكرر أو تتعارض مع النتائج. ابدأ بخلاصة الرأي القانوني ثم نوع العمل القضائي المقابل المقترح، ثم التحليل والدفوع والاستراتيجية والنواقص. لا تكتب متن المستند القضائي النهائي في مرحلة التفنيد. أخرج التوصية داخل [[AMIN_STRATEGY]] ثم التقرير داخل [[AMIN_DOCUMENT]]، وأدرج حقول النقل المنظمة المطلوبة حرفياً. لا تعرض التفكير الداخلي.
+[التحليل المرحلي المحفوظ]
+${String(pipelineState.analysis || '').slice(0, 36000)}
+[مرجع أسلوب المحامي الفعلي — أسلوب وبنية فقط، لا تنقل وقائع أو أسماء أو تواريخ أو أرقام أو طلبات]
+${selectedReference}
+[سياق التكليف]
+${String(customInstructions || '').slice(0, 3000)}
+${workTypeInstruction}
+${transferOutputInstruction}
+${decisionBindingInstruction}
+${sourceVerificationGate}
+${vaultEnforcementInstruction}`;
+        let output = '';
+        await generateDeepLegalResponse(finalSequentialPrompt, (part: string) => { output += part; writeStageOutput(part); }, generationOptions);
+        if (!output.trim()) throw new Error('لم تنتج المرحلة النهائية تقرير تفنيد صالحاً.');
+        res.write(JSON.stringify({ type: 'done' }) + '\n');
+        return res.end();
+      }
+      return res.status(409).json({ error: 'مرحلة التفنيد المحفوظة غير معروفة؛ لم تتم إعادة تشغيل مرحلة سابقة.' });
+    }
+
     if (body?.stream === true) {
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
