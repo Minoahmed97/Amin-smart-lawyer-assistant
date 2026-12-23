@@ -289,6 +289,26 @@ ${judicialSystemClassificationInstruction}`;
         await generateDeepLegalResponse(analysisPrompt, (part: string) => { output += part; }, generationOptions);
         if (!output.trim()) throw new Error('لم تنتج مرحلة التحليل القانوني نتيجة صالحة.');
         pipelineState.analysis = output.trim().slice(0, 36000);
+        pipelineState.stage = 'strategy';
+        emitCheckpoint(pipelineState);
+        return;
+      }
+
+      if (pipelineState.stage === 'strategy') {
+        const strategyPrompt = `[مرحلة بناء الاستراتيجية القانونية — بعد اكتمال التحليل المقارن]
+حوّل التحليل إلى خطة عمل عملية للمحامي، دون إعادة سرد المستندات. حدد: الإجراء الأنسب وهدفه، ترتيب أقوى الدفوع والردود بحسب الأثر، المستندات التي يجب طلبها أو مراجعتها، المخاطر ونقاط الضعف لدى الطرفين، وما يجب استبعاده لعدم كفاية الدليل. ميّز بين الطلبات الإلزامية التي حددها المحامي وأي مقترحات تحتاج اعتماده. لا تكتب متن مستند قضائي. لا تضف واقعة أو نصاً قانونياً غير وارد أو متحقق.
+[التحليل المرحلي]
+${String(pipelineState.analysis || '').slice(0, 30000)}
+[توجيهات المحامي]
+${String(customInstructions || '').slice(0, 3000)}
+[نوع العمل المحدد]
+${workTypeInstruction}
+[ملف القرار الاستراتيجي]
+${String(legalStrategy.context || '').slice(0, 8000)}`;
+        let output = '';
+        await generateDeepLegalResponse(strategyPrompt, (part: string) => { output += part; }, generationOptions);
+        if (!output.trim()) throw new Error('لم تنتج مرحلة بناء الاستراتيجية القانونية نتيجة صالحة.');
+        pipelineState.strategy = output.trim().slice(0, 18000);
         pipelineState.stage = 'compose';
         emitCheckpoint(pipelineState);
         return;
@@ -300,6 +320,8 @@ ${judicialSystemClassificationInstruction}`;
 أعد تقرير التفنيد النهائي الكامل بناءً على التحليل المرحلي أدناه. حافظ على الوقائع الجوهرية، ولا تكرر أو تتعارض مع النتائج. ابدأ بخلاصة الرأي القانوني ثم نوع العمل القضائي المقابل المقترح، ثم التحليل والدفوع والاستراتيجية والنواقص. لا تكتب متن المستند القضائي النهائي في مرحلة التفنيد. أخرج التوصية داخل [[AMIN_STRATEGY]] ثم التقرير داخل [[AMIN_DOCUMENT]]، وأدرج حقول النقل المنظمة المطلوبة حرفياً. لا تعرض التفكير الداخلي.
 [التحليل المرحلي المحفوظ]
 ${String(pipelineState.analysis || '').slice(0, 36000)}
+[الاستراتيجية القانونية المرحلية المحفوظة]
+${String(pipelineState.strategy || '').slice(0, 18000)}
 [مرجع أسلوب المحامي الفعلي — أسلوب وبنية فقط، لا تنقل وقائع أو أسماء أو تواريخ أو أرقام أو طلبات]
 ${selectedReference}
 [سياق التكليف]
