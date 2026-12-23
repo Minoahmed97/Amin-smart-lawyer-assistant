@@ -851,6 +851,9 @@ async function requeueDraftingStage(jobId: string, userId: string, partialText: 
 }
 
 async function requeueDeconstructionStage(jobId: string, userId: string, payload: Record<string, string>, checkpoint: Record<string, unknown>): Promise<void> {
+  if (typeof checkpoint._deconstructPipelineState !== 'string' || !checkpoint._deconstructPipelineState.trim()) {
+    throw new Error('لم تصل نقطة استكمال صالحة من مرحلة التفنيد؛ أوقفت إعادة الجدولة منعاً لتكرار المرحلة نفسها.');
+  }
   const nextPayload: Record<string, string> = { ...payload };
   for (const [key, value] of Object.entries(checkpoint)) {
     if (typeof value === 'string') nextPayload[key] = value;
