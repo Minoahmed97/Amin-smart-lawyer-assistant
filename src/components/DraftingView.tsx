@@ -153,7 +153,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
   const [isLiveEditing, setIsLiveEditing] = useState<boolean>(false);
   const [vaultModelsCount, setVaultModelsCount] = useState<number>(0);
   const [pendingVaultReference, setPendingVaultReference] = useState<LawVaultReferenceRecommendation | null>(null);
-  const [vaultReferenceMode, setVaultReferenceMode] = useState<'full' | 'closest' | 'style-only'>('full');
+  const [vaultReferenceMode, setVaultReferenceMode] = useState<'full' | 'closest' | 'style-only' | 'format-only'>('full');
   const [rejectedVaultReferenceIds, setRejectedVaultReferenceIds] = useState<string[]>([]);
 
   const [wordTemplates, setWordTemplates] = useState<LegalDocTemplate[]>([]);
@@ -1214,8 +1214,8 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
               <div className="rounded-lg border border-slate-700 bg-slate-900 p-3 space-y-1 text-xs text-slate-200">
                 <p><strong className="text-white">اسم النموذج:</strong> {pendingVaultReference.model.title}</p>
                 <p><strong className="text-white">نوعه بالخزينة:</strong> {pendingVaultReference.model.judicialWorkType || pendingVaultReference.model.category || 'غير محدد'}</p>
-                <p><strong className="text-white">سبب الاختيار:</strong> {pendingVaultReference.exactTypeMatch ? 'مطابق لنوع العمل المطلوب، مع مراعاة المحكمة والفرع القانوني.' : 'أقرب نموذج متاح بحسب نوع العمل والفرع القضائي وموضوع المهمة؛ لا توجد مطابقة حرفية.'}</p>
-                <p><strong className="text-white">الغرض المقترح:</strong> {pendingVaultReference.exactTypeMatch ? 'البناء والأسلوب وتسلسل الفقرات معاً، دون نقل بيانات القضية المرجعية.' : 'استخدام النموذج كاملاً كمرجع للبناء والأسلوب، مع تكييفه مع نوع المستند الحالي.'}</p>
+                <p><strong className="text-white">سبب الاختيار:</strong> {pendingVaultReference.exactTypeMatch ? 'مطابق لنوع العمل المطلوب، مع مراعاة المحكمة والفرع القانوني.' : 'أقرب نموذج من خزنتك بحسب الفرع القانوني وجهة القضاء وموضوع المهمة؛ لا توجد مطابقة حرفية لنوع المستند.'}</p>
+                <p><strong className="text-white">الغرض المقترح:</strong> {pendingVaultReference.exactTypeMatch ? 'البناء والأسلوب وتسلسل الفقرات معاً، دون نقل بيانات القضية المرجعية.' : 'استخدام نموذجك الأقرب كاملاً، مع تكييف نوع المستند المطلوب مع الحفاظ على بناء المحامي وعباراته.'}</p>
               </div>
               <div className="space-y-2">
                 <p className="text-xs font-bold text-amber-200">اختر طريقة الاستفادة من النموذج:</p>
@@ -1233,6 +1233,10 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
                 <label className="flex items-start gap-2 rounded-lg border border-slate-700 p-2 text-xs text-slate-200">
                   <input type="radio" name="vault-reference-mode" checked={vaultReferenceMode === 'style-only'} onChange={() => setVaultReferenceMode('style-only')} />
                   <span><strong>أخذ أسلوب المحامي فقط</strong><span className="block text-slate-400">يستخدم طريقة الكتابة واللغة دون اتباع هيكل النموذج أو أقسامه.</span></span>
+                </label>
+                <label className="flex items-start gap-2 rounded-lg border border-slate-700 p-2 text-xs text-slate-200">
+                  <input type="radio" name="vault-reference-mode" checked={vaultReferenceMode === 'format-only'} onChange={() => setVaultReferenceMode('format-only')} />
+                  <span><strong>استخدام الشكل والتنسيق فقط</strong><span className="block text-slate-400">يأخذ توزيع الصفحة والعناوين والأقسام وترتيبها البصري من النموذج، دون نقل عباراته أو نصوصه.</span></span>
                 </label>
               </div>
               <p className="text-[11px] leading-relaxed text-slate-400">لن تبدأ الصياغة قبل اختيارك. تظل وقائع القضية الحالية وطلباتها ونوع المستند هي المرجع الحاكم، ولا تُنقل بيانات النموذج المرجعي.</p>
