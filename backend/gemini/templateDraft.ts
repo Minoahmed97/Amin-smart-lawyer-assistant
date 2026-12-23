@@ -3,7 +3,7 @@ import { executeWithKeyRotation, GEMINI_MODELS } from '../keyRotation.ts';
 type TemplateReplacement = { old: string; value: string };
 export type TemplateChange = { n: number; replacements: TemplateReplacement[] };
 
-const MAX_TEMPLATE_CHARS = 80_000;
+const MAX_TEMPLATE_CHARS = 32_000;
 const MAX_CASE_DATA_CHARS = 16_000;
 const MAX_CHANGES = 80;
 const MAX_REPLACEMENTS_PER_PARAGRAPH = 8;
