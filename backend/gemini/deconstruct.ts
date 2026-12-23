@@ -348,7 +348,10 @@ ${decisionBindingInstruction}
 ${sourceVerificationGate}
 [ضوابط مرجع الخزنة] استخدم مقتطف النموذج المرجعي الوارد أعلاه لمحاكاة أسلوب المحامي وبناء الفقرات والانتقالات فقط. لا تنقل منه وقائع أو أسماء أو تواريخ أو أرقاماً أو دفوعاً أو طلبات تخص قضية أخرى.`;
         let output = '';
-        await generateDeepLegalResponse(finalSequentialPrompt, (part: string) => { output += part; writeStageOutput(part); }, generationOptions);
+        await generateDeepLegalResponse(finalSequentialPrompt, (part: string) => { output += part; writeStageOutput(part); }, {
+          ...generationOptions,
+          resumeText: typeof body?._resumePartialText === 'string' ? body._resumePartialText : '',
+        });
         if (!output.trim()) throw new Error('لم تنتج المرحلة النهائية تقرير تفنيد صالحاً.');
         await consumeOperation(req, 'gemini-operation');
         res.write(JSON.stringify({ type: 'done' }) + '\n');
