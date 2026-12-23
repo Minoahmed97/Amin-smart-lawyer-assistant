@@ -867,7 +867,7 @@ export async function deconstructBrief( params: { taskMode?: 'deconstruct' | 're
   }
 }
 
-export async function draftCounterBrief(params: { courtType?: string; circuit?: string; briefType?: string; judicialWorkType?: string; customJudicialWorkType?: string; clientRole?: string; clientName?: string; opponentName?: string; caseNumber?: string; sessionDate?: string; facts: string; defenses?: string; requests?: string; customInstructions?: string; caseAnalysisContext?: string; executionMode?: 'deconstruction-transfer' | 'free'; executionReport?: string; sourceDocumentType?: string; mandatoryRequests?: string; caseContext?: LegalCaseContext; userId?: string; vaultReferenceModelId?: string; vaultReferenceMode?: 'full' | 'closest' | 'style-only';  }, onChunk?: (text: string) => void, onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void ): Promise<string> {
+export async function draftCounterBrief(params: { courtType?: string; circuit?: string; briefType?: string; judicialWorkType?: string; customJudicialWorkType?: string; clientRole?: string; clientName?: string; opponentName?: string; caseNumber?: string; sessionDate?: string; facts: string; defenses?: string; requests?: string; customInstructions?: string; caseAnalysisContext?: string; executionMode?: 'deconstruction-transfer' | 'free'; executionReport?: string; sourceDocumentType?: string; mandatoryRequests?: string; caseContext?: LegalCaseContext; userId?: string; vaultReferenceModelId?: string; vaultReferenceMode?: 'full' | 'closest' | 'style-only' | 'format-only';  }, onChunk?: (text: string) => void, onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void ): Promise<string> {
   await throttleRequests();
   const effectiveWorkType =
     params.customJudicialWorkType?.trim()
@@ -893,6 +893,9 @@ export async function draftCounterBrief(params: { courtType?: string; circuit?: 
       factsOrSubject: params.facts,
     }, params.userId, { modelId: params.vaultReferenceModelId, mode: params.vaultReferenceMode }),
   ].filter(Boolean).join('\\n\\n');
+  if (lawyerVaultContext.includes('[[AMIN_VAULT_REFERENCE_REQUIRED]]')) {
+    throw new Error('لا يوجد نموذج صالح مختار من خزنتك. أضف نموذجاً أو اختر نموذجاً آخر؛ لا يمكن بدء صياغة عامة.');
+  }
   try {
     const { userId: _userId, caseAnalysisContext: _caseAnalysisContext, vaultReferenceModelId: _vaultReferenceModelId, vaultReferenceMode: _vaultReferenceMode, ...requestParams } = params;
     const requestPayload = {
