@@ -106,26 +106,11 @@ function markRotationFailure(
       keyCooldowns.set(key, Number.MAX_SAFE_INTEGER);
     }
   } else if (kind === 'quota') {
-    // A per-day/project/model quota is shared by every API key in that Google project.
-    // Do not retry the exhausted model with the remaining keys.
+    // In legal drafting, confirmed quota exhaustion excludes this key from all model attempts.
     if (quotaOnlyKeyExclusion && pool === 'general') {
-      const modelQuota = getDraftingModelQuotaCooldown(error, model);
-      const diagnosticText = (() => { try { return `${String(error?.message || '')} ${JSON.stringify(error)}`.toLowerCase(); } catch { return message; } })();
-      const dailyQuota = Boolean(modelQuota) || /per day|daily|requests per day|quota exceeded for metric|generate_content_free_tier_requests|generaterequestsperdaypermodel/.test(diagnosticText);
-      const retryMatch = diagnosticText.match(/retry in\s+(?:(\d+)h\s*)?(?:(\d+)m\s*)?(?:(\d+(?:\.\d+)?)s)?/i);
-      const retryMs = retryMatch
-        ? ((Number(retryMatch[1]) || 0) * 3600 + (Number(retryMatch[2]) || 0) * 60 + (Number(retryMatch[3]) || 0)) * 1000
-        : 0;
-      if (dailyQuota) {
-        const exhaustedModel = modelQuota?.model || model;
-        const cooldownMs = Math.min(modelQuota?.cooldownMs || retryMs || 24 * 60 * 60 * 1000, 24 * 60 * 60 * 1000);
-        draftingModelQuotaCooldownUntil.set(exhaustedModel, Math.max(draftingModelQuotaCooldownUntil.get(exhaustedModel) || 0, now + cooldownMs));
-      } else {
-        draftingQuotaKeyCooldownUntil.set(key, now + KEY_QUOTA_COOLDOWN_MS);
-      }
-      pairCooldowns.set(pair, now + KEY_QUOTA_COOLDOWN_MS);
+      draftingQuotaKeyCooldownUntil.set(key, now + KEY_QUOTA_COOLDOWN_MS);
     } else {
-      keyCooldowns.set(key, KEY_QUOTA_COOLDOWN_MS + now);
+      keyCooldowns.set(key, now + KEY_QUOTA_COOLDOWN_MS);
       pairCooldowns.set(pair, now + KEY_QUOTA_COOLDOWN_MS);
     }
   } else if (status === 503 || /high demand|service unavailable|temporarily unavailable/.test(message)) {
@@ -249,7 +234,7 @@ function getDraftingGeminiErrorKind(error: any): 'quota' | 'invalid' | 'temporar
     }
     // QuotaFailure details are retained for diagnostics, but do not by
     // themselves prove that every model using this key has exhausted quota.
-    for (const candidate of [value.message, value.status, value.statusCode, value.code, value.details, value.error, value.cause, value.response, ...Object.values(value)]) {
+    for (const candidate of [value.message, value.status, value.code, value.error, value.details, value.data]) {
       if (candidate !== undefined) visit(candidate, depth + 1);
     }
   };
@@ -269,8 +254,8 @@ function getDraftingGeminiErrorKind(error: any): 'quota' | 'invalid' | 'temporar
   // model-specific or rate-specific limit. Try the other models and keys.
   // Exclude a whole key only when the response explicitly says project-wide
   // quota or billing/spend cap.
-  // A per-model daily quota cools only that model; other models on the same key remain eligible.
-  const dailyQuota = /requests?\s+per\s+day|generate[_ ]content[_ ]free[_ ]tier[_ ]requests|generaterequestsperdayperprojectpermodel/.test(normalizedMessage);
+  // A spent daily quota will not recover in minutes: exclude the key and move on.
+  const dailyQuota = /requests ?per ?day/.test(normalizedMessage);
   if (explicitSpendCap || explicitProjectQuota || dailyQuota) return 'quota';
 
   if (status === 401 || /api key not valid|invalid api key|api_key_invalid|key.{0,20}(invalid|revoked|deleted)|credential.{0,20}invalid/.test(normalizedMessage)) {
@@ -291,9 +276,9 @@ function getDraftingModelQuotaCooldown(error: any, attemptedModel: string): { mo
   const fragments: string[] = [];
   const seen = new Set<any>();
   const visit = (value: any, depth = 0): void => {
-    if (value == null || depth > 10) return;
+    if (value == null || depth > 8) return;
     if (typeof value === 'string') {
-      fragments.push(value.replace(/\\n/g, ' ').replace(/\\_/g, '_'));
+      fragments.push(value);
       const first = value.indexOf('{');
       const last = value.lastIndexOf('}');
       if (first >= 0 && last > first) {
@@ -307,22 +292,21 @@ function getDraftingModelQuotaCooldown(error: any, attemptedModel: string): { mo
       for (const item of value) visit(item, depth + 1);
       return;
     }
-    for (const nested of [value.message, value.status, value.statusCode, value.code, value.details, value.error, value.cause, value.response, ...Object.values(value)]) {
-      if (nested !== undefined) visit(nested, depth + 1);
+    for (const key of ['message', 'status', 'code', 'details', 'error', 'cause', 'response', 'data', 'body']) {
+      if (value[key] !== undefined) visit(value[key], depth + 1);
     }
   };
   visit(error);
-  try { fragments.push(JSON.stringify(error)); } catch {}
-  const normalized = fragments.join(' ').replace(/\\"/g, '"').toLowerCase();
-  const perModelDailyQuota =
-    /generate_content_free_tier_requests|generate requests per day per project per model|generaterequestsperdayperprojectpermodel|requests?\s+per\s+day/.test(normalized) &&
-    /perprojectpermodel|quota.?dimensions|quota_dimensions/.test(normalized);
-  if (!perModelDailyQuota) return null;
+  const normalized = fragments.join(' ').replace(/\\"/g, '"').replace(/\\n/g, ' ').toLowerCase();
+  const modelScopedDailyQuota =
+    /generate requests per day per project per model|generaterequestsperdayperprojectpermodel|perprojectpermodel/.test(normalized) &&
+    /quota.?dimensions[\s\S]{0,300}model|model[\s\S]{0,100}gemini-/.test(normalized);
+  if (!modelScopedDailyQuota) return null;
 
-  const modelMatch = normalized.match(/["']model["']\s*:\s*["'](gemini-[a-z0-9.-]+)["']/i) ||
-    normalized.match(/model["'\s:=]+(gemini-[a-z0-9.-]+)/i);
+  const modelMatch = normalized.match(/quota.?dimensions[\s\S]{0,300}?model["'\s:=]+(gemini-[a-z0-9.-]+)/i) ||
+    normalized.match(/model\s*[:=]\s*["']?(gemini-[a-z0-9.-]+)/i);
   const retryDelayMatch = normalized.match(/retrydelay["'\s:=]+(\d+(?:\.\d+)?)s/i);
-  const retryInMatch = normalized.match(/retry in\s+(?:(\d+)h\s*)?(?:(\d+)m\s*)?(?:(\d+(?:\.\d+)?)s)?/i);
+  const retryInMatch = normalized.match(/retry in\s+(?:(\d+)h\s*)?(?:(\d+)m\s*)?(?:(\d+)s)?/i);
   const retryMs = Math.max(
     retryDelayMatch ? Number(retryDelayMatch[1]) * 1000 : 0,
     retryInMatch ? ((Number(retryInMatch[1]) || 0) * 3600 +
@@ -700,8 +684,6 @@ type KeyRotationExecutionOptions = {
   attemptedPairs?: Set<string>;
   /** Drafting excludes a key only for confirmed quota exhaustion. */
   draftingMode?: boolean;
-  /** Per-request Gemini timeout; independent from the overall job deadline. */
-  requestTimeoutMs?: number;
 };
 
 export async function executeWithKeyRotation<T>(
@@ -778,7 +760,7 @@ export async function executeWithKeyRotation<T>(
           break;
         }
         try {
-          const ai = withAdaptiveAnswerLength(createGeminiClient(currentKey, Math.min(executionOptions?.requestTimeoutMs || 30000, attemptRemainingMs)));
+          const ai = withAdaptiveAnswerLength(createGeminiClient(currentKey, Math.min(30000, attemptRemainingMs)));
           const result = await action(ai, currentKey, model);
           if (Date.now() >= deadlineAt) throw timeoutError();
           activeKeyIndex = currentKeyIndex;
@@ -914,7 +896,7 @@ export async function executeWithKeyRotationStream(
         let partialCharacters = 0;
         let emittedAnyChunk = false;
         try {
-          const ai = withAdaptiveAnswerLength(createGeminiClient(currentKey, Math.min(executionOptions?.requestTimeoutMs || (draftingMode ? 120_000 : 30_000), deadlineAt - Date.now())));
+          const ai = withAdaptiveAnswerLength(createGeminiClient(currentKey, Math.min(draftingMode ? 100_000 : 30_000, deadlineAt - Date.now())));
           const stream = await action(ai, currentKey, model);
           for await (const chunk of stream) {
             const text = typeof chunk?.text === 'string' ? chunk.text : '';

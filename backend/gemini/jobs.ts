@@ -298,6 +298,7 @@ function safePayload(input: any, taskType: string) {
   // These worker-only checkpoints are never accepted from client input.
   delete payload._resumePartialText;
   delete payload._draftingReviewPending;
+  delete payload._draftingPipelineStage;
   return payload;
 }
 
@@ -629,7 +630,7 @@ async function retryDeadlineDraftingJob( jobId: string, userId: string, payload:
   // the running job payload. The worker's local payload is an older snapshot;
   // rebuilding from it would overwrite the latest checkpoint on retry.
   const currentResponse = await neonJobStore(
-    `${JOB_TABLE}?select=payload&id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.counter-brief&status=eq.running&limit=1`,
+    `${JOB_TABLE}?select=payload,partial_result&id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.counter-brief&status=eq.running&limit=1`,
   );
   if (!currentResponse.ok) {
     throw new Error(`تعذر استرجاع نقطة حفظ الصياغة قبل الاستكمال (${currentResponse.status}).`);
@@ -639,6 +640,7 @@ async function retryDeadlineDraftingJob( jobId: string, userId: string, payload:
   const latestPayload = currentRows[0]?.payload && typeof currentRows[0].payload === 'object'
     ? currentRows[0].payload as Record<string, unknown>
     : {};
+  const retainedStageInput = String(currentRows[0]?.partial_result || '');
   // Prefer the database snapshot, which contains the newest _draftingState,
   // while retaining any original request fields absent from that snapshot.
   const mergedPayload: Record<string, string> = { ...payload };
@@ -705,7 +707,7 @@ async function retryDeadlineDraftingJob( jobId: string, userId: string, payload:
           ? 'حصة نماذج الصياغة اليومية مستنفدة حالياً؛ تم حفظ المستند وسيُستكمل تلقائياً عند إعادة إتاحة أحد النماذج.'
           : 'توقفت محاولة Gemini مؤقتاً؛ حُفظت الأجزاء المكتملة ونقطة الاستكمال وستُعاد المحاولة تلقائياً.',
         payload: nextPayload,
-        partial_result: partialText,
+        partial_result: partialText.trim() ? partialText : retainedStageInput,
         updated_at: new Date().toISOString(),
       }),
     },
@@ -816,7 +818,7 @@ async function retryDeadlineDeconstructionJob( jobId: string, userId: string, pa
   return true;
 }
 
-async function requeueDraftingStage(jobId: string, userId: string, partialText: string): Promise<void> {
+async function requeueDraftingStage(jobId: string, userId: string, partialText: string, checkpoint: Record<string, unknown> = {}): Promise<void> {
   const currentResponse = await neonJobStore(
     `${JOB_TABLE}?select=payload,partial_result&id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.counter-brief&status=eq.running&limit=1`,
   );
@@ -825,6 +827,9 @@ async function requeueDraftingStage(jobId: string, userId: string, partialText: 
   if (!Array.isArray(rows) || !rows.length) throw new Error('تعذر العثور على مهمة الصياغة الجارية لحفظ المرحلة التالية.');
   const latest = rows[0];
   const savedPayload = toPayload(latest.payload);
+  for (const [key, value] of Object.entries(checkpoint)) {
+    if (typeof value === 'string') savedPayload[key] = value;
+  }
   const savedPartial = partialText || String(latest.partial_result || '');
   const updated = await neonJobStore(
     `${JOB_TABLE}?id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.counter-brief&status=eq.running`,
@@ -850,13 +855,47 @@ async function requeueDraftingStage(jobId: string, userId: string, partialText: 
   }));
 }
 
+async function requeueDeconstructionStage(jobId: string, userId: string, payload: Record<string, string>, checkpoint: Record<string, unknown>): Promise<void> {
+  if (typeof checkpoint._deconstructPipelineState !== 'string' || !checkpoint._deconstructPipelineState.trim()) {
+    throw new Error('لم تصل نقطة استكمال صالحة من مرحلة التفنيد؛ أوقفت إعادة الجدولة منعاً لتكرار المرحلة نفسها.');
+  }
+  const nextPayload: Record<string, string> = { ...payload };
+  for (const [key, value] of Object.entries(checkpoint)) {
+    if (typeof value === 'string') nextPayload[key] = value;
+  }
+  const updated = await neonJobStore(
+    `${JOB_TABLE}?id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.deconstruct&status=eq.running`,
+    {
+      method: 'PATCH',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({ status: 'queued', error: null, payload: nextPayload, updated_at: new Date().toISOString() }),
+    },
+  );
+  if (!updated.ok) throw new Error(`تعذر حفظ نقطة استكمال مرحلة التفنيد (${updated.status}).`);
+  const rows = await updated.json().catch(() => []);
+  if (!Array.isArray(rows) || !rows.length) return;
+  try {
+    await enqueueDurableAiJob(jobId);
+  } catch (queueError: any) {
+    scheduleBackground(dispatchQueuedJob(jobId));
+    console.warn('Deconstruction stage delivery deferred:', safeDiagnosticMessage(queueError?.message || queueError));
+  }
+  console.info('[deconstruct-pipeline] stage checkpoint queued', {
+    jobId,
+    stage: (() => { try { return JSON.parse(nextPayload._deconstructPipelineState || '{}').stage || 'unknown'; } catch { return 'unknown'; } })(),
+    chunkIndex: (() => { try { return JSON.parse(nextPayload._deconstructPipelineState || '{}').chunkIndex || 0; } catch { return 0; } })(),
+  });
+}
+
 async function processJob(jobId: string, userId: string, token: string, taskType: string, payload: Record<string, string>, originalReq: any) {
-  let fullText = taskType !== 'legal-chat' && typeof payload._resumePartialText === 'string' ? payload._resumePartialText : '';
+  const draftingStage = String(payload._draftingPipelineStage || 'draft');
+  let fullText = taskType !== 'legal-chat' && typeof payload._resumePartialText === 'string' && !(taskType === 'counter-brief' && draftingStage === 'template') ? payload._resumePartialText : '';
   let persistedLength = fullText.length;
   let pendingWrite = Promise.resolve();
   let streamError = '';
   let reviewFailed = false;
   let stageYielded = false;
+  let stageCheckpoint: Record<string, unknown> = {};
   const processStartedAt = Date.now();
   let handlerJson: any = null;
   let phase = 'start';
@@ -889,6 +928,9 @@ async function processJob(jobId: string, userId: string, token: string, taskType
           const event = JSON.parse(candidate);
           if (event.type === 'yield') {
             stageYielded = true;
+            if (event.payload && typeof event.payload === 'object' && !Array.isArray(event.payload)) {
+              stageCheckpoint = event.payload as Record<string, unknown>;
+            }
           } else if (event.type === 'chunk' && typeof event.text === 'string') {
             fullText += event.text;
             // Persist every legal-drafting chunk immediately. Preserve the existing
@@ -911,6 +953,12 @@ async function processJob(jobId: string, userId: string, token: string, taskType
   try {
     phase = 'mark-running';
     await patchJob(jobId, userId, { status: 'running', error: null });
+    if (taskType === 'counter-brief' && draftingStage === 'review' && payload._draftingTemplateApplied !== '1') {
+      const message = 'تعذر إثبات اكتمال تطبيق نموذج الخزنة؛ أوقف النظام التسليم منعاً لإظهار مسودة غير مطابقة.';
+      await patchJob(jobId, userId, { status: 'failed', error: message, partial_result: fullText, payload, completed_at: new Date().toISOString() });
+      await sendCompletionPush(userId, jobId, taskType, 'failed', payload.fileName || '');
+      return;
+    }
     if (taskType === 'ocr' && await isUserCancelledOcrJob(jobId, userId)) return;
     if (taskType === 'ocr' && payload.storagePath) {
       payload.base64Data = await downloadOcrObjectAsBase64(payload.storagePath);
@@ -918,7 +966,11 @@ async function processJob(jobId: string, userId: string, token: string, taskType
     const fakeReq = {
       ...originalReq,
       method: 'POST',
-      headers: { ...(originalReq?.headers || {}), authorization: `Bearer ${token}` },
+      headers: {
+        ...(originalReq?.headers || {}),
+        authorization: `Bearer ${token}`,
+        ...(taskType === 'deconstruct' ? { 'x-amin-internal-job-stage': '1' } : {}),
+      },
       body: {
         ...payload,
         stream: true,
@@ -931,14 +983,24 @@ async function processJob(jobId: string, userId: string, token: string, taskType
     };
     phase = 'run-handler';
     // Drafting review runs in its own invocation; the saved draft is not regenerated.
-    const reviewOnly = taskType === 'counter-brief' && payload._draftingReviewPending === '1' && Boolean(fullText.trim());
+    const reviewOnly = taskType === 'counter-brief' && payload._draftingReviewPending === '1' && payload._draftingTemplateApplied === '1' && Boolean(fullText.trim());
     if (!reviewOnly) await TASK_HANDLERS[taskType](fakeReq, fakeRes);
     if (taskType === 'ocr' && await isUserCancelledOcrJob(jobId, userId)) return;
     phase = 'flush-partial-result';
     await pendingWrite;
     if (stageYielded && taskType === 'counter-brief') {
+      const nextStage = String(stageCheckpoint._draftingPipelineStage || '');
+      if (nextStage === 'review' && stageCheckpoint._draftingTemplateApplied !== '1') {
+        throw new Error('مرحلة تطبيق نموذج الخزنة لم تقدم إثبات اكتمال صالحاً؛ لن تنتقل المهمة إلى المراجعة.');
+      }
       phase = 'queue-next-drafting-stage';
-      await requeueDraftingStage(jobId, userId, fullText);
+      await requeueDraftingStage(jobId, userId, fullText, stageCheckpoint);
+      console.info('[drafting-pipeline] stage checkpoint', JSON.stringify({ jobId, completedStage: draftingStage, nextStage, templateApplied: stageCheckpoint._draftingTemplateApplied === '1', templateHash: stageCheckpoint._draftingTemplateHash || undefined, templateResultHash: stageCheckpoint._draftingTemplateResultHash || undefined, checkpointCharacters: fullText.length }));
+      return;
+    }
+    if (stageYielded && taskType === 'deconstruct') {
+      phase = 'queue-next-deconstruction-stage';
+      await requeueDeconstructionStage(jobId, userId, payload, stageCheckpoint);
       return;
     }
     if (taskType === 'ocr' && typeof handlerJson?.text === 'string' && handlerJson.text.trim()) {
@@ -952,7 +1014,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
       fullText = JSON.stringify(handlerJson);
     }
 
-    if (!payload.baseTemplate && taskType === 'counter-brief' && !reviewOnly && fakeRes.statusCode < 400 && !streamError && fullText.trim()) {
+    if (taskType === 'counter-brief' && !reviewOnly && fakeRes.statusCode < 400 && !streamError && fullText.trim() && !fullText.includes('[[AMIN_TEMPLATE_APPROVAL_REQUIRED]]')) {
       // Generation and review together can exceed the 300s function limit.
       phase = 'queue-drafting-review';
       await patchJob(jobId, userId, { partial_result: fullText, payload: { ...payload, _draftingReviewPending: '1' } });
@@ -962,13 +1024,21 @@ async function processJob(jobId: string, userId: string, token: string, taskType
 
     // Review only the proposed court document, never the analytical report.
     // Keep the first-stage report intact and append the reviewed document separately.
-    if (!payload.baseTemplate && (taskType === 'counter-brief' || (taskType === 'deconstruct' && payload.taskMode === 'reply' && Date.now() - processStartedAt < 150_000 && fullText.includes('[[/AMIN_DOCUMENT]]'))) && fakeRes.statusCode < 400 && !streamError && fullText.trim()) {
+    if ((taskType === 'counter-brief' || (taskType === 'deconstruct' && payload.taskMode === 'reply' && Date.now() - processStartedAt < 150_000 && fullText.includes('[[/AMIN_DOCUMENT]]'))) && fakeRes.statusCode < 400 && !streamError && fullText.trim()) {
       const reviewStartedAt = Date.now();
       const firstStageText = fullText;
       const isDeconstructionReport = taskType === 'deconstruct' && payload.taskMode !== 'reply' && payload.taskMode !== 'drafting';
       const proposedDocument = isDeconstructionReport
         ? firstStageText.match(/\[\[AMIN_PROPOSED_DOCUMENT\]\]([\s\S]*?)\[\[\/AMIN_PROPOSED_DOCUMENT\]\]/)?.[1]?.trim() || ''
         : firstStageText.match(/\[\[AMIN_DOCUMENT\]\]([\s\S]*?)\[\[\/AMIN_DOCUMENT\]\]/)?.[1]?.trim() || '';
+      if (taskType === 'counter-brief') {
+        const expectedTemplateHash = String(payload._draftingTemplateResultHash || '');
+        const actualTemplateHash = proposedDocument ? crypto.createHash('sha256').update(proposedDocument).digest('hex') : '';
+        if (payload._draftingTemplateApplied !== '1' || !expectedTemplateHash || actualTemplateHash !== expectedTemplateHash) {
+          throw new Error('فشل التحقق من بصمة المستند بعد تطبيق نموذج الخزنة؛ أُوقف التسليم ولم تُعتمد المسودة.');
+        }
+        console.info('[drafting-pipeline] template result verified', JSON.stringify({ jobId, templateApplied: true, resultCharacters: proposedDocument.length, expectedHash: expectedTemplateHash, actualHash: actualTemplateHash, hashMatched: true }));
+      }
       if (proposedDocument) {
         try {
           const vaultContext = String(payload.vaultContext || '');
@@ -977,8 +1047,15 @@ async function processJob(jobId: string, userId: string, token: string, taskType
           await patchJob(jobId, userId, { partial_result: firstStageText });
           const originalCharacters = proposedDocument.length;
           console.info('[legal-review] started', { jobId, taskType, documentCharacters: originalCharacters, estimatedInputTokens: Math.ceil(originalCharacters / 4), preferredConnectionAvailable: Boolean(lastGeminiConnection), hasLawyerReference });
-          const review = await reviewLegalDocument(proposedDocument, lastGeminiConnection || undefined, hasLawyerReference ? vaultContext : '', processStartedAt + 280_000);
-          const reviewedDocument = review.document.trim();
+          // The template has already been applied in stage 2. Stage 3 audits the resulting document itself;
+          // do not resend the full template and inflate the review prompt. Other task types retain prior behavior.
+          const reviewVaultContext = taskType === 'counter-brief' ? '' : (hasLawyerReference ? vaultContext : '');
+          // counter-brief stage 2 has already applied validated, in-place substitutions
+          // to the original lawyer template. A generative review here would rewrite it
+          // and defeat the sentence/paragraph preservation contract. Keep it byte-for-byte.
+          const reviewedDocument = taskType === 'counter-brief'
+            ? proposedDocument
+            : (await reviewLegalDocument(proposedDocument, lastGeminiConnection || undefined, reviewVaultContext, processStartedAt + 280_000)).document.trim();
           const strategy = firstStageText.match(/\[\[AMIN_STRATEGY\]\][\s\S]*?\[\[\/AMIN_STRATEGY\]\]/)?.[0] || '';
           fullText = `${strategy ? strategy + '\n\n' : ''}[[AMIN_DOCUMENT]]\n${reviewedDocument}\n[[/AMIN_DOCUMENT]]`;
           console.info('[legal-review] completed', { jobId, taskType, durationMs: Date.now() - reviewStartedAt, originalCharacters, reviewedCharacters: reviewedDocument.length, firstStageCharacters: firstStageText.length });
@@ -996,6 +1073,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
 
     if (fakeRes.statusCode >= 400 || streamError || !fullText.trim()) {
       const error = streamError || `تعذر إكمال المهمة (HTTP ${fakeRes.statusCode}).`;
+      const durableFailureText = fullText.trim() ? fullText : (taskType === 'counter-brief' && draftingStage === 'template' ? String(payload._resumePartialText || '') : fullText);
       phase = 'persist-handler-failure';
       if (taskType === 'counter-brief' && !reviewFailed && await retryDeadlineDraftingJob(jobId, userId, payload, fullText, error)) return;
       if (taskType === 'deconstruct' && await retryDeadlineDeconstructionJob(jobId, userId, payload, fullText, error)) return;
@@ -1007,8 +1085,14 @@ async function processJob(jobId: string, userId: string, token: string, taskType
         });
         if (!finalized) return;
       } else {
-        await patchJob(jobId, userId, { status: 'failed', error, partial_result: fullText, payload: taskType === 'counter-brief' ? payload : {} });
+        await patchJob(jobId, userId, { status: 'failed', error, partial_result: durableFailureText, payload: taskType === 'counter-brief' ? payload : {} });
       }
+      await sendCompletionPush(userId, jobId, taskType, 'failed', payload.fileName || '');
+      return;
+    }
+    if (taskType === 'counter-brief' && (draftingStage !== 'review' || payload._draftingTemplateApplied !== '1')) {
+      const message = 'لم تكتمل مرحلة تطبيق نموذج الخزنة والتحقق منه؛ لم يُسلّم أي مستند نهائي.';
+      await patchJob(jobId, userId, { status: 'failed', error: message, partial_result: fullText, payload, completed_at: new Date().toISOString() });
       await sendCompletionPush(userId, jobId, taskType, 'failed', payload.fileName || '');
       return;
     }
@@ -1045,7 +1129,8 @@ async function processJob(jobId: string, userId: string, token: string, taskType
         });
         if (!finalized) return;
       } else {
-        await patchJob(jobId, userId, { status: 'failed', error: message, partial_result: fullText, payload: taskType === 'counter-brief' ? payload : {} });
+        const durableFailureText = fullText.trim() ? fullText : (taskType === 'counter-brief' && draftingStage === 'template' ? String(payload._resumePartialText || '') : fullText);
+        await patchJob(jobId, userId, { status: 'failed', error: message, partial_result: durableFailureText, payload: taskType === 'counter-brief' ? payload : {} });
       }
       await sendCompletionPush(userId, jobId, taskType, 'failed', payload.fileName || '');
     } catch (persistError: any) {
@@ -1341,11 +1426,15 @@ export default async function handler(req: any, res: any) {
           console.warn('Stale AI job recovery deferred:', safeDiagnosticMessage(recoveryError?.message || recoveryError));
         }
       }
+      const counterBriefStage = String(job?.payload?._draftingPipelineStage || 'draft');
+      const canExposeCounterBriefPartial = job.task_type !== 'counter-brief' || counterBriefStage === 'review';
       return res.status(200).json({
         jobId: job.id,
         status: job.status,
         stage: job.status === 'running' && job.error === 'legal-review' ? 'reviewing' : (job.status === 'running' ? 'drafting' : job.status),
-        partialResult: job.partial_result || '',
+        // Never expose the free-draft checkpoint as a user-facing counter-brief result.
+        // The partial document becomes visible only after the vault stage has completed.
+        partialResult: canExposeCounterBriefPartial ? (job.partial_result || '') : '',
         result: job.result || '',
         error: job.error || null,
         updatedAt: job.updated_at || null,
