@@ -1,4 +1,5 @@
 import { executeWithKeyRotation, executeWithKeyRotationStream, GEMINI_MODELS } from '../keyRotation.ts';
+import { createHash } from 'node:crypto';
 
 import { enforceAiCooldown, consumeOperation } from '../auth.ts';
 import { rateLimit, limitBodyString } from '../security.ts';
@@ -449,6 +450,7 @@ async function generateVaultTemplateDraft(args: {
   clientRole?: string; clientName?: string; opponentName?: string; caseNumber?: string; sessionDate?: string;
   facts: string; defenses?: string; requests?: string; customInstructions?: string;
   caseAnalysisContext?: string; caseContext?: string; executionReport?: string; mandatoryRequests?: string;
+  excludedModels?: string[]; jobId?: string;
 }): Promise<string> {
   const selected = extractVaultTemplate(args.vaultContext);
   if (!selected) throw new Error('تعذر استخراج النص الأصلي للنموذج المختار من الخزنة. أوقفنا الصياغة حتى لا نستخدم قالباً عاماً.');
@@ -556,6 +558,18 @@ ${selected.text}
   if (finalParagraphCount !== originalParagraphCount || countTemplateSentences(documentText) !== countTemplateSentences(selected.text)) {
     throw new Error('فشل اختبار المطابقة البنيوية بعد الإحلال؛ أُلغيت النتيجة ولم يُسلّم مستند مختلف عن النموذج.');
   }
+  console.info('[vault-template] substitution validated', JSON.stringify({
+    jobId: args.jobId || undefined,
+    mode: selected.mode,
+    templateCharacters: selected.text.length,
+    templateHash: createHash('sha256').update(selected.text).digest('hex'),
+    draftCharacters: String(args.draftText || '').length,
+    patchCount: positions.length,
+    resultCharacters: documentText.length,
+    resultHash: createHash('sha256').update(documentText).digest('hex'),
+    paragraphCountPreserved: finalParagraphCount === originalParagraphCount,
+    sentenceCountPreserved: countTemplateSentences(documentText) === countTemplateSentences(selected.text),
+  }));
   return documentText;
 }
 
@@ -673,7 +687,7 @@ export default async function handler(req: any, res: any) {
       if (!priorDraft.trim()) throw new Error('لا توجد مسودة محفوظة لتطبيق نموذج الخزنة عليها.');
       const draftDocument = priorDraft.match(/\[\[AMIN_DOCUMENT\]\]([\s\S]*?)\[\[\/AMIN_DOCUMENT\]\]/)?.[1]?.trim() || priorDraft;
       const templateResult = await generateVaultTemplateDraft({
-        vaultContext: selectedVaultContext, draftText: draftDocument,
+        vaultContext: selectedVaultContext, draftText: draftDocument, jobId: String(body?._jobId || ''),
         courtType, circuit, workType: finalWorkType || 'نوع العمل يحتاج تحديداً',
         clientRole, clientName, opponentName, caseNumber, sessionDate, facts: '',
         // The completed first-stage draft already carries the case facts and decisions.
@@ -697,7 +711,15 @@ export default async function handler(req: any, res: any) {
             const strategy = priorDraft.match(/\[\[AMIN_STRATEGY\]\][\s\S]*?\[\[\/AMIN_STRATEGY\]\]/)?.[0] || '';
             const finalDocument = `${strategy ? strategy + '\n\n' : ''}[[AMIN_DOCUMENT]]\n${safeTemplateResult}\n[[/AMIN_DOCUMENT]]`;
             res.write(JSON.stringify({ type: 'chunk', text: finalDocument }) + '\n');
-            res.write(JSON.stringify({ type: 'yield', payload: { _draftingPipelineStage: 'review', _draftingReviewPending: '1' } }) + '\n');
+            const selectedTemplate = extractVaultTemplate(selectedVaultContext);
+            if (!selectedTemplate) throw new Error('تعذر إثبات هوية نموذج الخزنة بعد تطبيقه.');
+            res.write(JSON.stringify({ type: 'yield', payload: {
+              _draftingPipelineStage: 'review',
+              _draftingReviewPending: '1',
+              _draftingTemplateApplied: '1',
+              _draftingTemplateHash: createHash('sha256').update(selectedTemplate.text).digest('hex'),
+              _draftingTemplateResultHash: createHash('sha256').update(safeTemplateResult).digest('hex'),
+            } }) + '\n');
           }
           return res.end();
         } finally { clearInterval(heartbeat); }
