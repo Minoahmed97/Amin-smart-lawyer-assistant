@@ -608,7 +608,8 @@ export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | 
 لا يوجد نموذج صالح مختار من خزنة المحامي. يجب إيقاف الصياغة وطلب نموذج من المحامي؛ يُمنع استخدام أي قالب أو صياغة قانونية عامة.`;
   }
 
-  const content = stripLeadingOfficeLetterhead(String(best.model.content || '').trim()) || String(best.model.content || '').trim();
+  // Preserve the lawyer's source model intact for controlled text substitution.
+  const content = String(best.model.content || '').trim();
   const metadata = [best.model.title, best.model.judicialWorkType, best.model.category].filter(Boolean).join(' — ');
   // Send one continuous, substantially complete reference rather than a few
   // disconnected excerpts. Keep the payload bounded for the existing API.
@@ -627,10 +628,10 @@ export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | 
   const completenessLine = wasTruncated
     ? `تنبيه اكتمال: النموذج أطول من الحد الآمن المرسل؛ أُرسل أوله متصلاً حتى الحرف ${referenceText.length} من ${content.length}. حافظ على ترتيب الأجزاء الظاهرة ولا تدّعِ الاطلاع على الجزء غير المرسل.`
     : 'تنبيه اكتمال: أُرسل متن النموذج المرجعي كاملاً دون اقتطاع.';
-  const referenceBlock = `[النموذج المرجعي المختار — ${metadata || 'نموذج شخصي محفوظ'}]
-${referenceText}`;
+  const referenceBlock = `[النموذج المرجعي المختار — ${metadata || 'نموذج شخصي محفوظ'}]\n[AMIN_VAULT_TEMPLATE_BEGIN]\n${referenceText}\n[AMIN_VAULT_TEMPLATE_END]`;
   return `[بصمة أسلوب المحامي — مرجع فعلي]
 [مرجع المحامي الملزم — نموذج فعلي من خزنة هذا الحساب]
+[AMIN_VAULT_REFERENCE_MODE:${referenceMode}]
 ${typeLine}
 ${familyLine}
 ${courtLine}
