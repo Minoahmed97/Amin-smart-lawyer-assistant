@@ -718,7 +718,7 @@ export default async function handler(req: any, res: any) {
               _draftingReviewPending: '1',
               _draftingTemplateApplied: '1',
               _draftingTemplateHash: createHash('sha256').update(selectedTemplate.text).digest('hex'),
-              _draftingTemplateResultHash: createHash('sha256').update(safeTemplateResult).digest('hex'),
+              _draftingTemplateResultHash: createHash('sha256').update(safeTemplateResult.trim()).digest('hex'),
             } }) + '\n');
           }
           return res.end();
