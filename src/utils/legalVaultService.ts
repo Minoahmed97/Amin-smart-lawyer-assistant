@@ -96,9 +96,13 @@ async function sendVaultRequest(method:'GET'|'POST'|'DELETE',body?:any,id?:strin
  const response=await fetch('/api/legal-vault'+(id?'?id='+encodeURIComponent(id):''),{method,headers,...(body?{body:JSON.stringify(body)}:{})});
  const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data?.error||'تعذر مزامنة خزينة النماذج مع Neon.');return data;
 }
+const pendingVaultSaves = new Map<string, Promise<void>>();
 function scheduleVaultSave(model:LawModelItem,userId?:string){
  if(!getSessionToken())return;
- void sendVaultRequest('POST',{models:[model]}).catch(error=>console.warn('Neon legal vault sync deferred:',error));
+ const queueKey=`${userId||getActiveLawyerUserId()}:${model.id}`;
+ const previous=pendingVaultSaves.get(queueKey)||Promise.resolve();
+ const next=previous.catch(()=>undefined).then(async()=>{await sendVaultRequest('POST',{models:[model]});}).catch(error=>console.warn('Neon legal vault sync deferred:',error));
+ pendingVaultSaves.set(queueKey,next);
 }
 export async function syncLegalVaultWithNeon(userId?:string):Promise<void>{
  const local=getAllLawModels(userId);

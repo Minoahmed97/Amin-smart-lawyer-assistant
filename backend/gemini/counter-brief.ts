@@ -455,7 +455,7 @@ async function generateVaultTemplateDraft(args: {
   const selected = extractVaultTemplate(args.vaultContext);
   if (!selected) throw new Error('تعذر استخراج النص الأصلي للنموذج المختار من الخزنة. أوقفنا الصياغة حتى لا نستخدم قالباً عاماً.');
   const prompt = `أنت منفّذ إحلال بيانات داخل نموذج قانوني شخصي، ولست مؤلفاً لمستند جديد.
-المسودة الأولية الناتجة من المرحلة السابقة (مرجع لفهم المطلوب فقط؛ لا تستبدل بها نص النموذج ولا تعِد كتابتها):
+التحليل/التوصية القانونية الناتجة من المرحلة السابقة (سياق لفهم القرار فقط؛ ليست نص المستند ولا تحل محل النموذج الأصلي):
 ${args.draftText || ''}
 
 أعد JSON صالحاً فقط بالشكل:
@@ -483,21 +483,21 @@ ${args.draftText || ''}
 رقم الدعوى: ${args.caseNumber || ''}
 الجلسة: ${args.sessionDate || ''}
 وقائع وبيانات القضية الحالية:
-${args.facts}
+${String(args.facts || '').slice(0, 26000)}
 دفوع المحامي الحالية:
-${args.defenses || ''}
+${String(args.defenses || '').slice(0, 6500)}
 طلبات المحامي الحالية:
-${args.requests || ''}
+${String(args.requests || '').slice(0, 5000)}
 الطلبات الإلزامية:
-${args.mandatoryRequests || ''}
+${String(args.mandatoryRequests || '').slice(0, 5000)}
 تعليمات المحامي:
-${args.customInstructions || ''}
+${String(args.customInstructions || '').slice(0, 4000)}
 سياق القضية ومستنداتها:
-${args.caseContext || ''}
+${String(args.caseContext || '').slice(0, 12000)}
 التحليل السابق:
-${args.caseAnalysisContext || ''}
+${String(args.caseAnalysisContext || '').slice(0, 10000)}
 تقرير التفنيد عند النقل:
-${args.executionReport || ''}
+${String(args.executionReport || '').slice(0, 16000)}
 
 النموذج الأصلي — لا تغيّر أي حرف خارج المقاطع التي ستعيدها في replacements:
 <MODEL>
@@ -689,9 +689,11 @@ export default async function handler(req: any, res: any) {
       const templateResult = await generateVaultTemplateDraft({
         vaultContext: selectedVaultContext, draftText: draftDocument, jobId: String(body?._jobId || ''),
         courtType, circuit, workType: finalWorkType || 'نوع العمل يحتاج تحديداً',
-        clientRole, clientName, opponentName, caseNumber, sessionDate, facts: '',
-        // The completed first-stage draft already carries the case facts and decisions.
-        // Do not resend the bulky source dossier/reports with the full template.
+        clientRole, clientName, opponentName, caseNumber, sessionDate,
+        facts: String(facts || ''), defenses: String(defenses || ''), requests: String(requests || ''),
+        customInstructions: String(customInstructions || ''), caseAnalysisContext: String(caseAnalysisContext || ''),
+        caseContext: typeof caseContext === 'string' ? caseContext : JSON.stringify(caseContext || {}),
+        executionReport: String(executionReport || ''), mandatoryRequests: String(mandatoryRequests || ''),
         excludedModels: activeDraftingExcludedModels,
       });
       const safeTemplateResult = isContractDraftBody(body) ? templateResult : redactNationalIdsFromText(templateResult);
@@ -773,6 +775,13 @@ export default async function handler(req: any, res: any) {
         ? `[مرجع الشكل والتنسيق فقط] ${draftingVaultContext} التزم بالشكل البصري وتوزيع الصفحة والعناوين وترتيب الأقسام فقط، ولا تنقل عبارات النموذج أو وقائعه. لا تستخدم قالباً عاماً أو مصدراً خارج خزنة المحامي.`
       : `[نموذج المحامي المرجعي الكامل — مرجع ملزم لا يجوز التوسع أو الاختصار عنه] ${draftingVaultContext} عند وجود هذا النموذج، لا تكتب مستنداً جديداً من تصورك ولا تعتبر النموذج مجرد مصدر إلهام. حافظ على عدد أقسامه وفقراته وتسلسلها وعناوينها وترتيبها وطريقة عرضها وبناء حججها وخاتمتها وطلباتِها، ولا تضف فقرة أو دفعاً أو طلباً أو تمهيداً أو شرحاً أو تحذيراً أو استنتاجاً من عندك، ولا تحذف فقرة أو قسماً أو طلباً موجوداً فيه. التغيير المسموح به هو استبدال بيانات النموذج القديمة فقط بما يقابلها من بيانات القضية الحالية، وتعديل العبارة بالقدر الضروري وحده لتظل صحيحة قانوناً وواقعيّاً بالنسبة للقضية الحالية. لا تنقل أي واقعة أو اسم أو تاريخ أو رقم أو دفع أو طلب خاص بالقضية القديمة. إذا كانت فقرة في النموذج تتطلب معلومة غير متاحة في ملف القضية، فلا تخترعها ولا تحذف الفقرة: ضع موضعاً واضحاً لاستكمال المعلومة أو اطلبها من المحامي. لا تضف دفعاً أو سنداً قانونياً أو طلباً غير موجود في النموذج إلا إذا طلب المحامي ذلك صراحةً أو كانت هناك ضرورة لا يمكن معها تكييف النموذج بأمان؛ وفي هذه الحالة بيّن للمحامي ما يلزم اعتماده بدلاً من إدراجه خفيةً. لا تنقل ترويسة المكتب أو اسمه أو عنوانه أو هاتفه أو شعاره إلا إذا اختار المحامي صراحةً قالب Word يحتوي عليها.`) : ''}} [تعليمات أولوية قصوى عند اختيار نموذج من الخزنة] ${draftingVaultContext && !isStyleOnlyVaultReference && !isFormatOnlyVaultReference ? 'تعامل مع النموذج المختار كصحيفة جاهزة مطلوب إجراء إحلال بيانات عليها، لا كمرجع تستوحي منه أو كنقطة بداية لمقال قانوني جديد. انقل عباراته وجمله الافتتاحية والانتقالية والختامية كما هي حرفياً كلما كانت صالحة للقضية الحالية؛ حافظ على تعبيرات المحامي ومفرداته وترتيب جمله وطول فقراته وعناوينه وتسلسلها. غيّر فقط البيانات المتغيرة والوقائع والأسماء والتواريخ والأرقام والطلبات التي يلزم استبدالها لتطابق الملف الحالي. لا تعِد صياغة عبارة سليمة إلى مرادف قانوني من عندك، ولا تستبدل «بناءً على طلب...» أو «ومحله المختار...» أو أي عبارة أصلية بعباراتك الخاصة. لا تضف بيانات نمطية غير موجودة في النموذج أو ملف القضية، وبالأخص الرقم القومي أو محل الإقامة أو بيانات الهوية أو بيانات الإعلان؛ لا تذكر أياً منها إلا إذا ورد في النموذج أو أدخله المحامي أو كان لازماً صراحةً لإجراء محدد. لا تضف فقرة أو دفعاً أو شرحاً أو أساساً قانونياً أو طلباً لمجرد أن النموذج المعتاد يتضمنه أو لأنك ترى أنه مفيد. لا تحذف جملة أو فقرة موجودة في النموذج لمجرد أنها ليست شائعة. إذا لم تجد مقابلاً لبيان مطلوب، اترك مكانه [يستكمل] ولا تخترع قيمة. هذه التعليمات مقدمة على أي توجيه عام في هذا الطلب يدعوك إلى التوسع أو استكمال عناصر قانونية نمطية؛ المطلوب إحلال بيانات محافظ لا إعادة تأليف.' : 'النموذج مستخدم للأسلوب فقط؛ حافظ على مفردات المحامي وعباراته وطريقة تركيب الجمل ونبرة الخطاب، لكن لا تنقل هيكله أو بياناته الخاصة.'} [منهج التنفيذ] ${directExecution ? 'نفّذ نوع المستند والاستراتيجية والدفوع والطلبات التي حسمها تقرير التفنيد. لا تعد اختيار النوع أو تغيير الاستراتيجية أو فتح تحليل مستقل. استخدم النموذج المرجعي المختار كاملاً في البناء والصياغة، مع تكييفه مع النوع والوقائع والطلبات المحسومة في تقرير التفنيد.' : 'حلل ملف القضية والمرحلة والغرض، واختر نوع المستند وهيكله والطلبات الملائمة إذا لم يحددها المحامي. اجعل النموذج المرجعي الكامل هو الأصل في بناء المستند وصياغته، مع تكييفه مع نوع العمل الحالي، ودون إسقاط واقعة أو إضافة طلب غير مفوض.'} ${legalReasoningProtocol} [تنسيق الإخراج] ${directExecution ? 'أخرج خلاصة تنفيذية قصيرة مستمدة من تقرير التفنيد فقط بين [[AMIN_STRATEGY]] و[[/AMIN_STRATEGY]]، دون إعادة تحليل أو اقتراح بديل، ثم أخرج المستند المطلوب وحده بين [[AMIN_DOCUMENT]] و[[/AMIN_DOCUMENT]].' : 'أخرج أولاً توصية مهنية موجزة بين [[AMIN_STRATEGY]] و[[/AMIN_STRATEGY]] تتضمن الإجراء الأنسب وسببه والنقطة الحاسمة والمخاطر والخطوة التالية، دون كشف التفكير الداخلي. ثم أخرج المستند وحده بين [[AMIN_DOCUMENT]] و[[/AMIN_DOCUMENT]].'} ابدأ المستند مباشرة بعنوانه أو ديباجته القانونية اللازمة، دون ترويسة مكتب أو اسم محامٍ أو عنوان أو هاتف أو شعار أو بيانات اتصال، ودون تكرار بيانات المحامي. لا تخلط التوصية بمتن المستند. اجعل كل فكرة في فقرة مستقلة، وافصل بين الفقرات بسطر فارغ واحد فقط عند الحاجة، ولا تكدّس الفقرات ولا تضف أسطراً فارغة متتابعة أو مسافات شكلية عشوائية. حافظ على فواصل الأسطر المقصودة داخل العناوين والقوائم. أكمل جميع أقسام نوع المستند والطلبات والخاتمة اللازمة، ولا تتوقف عند منتصفه.`;
 
+    const selectedTemplateForStage = extractVaultTemplate(selectedVaultContext);
+    const templateFirstStage = draftingPipelineStage === 'draft' && Boolean(selectedTemplateForStage);
+    const effectivePrompt = templateFirstStage
+      ? `${prompt}\n\n[قيد المرحلة الأولى عند وجود نموذج محدد من خزنة المحامي — إلزامي] لا تنشئ المستند ولا تكتب أي فقرة من متنه ولا تستخدم قالباً مستقلاً. مهمتك في هذه المرحلة تحليل الوقائع والدفوع والطلبات وتحديد القرار القانوني الذي يجب تنفيذه فقط. أخرج توصية تنفيذية موجزة داخل [[AMIN_STRATEGY]] و[[/AMIN_STRATEGY]]، ثم توقف. لا تخرج [[AMIN_DOCUMENT]] أو أي متن مستند. المستند النهائي سيُبنى في المرحلة التالية على النص الأصلي للنموذج المختار وحده، باستبدالات بيانات محددة فقط.`
+      : prompt;
+
+
     const continuationContext = [
       '[سياق استكمال مضغوط — لا تعِد إرسال المستندات أو النصوص الخام]',
       legalReasoningProtocol,
@@ -790,6 +799,9 @@ export default async function handler(req: any, res: any) {
       draftingVaultContext && !isStyleOnlyVaultReference && !isFormatOnlyVaultReference ? '[أولوية استكمال النموذج] تابع النص بنفس ألفاظ النموذج وعباراته وترتيب فقراته. لا تنشئ صياغة بديلة ولا تضف أو تحذف. استبدل البيانات فقط. لا تضف رقماً قومياً أو أي بيانات تعريفية غير موجودة في النموذج أو ملف القضية. عند غياب بيان اترك [يستكمل].' : '',
       'استكمل من آخر موضع في النص السابق. لا تكرر النص المكتمل، ولا تضف وقائع أو طلبات أو أسانيد غير واردة. يُحظر استخدام قالب قانوني عام أو صياغة عامة؛ إذا تعذر الوصول إلى نموذج شخصي صالح، أوقف المهمة واطلب من المحامي اختيار نموذج من خزنته.'
     ].filter(Boolean).join('\n\n');
+    const effectiveContinuationContext = templateFirstStage
+      ? 'استكمل التحليل القانوني والتوصية التنفيذية فقط داخل علامة AMIN_STRATEGY. لا تنشئ متن المستند؛ النموذج الأصلي سيُطبّق في المرحلة التالية.'
+      : continuationContext;
 
     if (body?.stream === true) {
       res.statusCode = 200;
@@ -825,7 +837,7 @@ export default async function handler(req: any, res: any) {
       try {
         // Forward actual model chunks as they arrive. The generator keeps
         // handling continuation internally while the client sees live output.
-        await generateDeepLegalResponse(prompt, writeChunk, { legalResearch, resumeText: typeof _resumePartialText === 'string' ? _resumePartialText : '', continuationContext, deadlineAt: draftingAnalysisDeadline, onConnection: typeof body?._onGeminiConnection === 'function' ? body._onGeminiConnection : undefined, excludedModels: activeDraftingExcludedModels });
+        await generateDeepLegalResponse(effectivePrompt, writeChunk, { legalResearch, resumeText: typeof _resumePartialText === 'string' ? _resumePartialText : '', continuationContext: effectiveContinuationContext, deadlineAt: draftingAnalysisDeadline, onConnection: typeof body?._onGeminiConnection === 'function' ? body._onGeminiConnection : undefined, excludedModels: activeDraftingExcludedModels });
         const finalTail = isContractDraftBody(body) ? nationalIdRedactionTail : redactNationalIdsFromText(nationalIdRedactionTail);
         if (finalTail) res.write(JSON.stringify({ type: 'chunk', text: finalTail }) + '\n');
         if (!streamedAny) throw new Error('لم تُنتج خدمة الذكاء الاصطناعي نتيجة صالحة.');
@@ -847,7 +859,7 @@ export default async function handler(req: any, res: any) {
       }
     }
 
-    const resultText = await generateDeepLegalResponse(prompt, undefined, { legalResearch, resumeText: typeof _resumePartialText === 'string' ? _resumePartialText : '', continuationContext, deadlineAt: draftingAnalysisDeadline, onConnection: typeof body?._onGeminiConnection === 'function' ? body._onGeminiConnection : undefined, excludedModels: activeDraftingExcludedModels });
+    const resultText = await generateDeepLegalResponse(effectivePrompt, undefined, { legalResearch, resumeText: typeof _resumePartialText === 'string' ? _resumePartialText : '', continuationContext: effectiveContinuationContext, deadlineAt: draftingAnalysisDeadline, onConnection: typeof body?._onGeminiConnection === 'function' ? body._onGeminiConnection : undefined, excludedModels: activeDraftingExcludedModels });
     const safeResultText = isContractDraftBody(body) ? resultText : redactNationalIdsFromText(resultText);
     if (!safeResultText.trim()) throw new Error('لم تُنتج خدمة الذكاء الاصطناعي نتيجة صالحة.');
     const finalUsage = await consumeOperation(req, 'gemini-operation');

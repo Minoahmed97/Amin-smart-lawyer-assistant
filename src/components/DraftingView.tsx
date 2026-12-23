@@ -10,7 +10,7 @@ import {
   getSavedDraftJobReference,
   clearSavedDraftJobReference,
 } from '../services/aiService.ts';
-import { getAllLawModels, recommendLawyerReference, type LawVaultReferenceRecommendation } from '../utils/legalVaultService.ts';
+import { getAllLawModels, type LawVaultReferenceRecommendation } from '../utils/legalVaultService.ts';
 import {
   FileText,
   Sparkles,
@@ -36,6 +36,7 @@ import {
 import { copyTextSafely, shareLegalDoc } from '../utils/clipboardHelper.ts';
 import { exportLegalDocToWord } from '../utils/exportHelper.ts';
 import { getLegalDocTemplates, LegalDocTemplate } from '../utils/legalTemplateService.ts';
+import { downloadLegalVaultOriginalFileBlob, getLegalVaultOriginalFiles, type LegalVaultOriginalFile } from '../utils/legalVaultOriginalFiles.ts';
 import { persistentStorage } from '../utils/persistentStorage.ts';
 import { getDraftResult, setDraftResult, removeDraftResult } from '../utils/draftResultStorage.ts';
 import { AppliedRulesAuditBadge } from './AppliedRulesAuditBadge.tsx';
@@ -151,11 +152,14 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
   const [fontSizePt, setFontSizePt] = useState<number>(18);
   const [fontFamily, setFontFamily] = useState<'traditional' | 'amiri'>('traditional');
   const [isLiveEditing, setIsLiveEditing] = useState<boolean>(false);
+  const [vaultModels, setVaultModels] = useState<ReturnType<typeof getAllLawModels>>([]);
+  const [selectedVaultModelId, setSelectedVaultModelId] = useState<string>(() => persistentStorage.getItem(`amin_drafting_vault_model_${sanitizeDraftJobUserId(userId)}`, ''));
+  const [activeDraftVaultModelId, setActiveDraftVaultModelId] = useState<string>('');
+  const [originalVaultFiles, setOriginalVaultFiles] = useState<LegalVaultOriginalFile[]>([]);
   const [vaultModelsCount, setVaultModelsCount] = useState<number>(0);
   const [pendingVaultReference, setPendingVaultReference] = useState<LawVaultReferenceRecommendation | null>(null);
   const [pendingTemplateApproval, setPendingTemplateApproval] = useState<{ modelId: string; mode: 'full' | 'closest'; additions: Array<{ after: string; text: string; reason?: string }> } | null>(null);
   const [vaultReferenceMode, setVaultReferenceMode] = useState<'full' | 'closest'>('full');
-  const [rejectedVaultReferenceIds, setRejectedVaultReferenceIds] = useState<string[]>([]);
 
   const [wordTemplates, setWordTemplates] = useState<LegalDocTemplate[]>([]);
   const [templateMode, setTemplateMode] = useState<'auto' | 'manual'>('auto');
@@ -166,6 +170,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
   const draftRestoreRef = useRef(0);
   const clearPersistenceRef = useRef(false);
 
+  const activeDraftVaultModel = vaultModels.find((model) => model.id === (activeDraftVaultModelId || selectedVaultModelId)) || null;
   const statuteVerification = splitStatuteVerificationReport(generatedBrief);
   const legalStrategyOutput = splitLegalStrategyOutput(statuteVerification.document);
   const legalStrategyRecommendation = legalStrategyOutput.strategy;
@@ -297,8 +302,23 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
 
   useEffect(() => {
     const models = getAllLawModels(userId);
+    setVaultModels(models);
     setVaultModelsCount(models.length);
+    const savedModelId = persistentStorage.getItem(`amin_drafting_vault_model_${sanitizeDraftJobUserId(userId)}`, '');
+    setSelectedVaultModelId(models.some((model) => model.id === savedModelId) ? savedModelId : '');
     void getLegalDocTemplates(userId).then(setWordTemplates).catch((error) => console.warn('Could not load Word templates:', error));
+    void getLegalVaultOriginalFiles(userId).then(setOriginalVaultFiles).catch((error) => console.warn('Could not load original lawyer Word files:', error));
+  }, [userId]);
+
+  useEffect(() => {
+    const refreshVault = () => {
+      const models = getAllLawModels(userId);
+      setVaultModels(models);
+      setVaultModelsCount(models.length);
+      void getLegalVaultOriginalFiles(userId).then(setOriginalVaultFiles).catch((error) => console.warn('Could not refresh original lawyer Word files:', error));
+    };
+    window.addEventListener('judicial_legal_vault_updated', refreshVault);
+    return () => window.removeEventListener('judicial_legal_vault_updated', refreshVault);
   }, [userId]);
 
   useEffect(() => {
@@ -552,37 +572,24 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
       setDraftError('يرجى كتابة وقائع الدعوى أو رفع ملف المستندات أولاً.');
       return;
     }
-    const requestedWorkType = formData.judicialWorkType === '__custom__'
-      ? (formData.customJudicialWorkType || '').trim()
-      : (formData.judicialWorkType || formData.briefType || formData.caseContext?.selectedDocumentType || '').trim();
-    const recommendation = recommendLawyerReference({
-      courtType: formData.courtType,
-      briefType: formData.briefType,
-      judicialWorkType: requestedWorkType,
-      factsOrSubject: formData.facts,
-    }, userId, rejectedVaultReferenceIds);
-    if (!recommendation) {
-      setDraftError('لم يتبقَّ نموذج مرجعي متاح للمراجعة في الخزينة. أزل رفض النماذج أو أضف نموذجاً مناسباً ثم أعد المحاولة.');
+    const selectedModel = vaultModels.find((model) => model.id === selectedVaultModelId);
+    if (!selectedModel) {
+      setDraftError('اختر بنفسك النموذج الذي تريد أن تُبنى عليه الصياغة من قائمة خزنة المحامي أولاً.');
       return;
     }
-    setVaultReferenceMode(recommendation.exactTypeMatch ? 'full' : 'closest');
-    setPendingVaultReference(recommendation);
-  };
-
-  const rejectPendingVaultReference = () => {
-    if (!pendingVaultReference) return;
-    const rejected = [...rejectedVaultReferenceIds, pendingVaultReference.model.id];
-    setRejectedVaultReferenceIds(rejected);
     const requestedWorkType = formData.judicialWorkType === '__custom__'
       ? (formData.customJudicialWorkType || '').trim()
       : (formData.judicialWorkType || formData.briefType || formData.caseContext?.selectedDocumentType || '').trim();
-    const next = recommendLawyerReference({
-      courtType: formData.courtType,
-      briefType: formData.briefType,
-      judicialWorkType: requestedWorkType,
-      factsOrSubject: formData.facts,
-    }, userId, rejected);
-    setPendingVaultReference(next);
+    const normalize = (value: string) => value.toLowerCase().replace(/[ًٌٍَُِّْـ]/g, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/[^\u0600-\u06FFa-z0-9\s]/gi, ' ').replace(/\s+/g, ' ').trim();
+    const exactTypeMatch = Boolean(requestedWorkType && normalize(selectedModel.judicialWorkType || selectedModel.category || '').includes(normalize(requestedWorkType)));
+    setPendingVaultReference({
+      model: selectedModel,
+      score: 0,
+      exactTypeMatch,
+      sameDocumentFamily: exactTypeMatch,
+      sameLegalFamily: false,
+      sameCourt: false,
+    });
   };
 
   const startDraftGeneration = async (referenceModelId: string, referenceMode: 'full' | 'closest', approvedTemplateAdditions: Array<{ after: string; text: string; reason?: string }> = []) => {
@@ -591,6 +598,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     resultCaseIdRef.current = formData.caseContext?.caseId || null;
     caseResultIdRef.current = formData.caseContext?.caseId ? `result-${formData.caseContext.caseId}-draft-${Date.now()}` : null;
     const operationId = ++resultOperationRef.current;
+    setActiveDraftVaultModelId(referenceModelId);
     setGeneratedBriefFingerprint(draftCaseFingerprint);
     clearPersistedDraftResult();
     setIsLoading(true);
@@ -760,22 +768,41 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     }
   };
 
-  const exportToWord = () => {
+  const exportToWord = async () => {
     if (!generatedDocument) return;
     const briefTitle = formData.briefType || 'مذكرة_قضائية';
+    const selectedModel = activeDraftVaultModel;
+    const isWordModel = /\.docx$/i.test(String(selectedModel?.originalFileName || selectedModel?.fileName || ''));
+    if (selectedModel && isWordModel) {
+      const matchingFiles = originalVaultFiles.filter((file) => file.fileName === (selectedModel.originalFileName || selectedModel.fileName));
+      const originalFileId = selectedModel.originalFileId || (matchingFiles.length === 1 ? matchingFiles[0].id : '');
+      if (!originalFileId) {
+        window.alert('النموذج المختار ملف Word، لكن لا يوجد ربط موثوق بملفه الأصلي في الخزنة. أعد رفع النموذج الأصلي إلى الخزنة قبل التصدير.');
+        return;
+      }
+      try {
+        const templateBlob = await downloadLegalVaultOriginalFileBlob(originalFileId, userId);
+        await exportLegalDocToWord(generatedDocument, briefTitle, {
+          userId, officeName, templateMode: 'manual', templateId: selectedModel.id, templateBlob,
+          courtType: formData.courtType,
+          workType: formData.customJudicialWorkType || formData.judicialWorkType || formData.briefType,
+          facts: formData.facts, caseTitle: formData.caseTitle, caseNumber: formData.caseNumber,
+          sessionDate: formData.sessionDate, clientName: formData.clientName, clientRole: formData.clientRole,
+          opponentName: formData.opponentName,
+        });
+        return;
+      } catch (error: any) {
+        console.error('Original lawyer Word template export failed:', error);
+        window.alert(error?.message || 'تعذر استرجاع ملف Word الأصلي للنموذج المختار.');
+        return;
+      }
+    }
     void exportLegalDocToWord(generatedDocument, briefTitle, {
-      userId,
-      officeName,
-      templateMode,
-      templateId: selectedTemplateId || undefined,
+      userId, officeName, templateMode, templateId: selectedTemplateId || undefined,
       courtType: formData.courtType,
       workType: formData.customJudicialWorkType || formData.judicialWorkType || formData.briefType,
-      facts: formData.facts,
-      caseTitle: formData.caseTitle,
-      caseNumber: formData.caseNumber,
-      sessionDate: formData.sessionDate,
-      clientName: formData.clientName,
-      clientRole: formData.clientRole,
+      facts: formData.facts, caseTitle: formData.caseTitle, caseNumber: formData.caseNumber,
+      sessionDate: formData.sessionDate, clientName: formData.clientName, clientRole: formData.clientRole,
       opponentName: formData.opponentName,
     });
   };
@@ -1219,6 +1246,18 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
             />
           </div>
 
+          <div className="rounded-xl border border-amber-500/50 bg-slate-950/70 p-3 space-y-2">
+            <label className="block text-xs font-bold text-amber-200" htmlFor="lawyer-vault-model-select">اختر بنفسك النموذج الذي ستُبنى عليه الصياغة:</label>
+            <select id="lawyer-vault-model-select" value={selectedVaultModelId} onChange={(e) => {
+              setSelectedVaultModelId(e.target.value);
+              persistentStorage.setItem(`amin_drafting_vault_model_${sanitizeDraftJobUserId(userId)}`, e.target.value);
+            }} className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2.5 text-xs text-white">
+              <option value="">-- اختر نموذجًا محددًا من خزنتك --</option>
+              {vaultModels.map((model) => <option key={model.id} value={model.id}>{model.title} — {model.judicialWorkType || model.category || 'غير مصنف'}{model.originalFileId || /\.docx$/i.test(model.originalFileName || model.fileName || '') ? ' · Word أصلي مرتبط' : ''}</option>)}
+            </select>
+            <p className="text-[10px] leading-5 text-slate-400">لن يختار أمين نموذجًا بدلاً منك. النموذج الذي تحدده هنا هو المرجع النصي الحاكم، وإذا كان له ملف DOCX أصلي فسيُستخدم الملف نفسه عند تصدير المستند.</p>
+          </div>
+
           {pendingTemplateApproval && (
             <div className="rounded-xl border border-sky-400/60 bg-slate-950 p-4 space-y-3" role="dialog" aria-modal="true" aria-labelledby="template-approval-title">
               <h4 id="template-approval-title" className="text-sm font-bold text-sky-200">موافقتك مطلوبة قبل إضافة فقرة جديدة</h4>
@@ -1239,14 +1278,14 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
           {pendingVaultReference && (
             <div className="rounded-xl border border-amber-400/60 bg-slate-950 p-4 space-y-3" role="dialog" aria-modal="true" aria-labelledby="vault-reference-review-title">
               <div className="flex items-center justify-between gap-2">
-                <h4 id="vault-reference-review-title" className="text-sm font-bold text-amber-200">مراجعة النموذج المرجعي قبل الصياغة</h4>
-                <span className="text-[10px] rounded-full border border-amber-500/40 px-2 py-1 text-amber-200">{pendingVaultReference.exactTypeMatch ? 'مطابقة نوع المستند' : 'أقرب نموذج متاح — يُستخدم كاملاً'}</span>
+                <h4 id="vault-reference-review-title" className="text-sm font-bold text-amber-200">تأكيد النموذج الذي اخترته قبل الصياغة</h4>
+                <span className="text-[10px] rounded-full border border-amber-500/40 px-2 py-1 text-amber-200">اختيارك اليدوي</span>
               </div>
               <div className="rounded-lg border border-slate-700 bg-slate-900 p-3 space-y-1 text-xs text-slate-200">
                 <p><strong className="text-white">اسم النموذج:</strong> {pendingVaultReference.model.title}</p>
                 <p><strong className="text-white">نوعه بالخزينة:</strong> {pendingVaultReference.model.judicialWorkType || pendingVaultReference.model.category || 'غير محدد'}</p>
-                <p><strong className="text-white">سبب الاختيار:</strong> {pendingVaultReference.exactTypeMatch ? 'مطابق لنوع العمل المطلوب، مع مراعاة المحكمة والفرع القانوني.' : 'أقرب نموذج من خزنتك بحسب الفرع القانوني وجهة القضاء وموضوع المهمة؛ لا توجد مطابقة حرفية لنوع المستند.'}</p>
-                <p><strong className="text-white">الغرض المقترح:</strong> {pendingVaultReference.exactTypeMatch ? 'البناء والأسلوب وتسلسل الفقرات معاً، دون نقل بيانات القضية المرجعية.' : 'استخدام نموذجك الأقرب كاملاً، مع تكييف نوع المستند المطلوب مع الحفاظ على بناء المحامي وعباراته.'}</p>
+                <p><strong className="text-white">حالة المطابقة:</strong> {pendingVaultReference.exactTypeMatch ? 'نوع النموذج قريب من نوع العمل المطلوب.' : 'قد يختلف نوع النموذج عن نوع العمل المطلوب؛ لن يُغيّر أمين نوع المستند من تلقاء نفسه.'}</p>
+                <p><strong className="text-white">مصدر الاختيار:</strong> أنت اخترت هذا النموذج صراحةً من قائمة الخزنة، ولن يستبدله النظام بمرشح آخر.</p>
               </div>
               <div className="space-y-2">
                 <p className="text-xs font-bold text-amber-200">اختر أحد الخيارين لطريقة استخدام نموذجك:</p>
@@ -1262,15 +1301,8 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
               <p className="text-[11px] leading-relaxed text-slate-400">لن تبدأ الصياغة قبل اختيارك. لا تستخدم قوالب عامة؛ النموذج المختار من خزنتك هو المرجع، وتُستبدل بيانات القضية القديمة ببيانات القضية الحالية فقط.</p>
               <div className="flex flex-wrap gap-2">
                 <button type="button" onClick={() => { const id = pendingVaultReference.model.id; setPendingVaultReference(null); void startDraftGeneration(id, vaultReferenceMode); }} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-600">اعتماد الاختيار وبدء الصياغة</button>
-                <button type="button" onClick={rejectPendingVaultReference} className="rounded-lg border border-rose-500/50 bg-rose-950/40 px-3 py-2 text-xs font-bold text-rose-200 hover:bg-rose-900/50">رفض النموذج والبحث عن آخر</button>
-                <button type="button" onClick={() => setPendingVaultReference(null)} className="rounded-lg border border-slate-600 px-3 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800">إلغاء</button>
+                <button type="button" onClick={() => setPendingVaultReference(null)} className="rounded-lg border border-slate-600 px-3 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800">العودة لاختيار نموذج آخر</button>
               </div>
-            </div>
-          )}
-          {pendingVaultReference === null && rejectedVaultReferenceIds.length > 0 && (
-            <div className="rounded-lg border border-slate-700 bg-slate-900/70 p-2 text-[11px] text-slate-300">
-              تم استبعاد النماذج التي رفضتها من الترشيح الحالي. اضغط «الصياغة القانونية» لعرض النموذج التالي.
-              <button type="button" onClick={() => setRejectedVaultReferenceIds([])} className="mr-2 text-amber-300 underline">إعادة ضبط الرفض</button>
             </div>
           )}
           <button
@@ -1337,18 +1369,24 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
               )}
               {generatedBrief && (
                 <div className="w-full flex flex-wrap items-center gap-2 rounded-lg border border-slate-700 bg-slate-950/60 p-2">
-                  <label className="text-[11px] font-bold text-slate-300" htmlFor="word-template-mode">قالب الطباعة:</label>
-                  <select id="word-template-mode" value={templateMode} onChange={(e) => setTemplateMode(e.target.value as 'auto' | 'manual')} className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-white">
-                    <option value="auto">اختيار تلقائي حسب نوع القضية</option>
-                    <option value="manual">أختار قالبًا بنفسي</option>
-                  </select>
-                  {templateMode === 'manual' && (
-                    <select value={selectedTemplateId} onChange={(e) => setSelectedTemplateId(e.target.value)} className="min-w-[180px] flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-white">
-                      <option value="">اختر قالب وورد محفوظًا</option>
-                      {wordTemplates.map((template) => <option key={template.id} value={template.id}>{template.title} — {template.courtType} / {template.workType}</option>)}
-                    </select>
+                  {activeDraftVaultModel && /\.docx$/i.test(String(activeDraftVaultModel.originalFileName || activeDraftVaultModel.fileName || '')) && activeDraftVaultModel.originalFileId ? (
+                    <span className="text-[11px] font-bold text-emerald-300">سيُستخدم ملف Word الأصلي للنموذج المختار: {activeDraftVaultModel.title}</span>
+                  ) : (
+                    <>
+                      <label className="text-[11px] font-bold text-slate-300" htmlFor="word-template-mode">قالب الطباعة المستقل:</label>
+                      <select id="word-template-mode" value={templateMode} onChange={(e) => setTemplateMode(e.target.value as 'auto' | 'manual')} className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-white">
+                        <option value="auto">اختيار تلقائي حسب نوع القضية</option>
+                        <option value="manual">أختار قالبًا بنفسي</option>
+                      </select>
+                      {templateMode === 'manual' && (
+                        <select value={selectedTemplateId} onChange={(e) => setSelectedTemplateId(e.target.value)} className="min-w-[180px] flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-white">
+                          <option value="">اختر قالب وورد محفوظًا</option>
+                          {wordTemplates.map((template) => <option key={template.id} value={template.id}>{template.title} — {template.courtType} / {template.workType}</option>)}
+                        </select>
+                      )}
+                      <span className="text-[10px] text-slate-400">{wordTemplates.length ? `${wordTemplates.length} قالب وورد مستقل` : 'لا توجد قوالب Word مستقلة محفوظة'}</span>
+                    </>
                   )}
-                  <span className="text-[10px] text-slate-400">{wordTemplates.length ? `${wordTemplates.length} قالب وورد أصلي` : 'لا توجد قوالب وورد أصلية بعد؛ سيُستخدم التنسيق العام'}</span>
                 </div>
               )}
               {generatedBrief && (

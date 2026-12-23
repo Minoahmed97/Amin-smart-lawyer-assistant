@@ -150,6 +150,9 @@ export interface LawModelItem {
   weight: number; // 1 to 5
   notes?: string;
   fileName?: string;
+  /** Server-side original DOCX file linked to this exact vault model. */
+  originalFileId?: string;
+  originalFileName?: string;
   createdAt: string;
   source: 'uploaded' | 'custom' | 'system';
   updatedAt?: string;

@@ -100,6 +100,7 @@ export const LegalVaultView: React.FC<LegalVaultViewProps> = ({
       notes: formNotes.trim(),
       source: 'custom',
     }, userId);
+    window.dispatchEvent(new Event('judicial_legal_vault_updated'));
     setFormTitle('');
     setFormContent('');
     setFormNotes('');
@@ -129,7 +130,13 @@ export const LegalVaultView: React.FC<LegalVaultViewProps> = ({
     if (sourceFile) {
       let originalSaved = false;
       try {
-        await saveLegalVaultOriginalFile(sourceFile, userId, text);
+        const originalFile = await saveLegalVaultOriginalFile(sourceFile, userId, text);
+        if (sourceFile.name.toLowerCase().endsWith('.docx')) {
+          const linkedModel = updateLawModel(saved.id, { originalFileId: originalFile.id, originalFileName: originalFile.fileName }, userId);
+          if (linkedModel) setSelectedModel(linkedModel);
+          refreshModels();
+          window.dispatchEvent(new Event('judicial_legal_vault_updated'));
+        }
         await refreshOriginalFiles();
         originalSaved = true;
       } catch (error) {
