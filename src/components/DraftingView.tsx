@@ -1231,7 +1231,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
                 </div>
               ))}
               <div className="flex flex-wrap gap-2">
-                <button type="button" onClick={() => { const pending = pendingTemplateApproval; setPendingTemplateApproval(null); void startDraftGeneration(pending.modelId, pending.mode, pending.additions); }} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-600">أوافق على إضافة الفقرة وواصل</button>
+                <button type="button" onClick={() => { const pending = pendingTemplateApproval; if (!pending) return; setPendingTemplateApproval(null); void startDraftGeneration(pending.modelId, pending.mode, pending.additions); }} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-600">أوافق على إضافة الفقرة وواصل</button>
                 <button type="button" onClick={() => { setPendingTemplateApproval(null); setDraftError('تم إيقاف الصياغة؛ لم تتم إضافة الفقرة المقترحة.'); }} className="rounded-lg border border-rose-500/50 bg-rose-950/40 px-3 py-2 text-xs font-bold text-rose-200 hover:bg-rose-900/50">رفض الإضافة وإيقاف الصياغة</button>
               </div>
             </div>
