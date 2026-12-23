@@ -814,8 +814,8 @@ export default async function handler(req: any, res: any) {
     const resultText = await generateDeepLegalResponse(prompt, undefined, { legalResearch, resumeText: typeof _resumePartialText === 'string' ? _resumePartialText : '', continuationContext, deadlineAt: draftingAnalysisDeadline, onConnection: typeof body?._onGeminiConnection === 'function' ? body._onGeminiConnection : undefined, excludedModels: activeDraftingExcludedModels });
     const safeResultText = isContractDraftBody(body) ? resultText : redactNationalIdsFromText(resultText);
     if (!safeResultText.trim()) throw new Error('لم تُنتج خدمة الذكاء الاصطناعي نتيجة صالحة.');
-    const usage = await consumeOperation(req, 'gemini-operation');
-    return res.json({ result: safeResultText, remainingCredits: usage.remainingCredits, trialRemaining: usage.trialRemaining });
+    const finalUsage = await consumeOperation(req, 'gemini-operation');
+    return res.json({ result: safeResultText, remainingCredits: finalUsage.remainingCredits, trialRemaining: finalUsage.trialRemaining });
   } catch (err: any) {
     console.error('Error in /api/gemini/counter-brief:', err);
     const statusCode = Number(err?.statusCode);
