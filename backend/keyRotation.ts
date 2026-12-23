@@ -110,7 +110,7 @@ function markRotationFailure(
     // Do not retry the exhausted model with the remaining keys.
     if (quotaOnlyKeyExclusion && pool === 'general') {
       const modelQuota = getDraftingModelQuotaCooldown(error, model);
-      const diagnosticText = (() => { try { return JSON.stringify(error).toLowerCase(); } catch { return message; } })();
+      const diagnosticText = (() => { try { return `${String(error?.message || '')} ${JSON.stringify(error)}`.toLowerCase(); } catch { return message; } })();
       const dailyQuota = Boolean(modelQuota) || /per day|daily|requests per day|quota exceeded for metric|generate_content_free_tier_requests|generaterequestsperdaypermodel/.test(diagnosticText);
       const retryMatch = diagnosticText.match(/retry in\s+(?:(\d+)h\s*)?(?:(\d+)m\s*)?(?:(\d+(?:\.\d+)?)s)?/i);
       const retryMs = retryMatch
@@ -249,7 +249,9 @@ function getDraftingGeminiErrorKind(error: any): 'quota' | 'invalid' | 'temporar
     }
     // QuotaFailure details are retained for diagnostics, but do not by
     // themselves prove that every model using this key has exhausted quota.
-    for (const candidate of Object.values(value)) visit(candidate, depth + 1);
+    for (const candidate of [value.message, value.status, value.statusCode, value.code, value.details, value.error, value.cause, value.response, ...Object.values(value)]) {
+      if (candidate !== undefined) visit(candidate, depth + 1);
+    }
   };
 
   visit(error);
@@ -267,7 +269,7 @@ function getDraftingGeminiErrorKind(error: any): 'quota' | 'invalid' | 'temporar
   // model-specific or rate-specific limit. Try the other models and keys.
   // Exclude a whole key only when the response explicitly says project-wide
   // quota or billing/spend cap.
-  // A spent daily quota will not recover in minutes: exclude the key and move on.
+  // A per-model daily quota cools only that model; other models on the same key remain eligible.
   const dailyQuota = /requests?\s+per\s+day|generate[_ ]content[_ ]free[_ ]tier[_ ]requests|generaterequestsperdayperprojectpermodel/.test(normalizedMessage);
   if (explicitSpendCap || explicitProjectQuota || dailyQuota) return 'quota';
 
@@ -305,7 +307,9 @@ function getDraftingModelQuotaCooldown(error: any, attemptedModel: string): { mo
       for (const item of value) visit(item, depth + 1);
       return;
     }
-    for (const nested of Object.values(value)) visit(nested, depth + 1);
+    for (const nested of [value.message, value.status, value.statusCode, value.code, value.details, value.error, value.cause, value.response, ...Object.values(value)]) {
+      if (nested !== undefined) visit(nested, depth + 1);
+    }
   };
   visit(error);
   const normalized = fragments.join(' ').replace(/\\"/g, '"').toLowerCase();
