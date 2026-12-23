@@ -153,6 +153,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
   const [isLiveEditing, setIsLiveEditing] = useState<boolean>(false);
   const [vaultModelsCount, setVaultModelsCount] = useState<number>(0);
   const [pendingVaultReference, setPendingVaultReference] = useState<LawVaultReferenceRecommendation | null>(null);
+  const [pendingTemplateApproval, setPendingTemplateApproval] = useState<{ modelId: string; mode: 'full' | 'closest'; additions: Array<{ after: string; text: string; reason?: string }> } | null>(null);
   const [vaultReferenceMode, setVaultReferenceMode] = useState<'full' | 'closest'>('full');
   const [rejectedVaultReferenceIds, setRejectedVaultReferenceIds] = useState<string[]>([]);
 
@@ -584,7 +585,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     setPendingVaultReference(next);
   };
 
-  const startDraftGeneration = async (referenceModelId: string, referenceMode: 'full' | 'closest') => {
+  const startDraftGeneration = async (referenceModelId: string, referenceMode: 'full' | 'closest', approvedTemplateAdditions: Array<{ after: string; text: string; reason?: string }> = []) => {
 
     draftRestoreRef.current += 1;
     resultCaseIdRef.current = formData.caseContext?.caseId || null;
@@ -645,7 +646,9 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
         userId,
         vaultReferenceModelId: referenceModelId,
         vaultReferenceMode: referenceMode,
+        approvedTemplateAdditions,
       }, (chunk) => {
+        if (chunk.includes('[[AMIN_TEMPLATE_APPROVAL_REQUIRED]]')) return;
         if (operationId === resultOperationRef.current) {
           const savedPartial = persistentStorage.getItem(draftResultStorageKey, '');
           persistDraftResult(savedPartial + chunk);
@@ -653,6 +656,17 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
           setGeneratedBrief((current) => current + chunk);
         }
       }, (stage) => { if (operationId === resultOperationRef.current) setGenerationStage(stage === 'reviewing' ? 'reviewing' : 'drafting'); });
+      const approvalMarkerIndex = aiText.indexOf('[[AMIN_TEMPLATE_APPROVAL_REQUIRED]]');
+      if (approvalMarkerIndex >= 0 && operationId === resultOperationRef.current) {
+        const approvalPayload = JSON.parse(aiText.slice(approvalMarkerIndex + '[[AMIN_TEMPLATE_APPROVAL_REQUIRED]]'.length).trim());
+        const additions = Array.isArray(approvalPayload?.proposedAdditions) ? approvalPayload.proposedAdditions : [];
+        if (!additions.length) throw new Error('تعذر تحديد موضع الإضافة المقترحة. لم يتم تعديل النموذج.');
+        setPendingTemplateApproval({ modelId: referenceModelId, mode: referenceMode, additions });
+        setGeneratedBrief('');
+        setDraftError('');
+        setRefineNote('توقفت الصياغة لحين مراجعة الفقرة الجديدة واعتمادها منك.');
+        return;
+      }
       if (aiText && operationId === resultOperationRef.current) {
         setGeneratedBrief(aiText);
         setGeneratedBriefFingerprint(draftCaseFingerprint);
@@ -1205,6 +1219,23 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
             />
           </div>
 
+          {pendingTemplateApproval && (
+            <div className="rounded-xl border border-sky-400/60 bg-slate-950 p-4 space-y-3" role="dialog" aria-modal="true" aria-labelledby="template-approval-title">
+              <h4 id="template-approval-title" className="text-sm font-bold text-sky-200">موافقتك مطلوبة قبل إضافة فقرة جديدة</h4>
+              <p className="text-xs leading-6 text-slate-300">النموذج لا يحتوي على هذه الفقرة، ولذلك لم يضفها أمين تلقائياً. راجع النص ووافق عليه فقط إذا كنت تريد إدراجه.</p>
+              {pendingTemplateApproval.additions.map((addition, index) => (
+                <div key={index} className="rounded-lg border border-slate-700 bg-slate-900 p-3 space-y-2 text-xs">
+                  <p className="text-amber-200 font-bold">الفقرة المقترحة {index + 1}</p>
+                  {addition.reason && <p className="text-slate-400">{addition.reason}</p>}
+                  <p className="whitespace-pre-wrap leading-7 text-slate-100">{addition.text}</p>
+                </div>
+              ))}
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={() => { const pending = pendingTemplateApproval; setPendingTemplateApproval(null); void startDraftGeneration(pending.modelId, pending.mode, pending.additions); }} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-600">أوافق على إضافة الفقرة وواصل</button>
+                <button type="button" onClick={() => { setPendingTemplateApproval(null); setDraftError('تم إيقاف الصياغة؛ لم تتم إضافة الفقرة المقترحة.'); }} className="rounded-lg border border-rose-500/50 bg-rose-950/40 px-3 py-2 text-xs font-bold text-rose-200 hover:bg-rose-900/50">رفض الإضافة وإيقاف الصياغة</button>
+              </div>
+            </div>
+          )}
           {pendingVaultReference && (
             <div className="rounded-xl border border-amber-400/60 bg-slate-950 p-4 space-y-3" role="dialog" aria-modal="true" aria-labelledby="vault-reference-review-title">
               <div className="flex items-center justify-between gap-2">
