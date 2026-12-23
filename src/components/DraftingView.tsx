@@ -171,6 +171,11 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
   const clearPersistenceRef = useRef(false);
 
   const activeDraftVaultModel = vaultModels.find((model) => model.id === (activeDraftVaultModelId || selectedVaultModelId)) || null;
+  const activeDraftOriginalMatches = activeDraftVaultModel
+    ? originalVaultFiles.filter((file) => file.fileName === (activeDraftVaultModel.originalFileName || activeDraftVaultModel.fileName))
+    : [];
+  const activeDraftOriginalFileId = activeDraftVaultModel?.originalFileId || (activeDraftOriginalMatches.length === 1 ? activeDraftOriginalMatches[0].id : '');
+  const activeDraftHasOriginalWord = Boolean(activeDraftVaultModel && /\.docx$/i.test(String(activeDraftVaultModel.originalFileName || activeDraftVaultModel.fileName || '')) && activeDraftOriginalFileId);
   const statuteVerification = splitStatuteVerificationReport(generatedBrief);
   const legalStrategyOutput = splitLegalStrategyOutput(statuteVerification.document);
   const legalStrategyRecommendation = legalStrategyOutput.strategy;
@@ -774,8 +779,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     const selectedModel = activeDraftVaultModel;
     const isWordModel = /\.docx$/i.test(String(selectedModel?.originalFileName || selectedModel?.fileName || ''));
     if (selectedModel && isWordModel) {
-      const matchingFiles = originalVaultFiles.filter((file) => file.fileName === (selectedModel.originalFileName || selectedModel.fileName));
-      const originalFileId = selectedModel.originalFileId || (matchingFiles.length === 1 ? matchingFiles[0].id : '');
+      const originalFileId = activeDraftOriginalFileId;
       if (!originalFileId) {
         window.alert('النموذج المختار ملف Word، لكن لا يوجد ربط موثوق بملفه الأصلي في الخزنة. أعد رفع النموذج الأصلي إلى الخزنة قبل التصدير.');
         return;
@@ -1369,7 +1373,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
               )}
               {generatedBrief && (
                 <div className="w-full flex flex-wrap items-center gap-2 rounded-lg border border-slate-700 bg-slate-950/60 p-2">
-                  {activeDraftVaultModel && /\.docx$/i.test(String(activeDraftVaultModel.originalFileName || activeDraftVaultModel.fileName || '')) && activeDraftVaultModel.originalFileId ? (
+                  {activeDraftHasOriginalWord ? (
                     <span className="text-[11px] font-bold text-emerald-300">سيُستخدم ملف Word الأصلي للنموذج المختار: {activeDraftVaultModel.title}</span>
                   ) : (
                     <>
