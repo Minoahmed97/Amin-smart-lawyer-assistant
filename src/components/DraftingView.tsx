@@ -1219,14 +1219,17 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
               </div>
               <div className="space-y-2">
                 <p className="text-xs font-bold text-amber-200">اختر طريقة الاستفادة من النموذج:</p>
+                {pendingVaultReference.exactTypeMatch ? (
                 <label className="flex items-start gap-2 rounded-lg border border-slate-700 p-2 text-xs text-slate-200">
                   <input type="radio" name="vault-reference-mode" checked={vaultReferenceMode === 'full'} onChange={() => setVaultReferenceMode('full')} />
                   <span><strong>استخدام النموذج كاملاً</strong><span className="block text-slate-400">الحفاظ على بنائه وأقسامه وتسلسل فقراته، مع استبدال بيانات القضية فقط. استخدمه إذا كان مطابقاً لنوع المستند.</span></span>
                 </label>
+                ) : (
                 <label className="flex items-start gap-2 rounded-lg border border-slate-700 p-2 text-xs text-slate-200">
                   <input type="radio" name="vault-reference-mode" checked={vaultReferenceMode === 'closest'} onChange={() => setVaultReferenceMode('closest')} />
                   <span><strong>استخدام أقرب نموذج كاملاً</strong><span className="block text-slate-400">إذا لم يوجد نموذج مطابق، يكيّف أقرب نموذج من الخزنة مع نوع الدعوى الحالية دون نقل وقائع النموذج.</span></span>
                 </label>
+                )}
                 <label className="flex items-start gap-2 rounded-lg border border-slate-700 p-2 text-xs text-slate-200">
                   <input type="radio" name="vault-reference-mode" checked={vaultReferenceMode === 'style-only'} onChange={() => setVaultReferenceMode('style-only')} />
                   <span><strong>أخذ أسلوب المحامي فقط</strong><span className="block text-slate-400">يستخدم طريقة الكتابة واللغة دون اتباع هيكل النموذج أو أقسامه.</span></span>
