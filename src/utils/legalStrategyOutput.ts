@@ -89,6 +89,7 @@ export interface DeconstructionTransferSections {
   defenses: string;
   documentType: string;
   sourceDocumentType: string;
+  judicialSystem: string;
   requests: string;
 }
 
@@ -99,6 +100,7 @@ export interface DeconstructionTransferSections {
 export function splitDeconstructionTransferOutput(raw: string): DeconstructionTransferSections {
   const source = String(raw || '');
   const names = [
+    'AMIN_TRANSFER_JUDICIAL_SYSTEM',
     'AMIN_TRANSFER_FACTS',
     'AMIN_TRANSFER_DEFENSES',
     'AMIN_TRANSFER_DOCUMENT_TYPE',
@@ -131,6 +133,7 @@ export function splitDeconstructionTransferOutput(raw: string): DeconstructionTr
     defenses: values.AMIN_TRANSFER_DEFENSES || '',
     documentType: values.AMIN_TRANSFER_DOCUMENT_TYPE || '',
     sourceDocumentType: values.AMIN_TRANSFER_SOURCE_DOCUMENT_TYPE || '',
+    judicialSystem: values.AMIN_TRANSFER_JUDICIAL_SYSTEM || '',
     requests: values.AMIN_TRANSFER_REQUESTS || '',
   };
 }
