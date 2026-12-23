@@ -97,41 +97,18 @@ const isFixed = (p: Element) =>
 
 export async function buildDocxFromTemplate(templateBlob: Blob, content: string): Promise<Blob> {
   const { zip, doc, paragraphs } = await openTemplate(templateBlob);
-  const oldLines = paragraphs.map((p) => clean(rawText(p)));
-  const newLines = content.split(/\r?\n/).map(clean).filter(Boolean);
+  const newLines = String(content).replace(/\r\n?/g, '\n').split('\n').map(clean).filter(Boolean);
   if (!newLines.length) throw new Error('المحتوى الجديد فارغ.');
 
-  let i = 0;
-  let j = 0;
-  let last: Element | null = null;
-  for (const [oi, nj] of [...align(oldLines, newLines), [oldLines.length, newLines.length] as [number, number]]) {
-    // بين نقطتي تطابق: فقرة مكان فقرة، ثم إضافة الزائد أو حذفه.
-    while (i < oi && j < nj) { setText(paragraphs[i], newLines[j++]); last = paragraphs[i++]; }
-    while (j < nj) {
-      const reference: Element = last || paragraphs[i] || paragraphs[paragraphs.length - 1];
-      const copy = reference.cloneNode(true) as Element;
-      Array.from(copy.getElementsByTagNameNS(W, 'r'))
-        .filter((run) => ['drawing', 'pict'].some((name) => run.getElementsByTagNameNS(W, name).length) || run.getElementsByTagNameNS(MC, 'AlternateContent').length)
-        .forEach((run) => run.remove());
-      Array.from(copy.getElementsByTagNameNS(W, 'sectPr')).forEach((node) => node.remove());
-      if (!ownTextNodes(copy).length) {
-        const run = copy.appendChild(doc.createElementNS(W, 'w:r'));
-        run.appendChild(doc.createElementNS(W, 'w:t'));
-      }
-      setText(copy, newLines[j++]);
-      reference.parentNode!.insertBefore(copy, last ? reference.nextSibling : reference);
-      last = copy;
-    }
-    while (i < oi) {
-      const paragraph = paragraphs[i++];
-      if (isFixed(paragraph)) setText(paragraph, '');
-      else paragraph.remove();
-    }
-    if (oi < oldLines.length) {
-      setText(paragraphs[oi], newLines[nj]);
-      last = paragraphs[oi];
-      i = oi + 1;
-      j = nj + 1;
+  // لا نعيد محاذاة الفقرات ولا نضيف/نحذف عناصر Word؛ كل فقرة تقابل موضعها الأصلي فقط.
+  if (newLines.length !== paragraphs.length) {
+    throw new Error('تم إيقاف تصدير Word: عدد فقرات النتيجة لا يطابق النموذج الأصلي، حفاظاً على بنية القالب.');
+  }
+
+  for (let index = 0; index < paragraphs.length; index += 1) {
+    setText(paragraphs[index], newLines[index]);
+    if (clean(rawText(paragraphs[index])) !== newLines[index]) {
+      throw new Error('تعذر التحقق من إحلال الفقرة رقم ' + (index + 1) + ' داخل ملف Word؛ لم يتم إنشاء الملف.');
     }
   }
 
