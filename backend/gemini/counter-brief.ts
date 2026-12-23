@@ -474,16 +474,16 @@ export default async function handler(req: any, res: any) {
     }
     // «عدّل على نموذجي»: مسار مستقل لا يمر بالتحليل أو بروتوكول الصياغة من الصفر.
     if (typeof baseTemplate === 'string' && baseTemplate.trim()) {
-      limitBodyString(baseTemplate, 120000, 'النموذج');
+      limitBodyString(baseTemplate, 24000, 'النموذج');
       const caseFields: Array<[string, unknown, number]> = [
         ['نوع المستند', effectiveWorkType || briefType, 120], ['المحكمة', courtType, 120], ['الدائرة', circuit, 120],
         ['رقم الدعوى', caseNumber, 80], ['الجلسة', sessionDate, 80], ['الموكل', clientName, 120],
         ['صفته', clientRole, 80], ['الخصم', opponentName, 120],
         ...(directExecution
-          ? [['تقرير التفنيد المعتمد', executionReport, 11000] as [string, unknown, number]]
+          ? [['تقرير التفنيد المعتمد', executionReport, 7000] as [string, unknown, number]]
           : [
-              ['الوقائع', facts, 5000], ['الدفوع', defenses, 2500],
-              ['الطلبات', requests || mandatoryRequests, 1800], ['تعليمات المحامي', customInstructions, 1000],
+              ['الوقائع', facts, 3500], ['الدفوع', defenses, 1500],
+              ['الطلبات', requests || mandatoryRequests, 1200], ['تعليمات المحامي', customInstructions, 700],
             ] as Array<[string, unknown, number]>),
       ];
       const caseData = caseFields
@@ -497,8 +497,8 @@ export default async function handler(req: any, res: any) {
           }
           return `${label}: ${text}`;
         }).join('\n');
-      if (caseData.length > 16000) {
-        const error: any = new Error('بيانات القضية أطول من الحد الآمن لمسار تعديل النموذج. اختصر المدخلات ثم أعد المحاولة؛ لم يُرسل طلب إلى Gemini.');
+      if (caseData.length > 10000) {
+        const error: any = new Error('بيانات القضية أطول من الحد المختصر لمسار تعديل النموذج. اختصر المدخلات ثم أعد المحاولة؛ لم يُرسل طلب إلى Gemini.');
         error.statusCode = 413;
         throw error;
       }
