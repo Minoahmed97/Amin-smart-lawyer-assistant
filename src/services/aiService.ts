@@ -816,24 +816,17 @@ async function callDirectGeminiApi(_prompt: string, _systemInstruction = EGYPTIA
 function buildEgyptianJurisdictionGuard(values: Array<string | undefined>): string {
   const text = values.filter(Boolean).join(' ').replace(/[\\u064B-\\u065F\\u0670]/g, '').toLowerCase();
   const isSignatureValidity = /صحه\\s*توقيع|صحة\\s*توقيع|دعوى\\s*صحه\\s*التوقيع|دعوى\\s*صحة\\s*التوقيع/.test(text);
-  const isCivilAppeal = /استئناف/.test(text) && /(مدني|مدنيه|صحه\\s*توقيع|صحة\\s*توقيع|عقد)/.test(text);
-  const isContractOrCivil = /عقد|مدني|مدنيه|مدنية|مطالبه|تعويض|فسخ/.test(text);
-  if (isSignatureValidity || isCivilAppeal) {
-    return `[قيد الاختصاص القضائي المصري — ملزم وغير قابل للتجاوز]
-نوع المنازعة: مدنية متعلقة بصحة التوقيع على عقد.
-جهة القضاء: القضاء العادي، والمحكمة الجزئية المدنية المختصة بحسب الاختصاص المحلي والنوعي.
-إذا كان المطلوب استئنافاً، فهو استئناف مدني تابع لدعوى صحة التوقيع أمام جهة الاستئناف المدنية المختصة.
-يحظر تماماً وصف النزاع بأنه إداري أو إحالة الاختصاص إلى مجلس الدولة أو محكمة القضاء الإداري أو المحكمة الإدارية العليا.
-لا تذكر مجلس الدولة أو أي جهة إدارية إلا إذا ورد في مستندات القضية الحالية نص صريح يثبت اتصال النزاع بها.
-لا تستنتج وقائع أو طلبات أو درجات تقاضٍ غير ثابتة بالمستندات؛ وإذا لم تتوافر بيانات تحديد المحكمة، اكتب "المحكمة الجزئية المختصة" دون اختراع اسم محكمة أو دائرة.`;
+  if (isSignatureValidity) {
+    return `[قيد الاختصاص القضائي المصري — ملزم في هذه المهمة]
+التصنيف القضائي: مدني — منازعة صحة توقيع على عقد أمام القضاء العادي.
+نوع المستند الأصلي (عقد) لا يغيّر نوع الدعوى المطلوبة. إذا كان المطلوب صحيفة صحة توقيع، فالتزم بوصفها دعوى مدنية، والمحكمة الجزئية المدنية المختصة بحسب الاختصاص المحلي والنوعي. وإذا كان المطلوب استئنافاً، فهو استئناف مدني تابع لها أمام جهة الاستئناف المدنية المختصة.
+يحظر وصفها بأنها دعوى إدارية أو أسرية أو جنائية، ويحظر إدخال مجلس الدولة أو محكمة القضاء الإداري أو المحكمة الإدارية العليا دون مستند من القضية الحالية يثبت اختصاصها.
+لا تخترع اسم المحكمة أو الدائرة أو رقم الدعوى أو أي بيانات غير متاحة.`;
   }
-  if (isContractOrCivil) {
-    return `[قيد الاختصاص القضائي المصري]
-المستند والوقائع الحالية تشير إلى علاقة تعاقدية/مدنية؛ الأصل عدم تحويلها إلى منازعة إدارية.
-لا تذكر مجلس الدولة أو محكمة القضاء الإداري أو أي جهة إدارية ما لم يثبت ذلك صراحةً من مستندات القضية الحالية.
-حدّد المحكمة المختصة وفق نوع الطلب والاختصاص الثابت، ولا تخترع جهة أو درجة تقاضٍ.`;
-  }
-  return '';
+  return `[تصنيف جهة القضاء — إلزامي قبل التفنيد أو الصياغة]
+صنّف الدعوى الحالية من واقع المستندات والطلبات والخصوم وجهة التقاضي، واختر تصنيفاً واحداً فقط: مدني/القضاء العادي، أسرة، مجلس الدولة/القضاء الإداري، جنائي. لا تخلط بين نوع المستند الأصلي ونوع الدعوى، ولا تجعل مجرد وجود عقد أو لفظ في مستند دليلاً كافياً على فرع قضائي بعينه.
+اذكر الدليل النصي الذي استندت إليه ودرجة الثقة. إذا لم تكفِ الأوراق فقل: غير محسوم — يلزم استكمال البيانات، ولا تخترع جهة قضائية.
+لا تذكر مجلس الدولة إلا إذا دلّت الأوراق على منازعة إدارية، ولا تذكر محكمة الأسرة إلا إذا دلّت على منازعة أحوال شخصية، ولا تصنف جنائياً إلا إذا دلّت على اتهام أو دعوى جنائية.`;
 }
 
 export async function deconstructBrief( params: { taskMode?: 'deconstruct' | 'reply'; opponentBriefText: string; courtType?: string; caseNature?: string; judicialWorkType?: string; sourceDocumentType?: string; mandatoryRequests?: string; ourPosition?: string; additionalFacts?: string; caseContext?: LegalCaseContext; userId?: string; }, onChunk?: (text: string) => void, onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void ): Promise<string> {
@@ -860,9 +853,10 @@ export async function deconstructBrief( params: { taskMode?: 'deconstruct' | 're
       jurisdictionGuard,
       getLawyerStyleContext({
         courtType: params.courtType,
-        judicialWorkType: params.judicialWorkType,
-        factsOrSubject: params.opponentBriefText,
-      }, params.userId),
+        briefType: params.sourceDocumentType,
+        judicialWorkType: params.judicialWorkType || 'تفنيد مستند قضائي',
+        factsOrSubject: [params.opponentBriefText, params.additionalFacts, params.mandatoryRequests].filter(Boolean).join('\\n'),
+      }, params.userId, { mode: 'style-only' }),
     ].filter(Boolean).join('\\n\\n'),
   };
 
