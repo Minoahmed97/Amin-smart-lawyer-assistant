@@ -595,8 +595,8 @@ export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | 
   const requestedType = criteria.judicialWorkType || criteria.briefType || '';
   const requestedLegalFamily = legalFamily(`${criteria.courtType || ''} ${requestedType} ${criteria.factsOrSubject || ''}`);
   if (!models.length) {
-    return `[بصمة أسلوب المحامي — سياق للمهمة الحالية]
-[لا توجد نماذج شخصية محفوظة في خزنة هذا الحساب. لا تدّعِ استخدام أسلوب مرجعي؛ اكتب وفق المعلومات الحالية فقط.]`;
+    return `[[AMIN_VAULT_REFERENCE_REQUIRED]]
+لا توجد نماذج شخصية محفوظة في خزنة هذا الحساب. أوقف الصياغة واطلب من المحامي إضافة نموذج أو اختياره؛ يُمنع استخدام أي قالب أو صياغة قانونية عامة.`;
   }
 
   const ranked = rankVaultModels(models, criteria);
