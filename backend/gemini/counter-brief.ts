@@ -418,6 +418,10 @@ function redactNationalIdsFromText(value: string): string {
 
 
 type VaultTemplatePatch = { sourceText: string; replacementText: string; reason?: string };
+
+function countTemplateSentences(value: string): number {
+  return (String(value || '').match(/[.!؟؛]/g) || []).length;
+}
 type VaultTemplateAddition = { after: string; text: string; reason?: string };
 
 function extractVaultTemplate(vaultContext: string): { text: string; mode: 'full' | 'closest' } | null {
@@ -456,21 +460,20 @@ async function generateVaultTemplateDraft(args: {
 ${args.draftText || ''}
 
 أعد JSON صالحاً فقط بالشكل:
-{"replacements":[{"sourceText":"مقطع حرفي موجود كما هو في النموذج","replacementText":"المقطع بعد تحديث بيانات القضية الحالية فقط","reason":"سبب التغيير"}],"proposedAdditions":[{"after":"نص حرفي ثابت موجود في النموذج سيأتي بعده الإدراج","text":"فقرة جديدة مقترحة","reason":"لماذا لا يمكن إتمام التكييف دونها"}]}
+{"replacements":[{"sourceText":"مقطع حرفي موجود كما هو في النموذج","replacementText":"المقطع بعد تحديث بيانات القضية الحالية فقط","reason":"سبب التغيير"}]}
 
 قواعد لا تقبل الاستثناء:
 - النص الأصلي أدناه هو المستند الأساس. لا تعِد كتابة المستند كاملاً ولا تلخصه ولا تنشئ صياغة عامة.
 - كل تعديل يجب أن يكون عملية استبدال لمقطع حرفي متصل موجود مرة واحدة فقط في النموذج. اختر أصغر مقطع ممكن يكفي لتحديث الاسم أو الصفة أو التاريخ أو الوقائع أو الطلب الذي يقابله.
 - لا تغيّر عبارة المحامي أو جمله أو مصطلحاته أو ترتيبها لمجرد تحسينها. لا تستبدل عباراته بمرادفات.
-- لا تضف فقرة أو عنواناً أو دفعاً أو طلباً أو مادة قانونية أو بياناً نمطياً. إذا كانت هناك فقرة جديدة لا غنى عنها بسبب اختلاف نوع المستند، أعدها في proposedAdditions فقط، وحدد after كنص حرفي ثابت من النموذج، ولا تُدرجها في replacements.
-- لا تحذف أي نص من النموذج. لا تغيّر عدد الفقرات أو ترتيبها. لا تنقل أي واقعة أو اسم أو تاريخ أو رقم أو طلب من القضية القديمة.
+- ممنوع منعاً باتاً إضافة أي فقرة أو عنوان أو جملة أو دفع أو طلب أو مادة قانونية أو بيان غير موجود في النموذج. وممنوع حذف أي نص أو فقرة أو جملة من النموذج؛ إذا تعذر التكييف دون إضافة أو حذف، أوقف التنفيذ.
+- لا تغيّر عدد الفقرات أو الجمل أو ترتيبها أو ترتيب الأسطر. لا تنقل أي واقعة أو اسم أو تاريخ أو رقم أو طلب من القضية القديمة.
 - في وضع full: استبدل البيانات والوقائع والطلبات المقابلة فقط، وحافظ على ألفاظ وجمل النموذج. لا تُعد صياغة فقرة كاملة إذا كان يكفي استبدال اسم أو تاريخ أو مساحة أو مبلغ أو وصف.
-- في وضع closest: استخدم النموذج الأقرب في الفرع القانوني، مع تكييف ما يلزم فقط ليصبح نوع المستند المطلوب، مع الحفاظ على عدد الفقرات وتسلسلها وعبارات المحامي قدر الإمكان. لا تضف فقرة جديدة دون اقتراحها للموافقة.
+- في وضع closest: استخدم النموذج الأقرب في الفرع القانوني، مع تكييف البيانات والوقائع اللازمة فقط، مع الحفاظ على النص الأصلي وعدد الفقرات والجمل وترتيبها. لا تنشئ صياغة بديلة.
 - لا تضف الرقم القومي أو بيانات الهوية إلا إذا كان نوع العمل عقداً. لا تنقل أرقاماً أو بيانات من النموذج القديم.
 - إذا كانت معلومة حالية ناقصة فاستخدم [يستكمل] داخل المقطع المقابل، ولا تخترعها.
-- sourceText يجب أن يكون مطابقاً حرفياً للنموذج، وreplacementText لا يحتوي على فاصل فقرتين جديد (\\n\\n). لا تستخدم Markdown أو شروحاً خارج JSON.
-- لا تكرر أي فقرة واردة في الإضافات المعتمدة داخل replacementText؛ سيُدرجها النظام حرفياً في موضعها بعد موافقة المحامي.
-- إذا لم يوجد تغيير ضروري، أعد replacements فارغة. إذا لم تستطع تحديد موضع آمن، أعد proposedAdditions أو اذكر blockedReason.
+- sourceText يجب أن يكون مطابقاً حرفياً للنموذج وموضعه فريداً. لا تسمح replacementText بإضافة فاصل فقرة أو سطر جديد غير موجود في المقطع الأصلي. يجب أن يظل عدد علامات انتهاء الجمل داخل كل مقطع كما هو تماماً. لا تستخدم Markdown أو شروحاً خارج JSON.
+- لا تُرجع proposedAdditions مطلقاً. إذا لم يوجد تغيير ضروري، أعد replacements فارغة. إذا تعذر إحلال آمن دون تغيير عدد الجمل أو الفقرات، اذكر blockedReason.
 
 وضع الاستخدام: ${selected.mode}
 نوع المستند المطلوب: ${args.workType}
@@ -518,21 +521,10 @@ ${selected.text}
   }, models, undefined, false, { deadlineAt: Date.now() + 210000, draftingMode: true });
 
   const parsed = parseVaultPatchJson(raw);
-  const proposals = Array.isArray(parsed?.proposedAdditions) ? parsed.proposedAdditions : [];
-  const approvedKeys = new Set(approved.map((item) => `${String(item?.after || '')}::${String(item?.text || '')}`));
-  const safeProposals = proposals.map((item: any) => ({
-    after: String(item?.after || ''), text: String(item?.text || ''), reason: String(item?.reason || ''),
-  })).filter((item: VaultTemplateAddition) => item.after.trim() && item.text.trim())
-    .filter((item: VaultTemplateAddition) => !approvedKeys.has(`${item.after}::${item.text}`));
-  for (const proposal of safeProposals) {
-    const anchorAt = selected.text.indexOf(proposal.after);
-    if (anchorAt < 0 || selected.text.indexOf(proposal.after, anchorAt + 1) >= 0) {
-      throw new Error('اقترح المحرك فقرة جديدة دون موضع فريد يمكن التحقق منه داخل النموذج. لم نُدرجها ولم نغيّر النموذج.');
-    }
+  if (Array.isArray(parsed?.proposedAdditions) && parsed.proposedAdditions.length) {
+    throw new Error('رفض النظام اقتراح إضافة نص غير موجود في النموذج الأصلي. لم تتم إضافة أي جملة أو فقرة.');
   }
-  if (safeProposals.length) {
-    return '[[AMIN_TEMPLATE_APPROVAL_REQUIRED]]' + JSON.stringify({ proposedAdditions: safeProposals });
-  }
+  if (parsed?.blockedReason) throw new Error('تعذر إحلال بيانات القضية داخل النموذج دون تغيير بنيته: ' + String(parsed.blockedReason).slice(0, 500));
 
   const patches: VaultTemplatePatch[] = Array.isArray(parsed?.replacements) ? parsed.replacements.map((item: any) => ({
     sourceText: String(item?.sourceText || ''), replacementText: String(item?.replacementText || ''), reason: String(item?.reason || ''),
@@ -540,11 +532,16 @@ ${selected.text}
   let documentText = selected.text;
   const positions: Array<{ start: number; end: number; replacement: string }> = [];
   for (const patch of patches) {
-    if (!patch.sourceText || !patch.replacementText || patch.sourceText === patch.replacementText) continue;
+    if (!patch.sourceText || !patch.replacementText) throw new Error('تضمن اقتراح الإحلال مقطعاً فارغاً قد يؤدي إلى حذف نص من النموذج؛ أوقفنا التعديل.');
+    if (patch.sourceText === patch.replacementText) continue;
+    const sourceParagraphs = patch.sourceText.split(/\n\s*\n/).length;
+    const replacementParagraphs = patch.replacementText.split(/\n\s*\n/).length;
     if (patch.sourceText.includes('\n\n') || patch.replacementText.includes('\n\n') ||
         (selected.mode === 'full' && (patch.sourceText.includes('\n') || patch.replacementText.includes('\n'))) ||
-        (patch.sourceText.match(/\n/g) || []).length !== (patch.replacementText.match(/\n/g) || []).length) {
-      throw new Error('رفض النظام تغيير حدود الفقرات أو الأسطر الأصلية. لم يتم تعديل النموذج.');
+        (patch.sourceText.match(/\n/g) || []).length !== (patch.replacementText.match(/\n/g) || []).length ||
+        sourceParagraphs !== replacementParagraphs ||
+        countTemplateSentences(patch.sourceText) !== countTemplateSentences(patch.replacementText)) {
+      throw new Error('رفض النظام تغيير عدد الجمل أو الفقرات أو حدود الأسطر الأصلية. لم يتم تعديل النموذج.');
     }
     const maxSpan = selected.mode === 'full' ? 900 : 2200;
     if (patch.sourceText.length > maxSpan || patch.replacementText.length > maxSpan) throw new Error('تجاوز أحد التغييرات حدود الإحلال الآمن داخل النموذج. لم يتم إنشاء صياغة بديلة.');
@@ -557,15 +554,12 @@ ${selected.text}
     if (positions[index - 1].start < positions[index].end) throw new Error('تداخلت مواضع التعديل المقترحة؛ لم يتم تغيير النموذج.');
   }
   for (const item of positions) documentText = documentText.slice(0, item.start) + item.replacement + documentText.slice(item.end);
-  if (!positions.length && !approved.length) throw new Error('لم يستطع النظام تحديد مواضع إحلال آمنة داخل النموذج. لم ينشئ صحيفة عامة أو يغيّر النص الأصلي.');
+  if (!positions.length) return selected.text;
 
-  for (const addition of approved) {
-    const after = String(addition?.after || ''), text = String(addition?.text || '');
-    if (!after.trim() || !text.trim()) throw new Error('بيانات الفقرة المعتمدة غير مكتملة؛ لم يتم إدراجها.');
-    const at = documentText.indexOf(after);
-    if (at < 0 || documentText.indexOf(after, at + 1) >= 0) throw new Error('تعذر العثور على موضع الفقرة المعتمدة داخل النموذج بعد الإحلال. لم يتم إدراجها في موضع عشوائي.');
-    const insertAt = at + after.length;
-    documentText = documentText.slice(0, insertAt) + '\n\n' + text + documentText.slice(insertAt);
+  const originalParagraphCount = selected.text.split(/\n\s*\n/).length;
+  const finalParagraphCount = documentText.split(/\n\s*\n/).length;
+  if (finalParagraphCount !== originalParagraphCount || countTemplateSentences(documentText) !== countTemplateSentences(selected.text)) {
+    throw new Error('فشل اختبار المطابقة البنيوية بعد الإحلال؛ أُلغيت النتيجة ولم يُسلّم مستند مختلف عن النموذج.');
   }
   return documentText;
 }
