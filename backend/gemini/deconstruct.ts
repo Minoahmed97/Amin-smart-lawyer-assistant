@@ -275,6 +275,8 @@ ${String(caseAnalysisContext || '').slice(0, 5000)}
 المحكمة: ${String(courtType || '')} | طبيعة الدعوى: ${String(caseNature || '')} | موقفنا: ${String(ourPosition || '')} | الخصم: ${String(opponentName || '')} | رقم الدعوى: ${String(caseNumber || '')}
 [ملف القضية المنظم — مقتطف محدود]
 ${caseContextText.slice(0, 12000)}
+[ملف القرار الاستراتيجي]
+${String(legalStrategy.context || '').slice(0, 8000)}
 [تعليمات المحامي]
 ${String(customInstructions || '').slice(0, 3000)}
 ${workTypeInstruction}
@@ -302,7 +304,7 @@ ${workTypeInstruction}
 ${transferOutputInstruction}
 ${decisionBindingInstruction}
 ${sourceVerificationGate}
-${vaultEnforcementInstruction}`;
+[ضوابط مرجع الخزنة] استخدم مقتطف النموذج المرجعي الوارد أعلاه لمحاكاة أسلوب المحامي وبناء الفقرات والانتقالات فقط. لا تنقل منه وقائع أو أسماء أو تواريخ أو أرقاماً أو دفوعاً أو طلبات تخص قضية أخرى.`;
         let output = '';
         await generateDeepLegalResponse(finalSequentialPrompt, (part: string) => { output += part; writeStageOutput(part); }, generationOptions);
         if (!output.trim()) throw new Error('لم تنتج المرحلة النهائية تقرير تفنيد صالحاً.');
