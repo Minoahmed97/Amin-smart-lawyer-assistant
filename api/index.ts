@@ -18,7 +18,7 @@ import packagesHandler from '../backend/admin/packages.ts';
 import heartbeatHandler from '../backend/analytics/heartbeat.ts';
 import eventHandler from '../backend/analytics/event.ts';
 import deconstructHandler from '../backend/gemini/deconstruct.ts';
-import counterBriefHandler from '../backend/gemini/counter-brief.ts';
+
 import aiGenerationJobsHandler from '../backend/gemini/jobs.ts';
 import qualifyHandler from '../backend/gemini/qualify.ts';
 import refineHandler from '../backend/gemini/refine.ts';
@@ -76,7 +76,10 @@ const ROUTES: Record<string, Handler> = {
   '/analytics/event': eventHandler,
 
   '/gemini/deconstruct': deconstructHandler,
-  '/gemini/counter-brief': counterBriefHandler,
+  '/gemini/counter-brief': async (req: any, res: any) => {
+    const { default: counterBriefHandler } = await import('../backend/gemini/counter-brief.ts');
+    return counterBriefHandler(req, res);
+  },
   '/gemini/jobs': aiGenerationJobsHandler,
   '/blob-upload': blobUploadHandler,
   '/gemini/qualify': qualifyHandler,
