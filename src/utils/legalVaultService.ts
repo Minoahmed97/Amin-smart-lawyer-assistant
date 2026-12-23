@@ -586,7 +586,7 @@ function stripLeadingOfficeLetterhead(value: string): string {
   return lines.filter((line, index) => index > 14 || !office.test(line)).join('\n').trim();
 }
 
-export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | string, userId?: string, referenceOptions?: { modelId?: string }): string {
+export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | string, userId?: string, referenceOptions?: { modelId?: string; mode?: 'full' | 'closest' | 'style-only' }): string {
   let criteria: LawVaultSearchCriteria = {};
   if (typeof searchCriteria === 'string') criteria = { courtType: searchCriteria };
   else if (searchCriteria) criteria = searchCriteria;
@@ -626,6 +626,19 @@ export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | 
   const completenessLine = wasTruncated
     ? `تنبيه اكتمال: النموذج أطول من الحد الآمن المرسل؛ أُرسل أوله متصلاً حتى الحرف ${referenceText.length} من ${content.length}. حافظ على ترتيب الأجزاء الظاهرة ولا تدّعِ الاطلاع على الجزء غير المرسل.`
     : 'تنبيه اكتمال: أُرسل متن النموذج المرجعي كاملاً دون اقتطاع.';
+  const referenceMode = referenceOptions?.mode || (exactTypeMatch ? 'full' : 'closest');
+  if (referenceMode === 'style-only') {
+    return `[مرجع أسلوبي فقط — لا تستخدم النموذج كقالب أو هيكل]
+${typeLine}
+${familyLine}
+${courtLine}
+${matchLine}
+
+[ملامح أسلوب المحامي المستخلصة من النموذج المختار: ${metadata || 'نموذج شخصي'}]
+${styleProfile}
+
+التزم بخصائص المحامي الأسلوبية في اللغة والمفردات وطول الجمل والفقرات وطريقة الربط والنبرة والخاتمة، لكن ابنِ المستند من الصفر وفق نوع المستند الحالي ووقائعه وطلباته. لا تنقل ترتيب أقسام النموذج أو عناوينه أو دفوعه أو طلباته أو أي بيانات تخص القضية المرجعية. لا تضف فقرة أو دفعاً لمجرد وجوده في النموذج المرجعي.`;
+  }
   const referenceBlock = `[النموذج المرجعي المختار — ${metadata || 'نموذج شخصي محفوظ'}]
 ${referenceText}`;
   return `[بصمة أسلوب المحامي — مرجع فعلي]
