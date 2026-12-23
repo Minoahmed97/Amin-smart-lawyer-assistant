@@ -65,7 +65,7 @@ export default async function handler(req: any, res: any) {
       && vaultContext.includes('[النموذج المرجعي المختار')
       && vaultContext.includes('[بصمة أسلوب المحامي — مرجع فعلي');
     const hasLawyerStyleProfile = typeof vaultContext === 'string'
-      && vaultContext.includes('[بصمة أسلوب المحامي — استخدام أسلوبي فقط]');
+      && (vaultContext.includes('[بصمة أسلوب المحامي — استخدام أسلوبي فقط]') || vaultContext.includes('[مرجع أسلوبي فقط'));
     // Deconstruction and drafting use the selected real vault reference when available; source-verification remains authoritative.
 
     const isDurableWorkerContinuation = String(req?.headers?.['x-amin-internal-job-stage'] || '') === '1'
