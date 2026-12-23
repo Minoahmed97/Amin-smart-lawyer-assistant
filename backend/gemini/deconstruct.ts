@@ -265,30 +265,44 @@ ${vaultContext}
       }
 
       if (pipelineState.stage === 'analyze') {
-        const extracted = pipelineState.extractions.map((value: string, index: number) => `[ملخص الجزء ${index + 1}]\n${String(value || '')}`).join('\n\n');
-        const analysisPrompt = `[مرحلة التحليل القانوني المقارن — بعد اكتمال استخراج جميع أجزاء المستند]
-حلل الادعاءات والوقائع المستخرجة، واربطها بملف القضية والوقائع الإضافية ودفوع وطلبات المحامي. افصل بين الثابت والادعاء والاستنتاج وما يحتاج تحققاً. لا تخترع مادة أو حكماً أو واقعة. لكل ادعاء جوهري: اذكر ما يسنده، وحدود دلالته، وأوجه التناقض أو القصور، والرد القانوني المحتمل. حدد نقاط القوة والضعف والمعلومات الناقصة، وصنف جهة القضاء ونوع المستند الأصلي والعمل القضائي المقابل. أخرج مذكرة تحليل منظمة ومتكاملة ومكثفة، دون كتابة مستند قضائي نهائي.
-[نتائج استخراج أجزاء المستند]
-${extracted.slice(0, 42000)}
+        const batchSize = 4;
+        const index = Math.max(0, Number(pipelineState.analysisIndex || 0));
+        const batch = pipelineState.extractions.slice(index, index + batchSize)
+          .map((value: string, offset: number) => `[ملخص الجزء ${index + offset + 1}]\n${String(value || '')}`)
+          .join('\n\n');
+        const analysisPrompt = `[مرحلة التحليل القانوني المقارن — دفعة ${Math.floor(index / batchSize) + 1}]
+ادمج الدفعة الجديدة في سجل تحليل القضية المحفوظ من الدفعات السابقة. لا تسقط واقعة جوهرية أو ادعاءً أو تاريخاً أو رقماً أو مستنداً مؤثراً. عند التكرار وحّد المعلومة مع الحفاظ على مصدرها. ميّز بين الثابت والادعاء والاستنتاج وما يحتاج تحققاً. اربط كل ادعاء جوهري بدليله وحدود دلالته ووجه التناقض أو القصور والرد المحتمل. لا تخترع وقائع أو نصوصاً قانونية. أخرج سجلاً تحليلياً محدثاً ومكثفاً لا يتجاوز 16000 حرف.
+[سجل التحليل المحفوظ من الدفعات السابقة]
+${String(pipelineState.analysisLedger || '').slice(0, 14000)}
+[الدفعة الجديدة من نتائج استخراج المستند]
+${batch}
 [سياق القضية الإضافي]
-${String(additionalFacts || '').slice(0, 5000)}
-${String(defenses || '').slice(0, 3500)}
-${String(requests || '').slice(0, 3500)}
-${String(caseAnalysisContext || '').slice(0, 5000)}
+${String(additionalFacts || '').slice(0, 3500)}
+${String(defenses || '').slice(0, 2000)}
+${String(requests || '').slice(0, 2000)}
+${String(caseAnalysisContext || '').slice(0, 3500)}
 [بيانات القضية]
 المحكمة: ${String(courtType || '')} | طبيعة الدعوى: ${String(caseNature || '')} | موقفنا: ${String(ourPosition || '')} | الخصم: ${String(opponentName || '')} | رقم الدعوى: ${String(caseNumber || '')}
 [ملف القضية المنظم — مقتطف محدود]
-${caseContextText.slice(0, 12000)}
+${caseContextText.slice(0, 9000)}
 [ملف القرار الاستراتيجي]
-${String(legalStrategy.context || '').slice(0, 8000)}
+${String(legalStrategy.context || '').slice(0, 5000)}
 [تعليمات المحامي]
-${String(customInstructions || '').slice(0, 3000)}
+${String(customInstructions || '').slice(0, 2000)}
 ${workTypeInstruction}
 ${judicialSystemClassificationInstruction}`;
         let output = '';
         await generateDeepLegalResponse(analysisPrompt, (part: string) => { output += part; }, generationOptions);
-        if (!output.trim()) throw new Error('لم تنتج مرحلة التحليل القانوني نتيجة صالحة.');
-        pipelineState.analysis = output.trim().slice(0, 36000);
+        if (!output.trim()) throw new Error('لم تنتج دفعة التحليل القانوني نتيجة صالحة.');
+        pipelineState.analysisLedger = output.trim().slice(0, 18000);
+        pipelineState.analysisIndex = index + batch.length;
+        if (pipelineState.analysisIndex < pipelineState.extractions.length) {
+          emitCheckpoint(pipelineState);
+          return;
+        }
+        pipelineState.analysis = pipelineState.analysisLedger;
+        delete pipelineState.analysisLedger;
+        delete pipelineState.analysisIndex;
         pipelineState.stage = 'strategy';
         emitCheckpoint(pipelineState);
         return;
