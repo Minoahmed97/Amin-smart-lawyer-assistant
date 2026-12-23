@@ -659,8 +659,8 @@ export default async function handler(req: any, res: any) {
         return res.status(400).json({ error: 'لا يمكن تنفيذ الصياغة المباشرة دون تقرير التفنيد المنقول. أعد نقل النتيجة من التفنيد.' });
       }
     }
-    // Vault-backed drafting now bypasses the former free-form legal-dossier rewrite stage.
-    const legalDossier = '';
+    // Stage 1 must receive the current case facts directly; the selected vault template is withheld until stage 2.
+    const legalDossier = directExecution ? '' : String(facts || '');
 
     const finalWorkType =
       (customJudicialWorkType && customJudicialWorkType.trim()) ||
