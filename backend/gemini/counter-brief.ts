@@ -401,7 +401,7 @@ function isContractDraftBody(body: any): boolean {
 
 function redactNationalIdsDeep(value: any): any {
   if (typeof value === 'string') {
-    return value.replace(/(?<![0-9٠-٩])(?:[0-9٠-٩][\\s-]?){13}[0-9٠-٩](?![0-9٠-٩])/g, '[رقم قومي محجوب — لا يُستخدم في هذا النوع من المستندات]');
+    return value.replace(/(?<![0-9٠-٩])(?:[0-9٠-٩][\s-]?){13}[0-9٠-٩](?![0-9٠-٩])/g, '[رقم قومي محجوب — لا يُستخدم في هذا النوع من المستندات]');
   }
   if (typeof value === 'number' && Number.isSafeInteger(value) && String(Math.abs(value)).length === 14) {
     return '[رقم قومي محجوب — لا يُستخدم في هذا النوع من المستندات]';
@@ -414,7 +414,7 @@ function redactNationalIdsDeep(value: any): any {
 }
 
 function redactNationalIdsFromText(value: string): string {
-  return value.replace(/(?<![0-9٠-٩])(?:[0-9٠-٩][\\s-]?){13}[0-9٠-٩](?![0-9٠-٩])/g, '');
+  return value.replace(/(?<![0-9٠-٩])(?:[0-9٠-٩][\s-]?){13}[0-9٠-٩](?![0-9٠-٩])/g, '');
 }
 
 
@@ -426,7 +426,7 @@ function extractVaultTemplate(vaultContext: string): { text: string; mode: 'full
   const end = '[AMIN_VAULT_TEMPLATE_END]';
   const startIndex = vaultContext.indexOf(begin);
   const endIndex = vaultContext.indexOf(end, startIndex + begin.length);
-  if (startIndex < 0 || endIndex < 0) return null;
+  if (startIndex < 0 || endIndex < 0 || vaultContext.includes('[AMIN_VAULT_TEMPLATE_TRUNCATED]')) return null;
   const text = vaultContext.slice(startIndex + begin.length, endIndex).replace(/^\r?\n|\r?\n$/g, '');
   if (!text.trim()) return null;
   const mode = /\[AMIN_VAULT_REFERENCE_MODE:closest\]/.test(vaultContext) ? 'closest' : 'full';
@@ -531,7 +531,11 @@ ${selected.text}
   const positions: Array<{ start: number; end: number; replacement: string }> = [];
   for (const patch of patches) {
     if (!patch.sourceText || !patch.replacementText || patch.sourceText === patch.replacementText) continue;
-    if (patch.sourceText.includes('\n\n') || patch.replacementText.includes('\n\n')) throw new Error('رفض النظام تغيير حدود الفقرات الأصلية. لم يتم تعديل النموذج.');
+    if (patch.sourceText.includes('\n\n') || patch.replacementText.includes('\n\n') ||
+        (selected.mode === 'full' && (patch.sourceText.includes('\n') || patch.replacementText.includes('\n'))) ||
+        (patch.sourceText.match(/\n/g) || []).length !== (patch.replacementText.match(/\n/g) || []).length) {
+      throw new Error('رفض النظام تغيير حدود الفقرات أو الأسطر الأصلية. لم يتم تعديل النموذج.');
+    }
     const maxSpan = selected.mode === 'full' ? 900 : 2200;
     if (patch.sourceText.length > maxSpan || patch.replacementText.length > maxSpan) throw new Error('تجاوز أحد التغييرات حدود الإحلال الآمن داخل النموذج. لم يتم إنشاء صياغة بديلة.');
     const first = documentText.indexOf(patch.sourceText);
