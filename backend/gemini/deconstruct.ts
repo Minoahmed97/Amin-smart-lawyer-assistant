@@ -68,9 +68,10 @@ export default async function handler(req: any, res: any) {
       && vaultContext.includes('[بصمة أسلوب المحامي — استخدام أسلوبي فقط]');
     // Deconstruction and drafting use the selected real vault reference when available; source-verification remains authoritative.
 
-    const isDurableWorkerStage = String(req?.headers?.['x-amin-internal-job-stage'] || '') === '1'
-      && Boolean(String(body?._jobId || '').trim());
-    if (!isDurableWorkerStage) {
+    const isDurableWorkerContinuation = String(req?.headers?.['x-amin-internal-job-stage'] || '') === '1'
+      && Boolean(String(body?._jobId || '').trim())
+      && (typeof body?._deconstructPipelineState === 'string' || Number(body?._deconstructRetryCount || 0) > 0);
+    if (!isDurableWorkerContinuation) {
       rateLimit(req, 'gemini-deconstruct', 8, 10 * 60 * 1000);
       await enforceAiCooldown(req);
     }
