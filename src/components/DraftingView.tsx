@@ -642,7 +642,6 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
           : formData.briefType,
         userId,
         vaultReferenceModelId: referenceModelId,
-        vaultReferenceMode: referenceMode,
       }, (chunk) => {
         if (operationId === resultOperationRef.current) {
           const savedPartial = persistentStorage.getItem(draftResultStorageKey, '');
