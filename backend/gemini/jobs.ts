@@ -951,7 +951,11 @@ async function processJob(jobId: string, userId: string, token: string, taskType
     const fakeReq = {
       ...originalReq,
       method: 'POST',
-      headers: { ...(originalReq?.headers || {}), authorization: `Bearer ${token}` },
+      headers: {
+        ...(originalReq?.headers || {}),
+        authorization: `Bearer ${token}`,
+        ...(taskType === 'deconstruct' ? { 'x-amin-internal-job-stage': '1' } : {}),
+      },
       body: {
         ...payload,
         stream: true,
