@@ -850,6 +850,35 @@ async function requeueDraftingStage(jobId: string, userId: string, partialText: 
   }));
 }
 
+async function requeueDeconstructionStage(jobId: string, userId: string, payload: Record<string, string>, checkpoint: Record<string, unknown>): Promise<void> {
+  const nextPayload: Record<string, string> = { ...payload };
+  for (const [key, value] of Object.entries(checkpoint)) {
+    if (typeof value === 'string') nextPayload[key] = value;
+  }
+  const updated = await neonJobStore(
+    `${JOB_TABLE}?id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.deconstruct&status=eq.running`,
+    {
+      method: 'PATCH',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({ status: 'queued', error: null, payload: nextPayload, updated_at: new Date().toISOString() }),
+    },
+  );
+  if (!updated.ok) throw new Error(`تعذر حفظ نقطة استكمال مرحلة التفنيد (${updated.status}).`);
+  const rows = await updated.json().catch(() => []);
+  if (!Array.isArray(rows) || !rows.length) return;
+  try {
+    await enqueueDurableAiJob(jobId);
+  } catch (queueError: any) {
+    scheduleBackground(dispatchQueuedJob(jobId));
+    console.warn('Deconstruction stage delivery deferred:', safeDiagnosticMessage(queueError?.message || queueError));
+  }
+  console.info('[deconstruct-pipeline] stage checkpoint queued', {
+    jobId,
+    stage: (() => { try { return JSON.parse(nextPayload._deconstructPipelineState || '{}').stage || 'unknown'; } catch { return 'unknown'; } })(),
+    chunkIndex: (() => { try { return JSON.parse(nextPayload._deconstructPipelineState || '{}').chunkIndex || 0; } catch { return 0; } })(),
+  });
+}
+
 async function processJob(jobId: string, userId: string, token: string, taskType: string, payload: Record<string, string>, originalReq: any) {
   let fullText = taskType !== 'legal-chat' && typeof payload._resumePartialText === 'string' ? payload._resumePartialText : '';
   let persistedLength = fullText.length;
@@ -857,6 +886,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
   let streamError = '';
   let reviewFailed = false;
   let stageYielded = false;
+  let stageCheckpoint: Record<string, unknown> = {};
   const processStartedAt = Date.now();
   let handlerJson: any = null;
   let phase = 'start';
@@ -889,6 +919,9 @@ async function processJob(jobId: string, userId: string, token: string, taskType
           const event = JSON.parse(candidate);
           if (event.type === 'yield') {
             stageYielded = true;
+            if (event.payload && typeof event.payload === 'object' && !Array.isArray(event.payload)) {
+              stageCheckpoint = event.payload as Record<string, unknown>;
+            }
           } else if (event.type === 'chunk' && typeof event.text === 'string') {
             fullText += event.text;
             // Persist every legal-drafting chunk immediately. Preserve the existing
@@ -939,6 +972,11 @@ async function processJob(jobId: string, userId: string, token: string, taskType
     if (stageYielded && taskType === 'counter-brief') {
       phase = 'queue-next-drafting-stage';
       await requeueDraftingStage(jobId, userId, fullText);
+      return;
+    }
+    if (stageYielded && taskType === 'deconstruct') {
+      phase = 'queue-next-deconstruction-stage';
+      await requeueDeconstructionStage(jobId, userId, payload, stageCheckpoint);
       return;
     }
     if (taskType === 'ocr' && typeof handlerJson?.text === 'string' && handlerJson.text.trim()) {
