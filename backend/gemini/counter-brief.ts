@@ -483,21 +483,21 @@ ${args.draftText || ''}
 رقم الدعوى: ${args.caseNumber || ''}
 الجلسة: ${args.sessionDate || ''}
 وقائع وبيانات القضية الحالية:
-${String(args.facts || '').slice(0, 26000)}
+${args.facts || ''}
 دفوع المحامي الحالية:
-${String(args.defenses || '').slice(0, 6500)}
+${args.defenses || ''}
 طلبات المحامي الحالية:
-${String(args.requests || '').slice(0, 5000)}
+${args.requests || ''}
 الطلبات الإلزامية:
-${String(args.mandatoryRequests || '').slice(0, 5000)}
+${args.mandatoryRequests || ''}
 تعليمات المحامي:
-${String(args.customInstructions || '').slice(0, 4000)}
+${args.customInstructions || ''}
 سياق القضية ومستنداتها:
-${String(args.caseContext || '').slice(0, 12000)}
+${args.caseContext || ''}
 التحليل السابق:
-${String(args.caseAnalysisContext || '').slice(0, 10000)}
+${args.caseAnalysisContext || ''}
 تقرير التفنيد عند النقل:
-${String(args.executionReport || '').slice(0, 16000)}
+${args.executionReport || ''}
 
 النموذج الأصلي — لا تغيّر أي حرف خارج المقاطع التي ستعيدها في replacements:
 <MODEL>
@@ -681,7 +681,7 @@ export default async function handler(req: any, res: any) {
       throw new Error('النموذج المختار لا يحتوي على النص الأصلي القابل للإحلال. أوقفنا الصياغة حتى لا نعيد تأليف المستند من الصفر.');
     }
 
-    // Stage 2 runs in a separate worker invocation after the first draft is persisted.
+    // Stage 2 runs in a separate worker invocation after the legal analysis checkpoint is persisted.
     if (draftingPipelineStage === 'template') {
       const priorDraft = String(_resumePartialText || '');
       if (!priorDraft.trim()) throw new Error('لا توجد مسودة محفوظة لتطبيق نموذج الخزنة عليها.');
@@ -734,7 +734,7 @@ export default async function handler(req: any, res: any) {
       return res.json({ result: finalDocument });
     }
 
-    // Stage 1 uses the existing free-drafting engine without sending the full vault template.
+    // Stage 1 performs legal analysis only; the selected vault template is applied directly in stage 2.
     const draftingVaultContext = '';
     const workTypeInstruction = finalWorkType
       ? `نوع المستند المطلوب من المحامي: ${finalWorkType}. التزم بهذا النوع.`
