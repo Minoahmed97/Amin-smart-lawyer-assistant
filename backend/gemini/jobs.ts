@@ -298,6 +298,7 @@ function safePayload(input: any, taskType: string) {
   // These worker-only checkpoints are never accepted from client input.
   delete payload._resumePartialText;
   delete payload._draftingReviewPending;
+  delete payload._draftingPipelineStage;
   return payload;
 }
 
