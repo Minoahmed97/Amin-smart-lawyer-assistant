@@ -109,18 +109,18 @@ function markRotationFailure(
     // A per-day/project/model quota is shared by every API key in that Google project.
     // Do not retry the exhausted model with the remaining keys.
     if (quotaOnlyKeyExclusion && pool === 'general') {
-      const dailyQuota = /per day|daily|requests per day|quota exceeded for metric|generate_content_free_tier_requests|generaterequestsperdayperprojectpermodel/.test(message);
-      const retryMatch = message.match(/retry in\\s+(?:(\\d+)h\\s*)?(?:(\\d+)m\\s*)?(?:(\\d+(?:\\.\\d+)?)s)?/i);
+      const modelQuota = getDraftingModelQuotaCooldown(error, model);
+      const diagnosticText = (() => { try { return JSON.stringify(error).toLowerCase(); } catch { return message; } })();
+      const dailyQuota = Boolean(modelQuota) || /per day|daily|requests per day|quota exceeded for metric|generate_content_free_tier_requests|generaterequestsperdaypermodel/.test(diagnosticText);
+      const retryMatch = diagnosticText.match(/retry in\s+(?:(\d+)h\s*)?(?:(\d+)m\s*)?(?:(\d+(?:\.\d+)?)s)?/i);
       const retryMs = retryMatch
         ? ((Number(retryMatch[1]) || 0) * 3600 + (Number(retryMatch[2]) || 0) * 60 + (Number(retryMatch[3]) || 0)) * 1000
         : 0;
       if (dailyQuota) {
-        const modelQuota = getDraftingModelQuotaCooldown(error, model);
         const exhaustedModel = modelQuota?.model || model;
         const cooldownMs = Math.min(modelQuota?.cooldownMs || retryMs || 24 * 60 * 60 * 1000, 24 * 60 * 60 * 1000);
         draftingModelQuotaCooldownUntil.set(exhaustedModel, Math.max(draftingModelQuotaCooldownUntil.get(exhaustedModel) || 0, now + cooldownMs));
       } else {
-        // Non-daily quota responses may be key-scoped; daily model limits never are.
         draftingQuotaKeyCooldownUntil.set(key, now + KEY_QUOTA_COOLDOWN_MS);
       }
       pairCooldowns.set(pair, now + KEY_QUOTA_COOLDOWN_MS);
@@ -249,9 +249,7 @@ function getDraftingGeminiErrorKind(error: any): 'quota' | 'invalid' | 'temporar
     }
     // QuotaFailure details are retained for diagnostics, but do not by
     // themselves prove that every model using this key has exhausted quota.
-    for (const candidate of [value.message, value.status, value.code, value.error, value.details, value.data]) {
-      if (candidate !== undefined) visit(candidate, depth + 1);
-    }
+    for (const candidate of Object.values(value)) visit(candidate, depth + 1);
   };
 
   visit(error);
@@ -307,21 +305,19 @@ function getDraftingModelQuotaCooldown(error: any, attemptedModel: string): { mo
       for (const item of value) visit(item, depth + 1);
       return;
     }
-    // Walk all nested fields: Google's model name is often inside
-    // details[].violations[].quotaDimensions.model, not the top-level message.
     for (const nested of Object.values(value)) visit(nested, depth + 1);
   };
   visit(error);
   const normalized = fragments.join(' ').replace(/\\"/g, '"').toLowerCase();
-  const isPerModelDailyQuota =
-    /generate[_ ]content[_ ]free[_ ]tier[_ ]requests|generate requests per day per project per model|generaterequestsperdayperprojectpermodel|requests?\\s+per\\s+day/.test(normalized) &&
+  const perModelDailyQuota =
+    /generate_content_free_tier_requests|generate requests per day per project per model|generaterequestsperdayperprojectpermodel|requests?\s+per\s+day/.test(normalized) &&
     /perprojectpermodel|quota.?dimensions|quota_dimensions/.test(normalized);
-  if (!isPerModelDailyQuota) return null;
+  if (!perModelDailyQuota) return null;
 
-  const modelMatch = normalized.match(/["']model["']\\s*:\\s*["'](gemini-[a-z0-9.-]+)["']/i) ||
-    normalized.match(/model["'\\s:=]+(gemini-[a-z0-9.-]+)/i);
-  const retryDelayMatch = normalized.match(/retrydelay["'\\s:=]+(\\d+(?:\\.\\d+)?)s/i);
-  const retryInMatch = normalized.match(/retry in\\s+(?:(\\d+)h\\s*)?(?:(\\d+)m\\s*)?(?:(\\d+(?:\\.\\d+)?)s)?/i);
+  const modelMatch = normalized.match(/["']model["']\s*:\s*["'](gemini-[a-z0-9.-]+)["']/i) ||
+    normalized.match(/model["'\s:=]+(gemini-[a-z0-9.-]+)/i);
+  const retryDelayMatch = normalized.match(/retrydelay["'\s:=]+(\d+(?:\.\d+)?)s/i);
+  const retryInMatch = normalized.match(/retry in\s+(?:(\d+)h\s*)?(?:(\d+)m\s*)?(?:(\d+(?:\.\d+)?)s)?/i);
   const retryMs = Math.max(
     retryDelayMatch ? Number(retryDelayMatch[1]) * 1000 : 0,
     retryInMatch ? ((Number(retryInMatch[1]) || 0) * 3600 +
