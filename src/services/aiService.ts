@@ -853,9 +853,9 @@ export async function deconstructBrief( params: { taskMode?: 'deconstruct' | 're
       jurisdictionGuard,
       getLawyerStyleContext({
         courtType: params.courtType,
-        briefType: params.sourceDocumentType,
-        judicialWorkType: params.judicialWorkType || 'تفنيد مستند قضائي',
-        factsOrSubject: [params.opponentBriefText, params.additionalFacts, params.mandatoryRequests].filter(Boolean).join('\n'),
+        briefType: params.judicialWorkType || '',
+        judicialWorkType: params.judicialWorkType || '',
+        factsOrSubject: [params.caseNature, params.sourceDocumentType, params.opponentBriefText, params.additionalFacts, params.mandatoryRequests].filter(Boolean).join('\n'),
       }, params.userId, { mode: 'style-only' }),
     ].filter(Boolean).join('\n\n'),
   };
