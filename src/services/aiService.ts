@@ -943,6 +943,9 @@ export async function refineDraftText( draftText: string, enhancementType: 'more
   const lawyerVaultContext = getLawyerStyleContext({
     factsOrSubject: draftText,
   }, userId);
+  if (lawyerVaultContext.includes('[[AMIN_VAULT_REFERENCE_REQUIRED]]')) {
+    throw new Error('لا يوجد نموذج صالح في خزنتك. أضف نموذجاً قبل تعديل الصياغة؛ يُمنع استخدام صياغة عامة.');
+  }
 
   try {
     const requestPayload = {
