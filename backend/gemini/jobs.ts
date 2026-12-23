@@ -629,7 +629,7 @@ async function retryDeadlineDraftingJob( jobId: string, userId: string, payload:
   // the running job payload. The worker's local payload is an older snapshot;
   // rebuilding from it would overwrite the latest checkpoint on retry.
   const currentResponse = await neonJobStore(
-    `${JOB_TABLE}?select=payload&id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.counter-brief&status=eq.running&limit=1`,
+    `${JOB_TABLE}?select=payload,partial_result&id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.counter-brief&status=eq.running&limit=1`,
   );
   if (!currentResponse.ok) {
     throw new Error(`تعذر استرجاع نقطة حفظ الصياغة قبل الاستكمال (${currentResponse.status}).`);
@@ -639,6 +639,7 @@ async function retryDeadlineDraftingJob( jobId: string, userId: string, payload:
   const latestPayload = currentRows[0]?.payload && typeof currentRows[0].payload === 'object'
     ? currentRows[0].payload as Record<string, unknown>
     : {};
+  const retainedStageInput = String(currentRows[0]?.partial_result || '');
   // Prefer the database snapshot, which contains the newest _draftingState,
   // while retaining any original request fields absent from that snapshot.
   const mergedPayload: Record<string, string> = { ...payload };
@@ -705,7 +706,7 @@ async function retryDeadlineDraftingJob( jobId: string, userId: string, payload:
           ? 'حصة نماذج الصياغة اليومية مستنفدة حالياً؛ تم حفظ المستند وسيُستكمل تلقائياً عند إعادة إتاحة أحد النماذج.'
           : 'توقفت محاولة Gemini مؤقتاً؛ حُفظت الأجزاء المكتملة ونقطة الاستكمال وستُعاد المحاولة تلقائياً.',
         payload: nextPayload,
-        partial_result: partialText,
+        partial_result: partialText.trim() ? partialText : retainedStageInput,
         updated_at: new Date().toISOString(),
       }),
     },
@@ -816,7 +817,7 @@ async function retryDeadlineDeconstructionJob( jobId: string, userId: string, pa
   return true;
 }
 
-async function requeueDraftingStage(jobId: string, userId: string, partialText: string): Promise<void> {
+async function requeueDraftingStage(jobId: string, userId: string, partialText: string, checkpoint: Record<string, unknown> = {}): Promise<void> {
   const currentResponse = await neonJobStore(
     `${JOB_TABLE}?select=payload,partial_result&id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.counter-brief&status=eq.running&limit=1`,
   );
@@ -825,6 +826,9 @@ async function requeueDraftingStage(jobId: string, userId: string, partialText: 
   if (!Array.isArray(rows) || !rows.length) throw new Error('تعذر العثور على مهمة الصياغة الجارية لحفظ المرحلة التالية.');
   const latest = rows[0];
   const savedPayload = toPayload(latest.payload);
+  for (const [key, value] of Object.entries(checkpoint)) {
+    if (typeof value === 'string') savedPayload[key] = value;
+  }
   const savedPartial = partialText || String(latest.partial_result || '');
   const updated = await neonJobStore(
     `${JOB_TABLE}?id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.counter-brief&status=eq.running`,
@@ -883,7 +887,8 @@ async function requeueDeconstructionStage(jobId: string, userId: string, payload
 }
 
 async function processJob(jobId: string, userId: string, token: string, taskType: string, payload: Record<string, string>, originalReq: any) {
-  let fullText = taskType !== 'legal-chat' && typeof payload._resumePartialText === 'string' ? payload._resumePartialText : '';
+  const draftingStage = String(payload._draftingPipelineStage || 'draft');
+  let fullText = taskType !== 'legal-chat' && typeof payload._resumePartialText === 'string' && !(taskType === 'counter-brief' && draftingStage === 'template') ? payload._resumePartialText : '';
   let persistedLength = fullText.length;
   let pendingWrite = Promise.resolve();
   let streamError = '';
@@ -978,7 +983,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
     await pendingWrite;
     if (stageYielded && taskType === 'counter-brief') {
       phase = 'queue-next-drafting-stage';
-      await requeueDraftingStage(jobId, userId, fullText);
+      await requeueDraftingStage(jobId, userId, fullText, stageCheckpoint);
       return;
     }
     if (stageYielded && taskType === 'deconstruct') {
