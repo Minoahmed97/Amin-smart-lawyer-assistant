@@ -417,6 +417,145 @@ function redactNationalIdsFromText(value: string): string {
   return value.replace(/(?<![0-9٠-٩])(?:[0-9٠-٩][\\s-]?){13}[0-9٠-٩](?![0-9٠-٩])/g, '');
 }
 
+
+type VaultTemplatePatch = { sourceText: string; replacementText: string; reason?: string };
+type VaultTemplateAddition = { after: string; text: string; reason?: string };
+
+function extractVaultTemplate(vaultContext: string): { text: string; mode: 'full' | 'closest' } | null {
+  const begin = '[AMIN_VAULT_TEMPLATE_BEGIN]';
+  const end = '[AMIN_VAULT_TEMPLATE_END]';
+  const startIndex = vaultContext.indexOf(begin);
+  const endIndex = vaultContext.indexOf(end, startIndex + begin.length);
+  if (startIndex < 0 || endIndex < 0) return null;
+  const text = vaultContext.slice(startIndex + begin.length, endIndex).replace(/^\r?\n|\r?\n$/g, '');
+  if (!text.trim()) return null;
+  const mode = /\[AMIN_VAULT_REFERENCE_MODE:closest\]/.test(vaultContext) ? 'closest' : 'full';
+  return { text, mode };
+}
+
+function parseVaultPatchJson(raw: string): any {
+  const cleaned = String(raw || '').replace(/^\uFEFF/, '').trim();
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  if (start < 0 || end <= start) throw new Error('لم يُرجع محرك إحلال النموذج بيانات منظمة صالحة؛ لم يتم إنشاء مستند بديل.');
+  try { return JSON.parse(cleaned.slice(start, end + 1)); }
+  catch { throw new Error('تعذر قراءة تغييرات النموذج المقترحة؛ لم يتم تعديل النص الأصلي.'); }
+}
+
+async function generateVaultTemplateDraft(args: {
+  vaultContext: string; courtType?: string; circuit?: string; workType: string;
+  clientRole?: string; clientName?: string; opponentName?: string; caseNumber?: string; sessionDate?: string;
+  facts: string; defenses?: string; requests?: string; customInstructions?: string;
+  caseAnalysisContext?: string; caseContext?: string; executionReport?: string; mandatoryRequests?: string;
+  approvedTemplateAdditions?: VaultTemplateAddition[]; excludedModels?: string[];
+}): Promise<string> {
+  const selected = extractVaultTemplate(args.vaultContext);
+  if (!selected) throw new Error('تعذر استخراج النص الأصلي للنموذج المختار من الخزنة. أوقفنا الصياغة حتى لا نستخدم قالباً عاماً.');
+  const approved = Array.isArray(args.approvedTemplateAdditions) ? args.approvedTemplateAdditions : [];
+  const prompt = `أنت منفّذ إحلال بيانات داخل نموذج قانوني شخصي، ولست مؤلفاً لمستند جديد.
+أعد JSON صالحاً فقط بالشكل:
+{"replacements":[{"sourceText":"مقطع حرفي موجود كما هو في النموذج","replacementText":"المقطع بعد تحديث بيانات القضية الحالية فقط","reason":"سبب التغيير"}],"proposedAdditions":[{"after":"نص حرفي ثابت موجود في النموذج سيأتي بعده الإدراج","text":"فقرة جديدة مقترحة","reason":"لماذا لا يمكن إتمام التكييف دونها"}]}
+
+قواعد لا تقبل الاستثناء:
+- النص الأصلي أدناه هو المستند الأساس. لا تعِد كتابة المستند كاملاً ولا تلخصه ولا تنشئ صياغة عامة.
+- كل تعديل يجب أن يكون عملية استبدال لمقطع حرفي متصل موجود مرة واحدة فقط في النموذج. اختر أصغر مقطع ممكن يكفي لتحديث الاسم أو الصفة أو التاريخ أو الوقائع أو الطلب الذي يقابله.
+- لا تغيّر عبارة المحامي أو جمله أو مصطلحاته أو ترتيبها لمجرد تحسينها. لا تستبدل عباراته بمرادفات.
+- لا تضف فقرة أو عنواناً أو دفعاً أو طلباً أو مادة قانونية أو بياناً نمطياً. إذا كانت هناك فقرة جديدة لا غنى عنها بسبب اختلاف نوع المستند، أعدها في proposedAdditions فقط، وحدد after كنص حرفي ثابت من النموذج، ولا تُدرجها في replacements.
+- لا تحذف أي نص من النموذج. لا تغيّر عدد الفقرات أو ترتيبها. لا تنقل أي واقعة أو اسم أو تاريخ أو رقم أو طلب من القضية القديمة.
+- في وضع full: استبدل البيانات والوقائع والطلبات المقابلة فقط، وحافظ على ألفاظ وجمل النموذج. لا تُعد صياغة فقرة كاملة إذا كان يكفي استبدال اسم أو تاريخ أو مساحة أو مبلغ أو وصف.
+- في وضع closest: استخدم النموذج الأقرب في الفرع القانوني، مع تكييف ما يلزم فقط ليصبح نوع المستند المطلوب، مع الحفاظ على عدد الفقرات وتسلسلها وعبارات المحامي قدر الإمكان. لا تضف فقرة جديدة دون اقتراحها للموافقة.
+- لا تضف الرقم القومي أو بيانات الهوية إلا إذا كان نوع العمل عقداً. لا تنقل أرقاماً أو بيانات من النموذج القديم.
+- إذا كانت معلومة حالية ناقصة فاستخدم [يستكمل] داخل المقطع المقابل، ولا تخترعها.
+- sourceText يجب أن يكون مطابقاً حرفياً للنموذج، وreplacementText لا يحتوي على فاصل فقرتين جديد (\\n\\n). لا تستخدم Markdown أو شروحاً خارج JSON.
+- إذا لم يوجد تغيير ضروري، أعد replacements فارغة. إذا لم تستطع تحديد موضع آمن، أعد proposedAdditions أو اذكر blockedReason.
+
+وضع الاستخدام: ${selected.mode}
+نوع المستند المطلوب: ${args.workType}
+المحكمة: ${args.courtType || ''}
+الدائرة: ${args.circuit || ''}
+الموكل وصفته: ${args.clientName || ''} — ${args.clientRole || ''}
+الخصم: ${args.opponentName || ''}
+رقم الدعوى: ${args.caseNumber || ''}
+الجلسة: ${args.sessionDate || ''}
+وقائع وبيانات القضية الحالية:
+${args.facts}
+دفوع المحامي الحالية:
+${args.defenses || ''}
+طلبات المحامي الحالية:
+${args.requests || ''}
+الطلبات الإلزامية:
+${args.mandatoryRequests || ''}
+تعليمات المحامي:
+${args.customInstructions || ''}
+سياق القضية ومستنداتها:
+${args.caseContext || ''}
+التحليل السابق:
+${args.caseAnalysisContext || ''}
+تقرير التفنيد عند النقل:
+${args.executionReport || ''}
+الإضافات التي وافق المحامي عليها مسبقاً، ويجب إدراجها حرفياً بعد مواضعها المحددة:
+${JSON.stringify(approved)}
+
+النموذج الأصلي — لا تغيّر أي حرف خارج المقاطع التي ستعيدها في replacements:
+<MODEL>
+${selected.text}
+</MODEL>`;
+
+  const models = GEMINI_MODELS.filter((model) => !args.excludedModels?.includes(model));
+  if (!models.length) throw new Error('النماذج المتاحة للصياغة مستنفدة الحصة حالياً؛ ستُعاد المحاولة عند إتاحة أحدها.');
+  const raw = await executeWithKeyRotation(async (ai, _key, model) => {
+    const response = await ai.models.generateContent({
+      model, contents: prompt,
+      config: { temperature: 0.05, maxOutputTokens: 8192, responseMimeType: 'application/json',
+        systemInstruction: 'أنت منفذ إحلال نصي محافظ. لا تؤلف مستنداً. أخرج JSON فقط. لا تغيّر النص خارج المقاطع المحددة حرفياً.' },
+    });
+    const text = typeof response.text === 'string' ? response.text : '';
+    if (!text.trim()) throw new Error('أعاد محرك إحلال النموذج نتيجة فارغة.');
+    return text;
+  }, models, undefined, false, { deadlineAt: Date.now() + 210000, draftingMode: true });
+
+  const parsed = parseVaultPatchJson(raw);
+  const proposals = Array.isArray(parsed?.proposedAdditions) ? parsed.proposedAdditions : [];
+  if (proposals.length && !approved.length) {
+    const safeProposals = proposals.map((item: any) => ({
+      after: String(item?.after || ''), text: String(item?.text || ''), reason: String(item?.reason || ''),
+    })).filter((item: VaultTemplateAddition) => item.after.trim() && item.text.trim());
+    if (!safeProposals.length) throw new Error('اقترح المحرك إضافة غير محددة الموضع؛ لم نُدرجها ولم نغيّر النموذج.');
+    return '[[AMIN_TEMPLATE_APPROVAL_REQUIRED]]' + JSON.stringify({ proposedAdditions: safeProposals });
+  }
+
+  const patches: VaultTemplatePatch[] = Array.isArray(parsed?.replacements) ? parsed.replacements.map((item: any) => ({
+    sourceText: String(item?.sourceText || ''), replacementText: String(item?.replacementText || ''), reason: String(item?.reason || ''),
+  })) : [];
+  let documentText = selected.text;
+  const positions: Array<{ start: number; end: number; replacement: string }> = [];
+  for (const patch of patches) {
+    if (!patch.sourceText || !patch.replacementText || patch.sourceText === patch.replacementText) continue;
+    if (patch.sourceText.includes('\\n\\n') || patch.replacementText.includes('\\n\\n')) throw new Error('رفض النظام تغيير حدود الفقرات الأصلية. لم يتم تعديل النموذج.');
+    const maxSpan = selected.mode === 'full' ? 900 : 2200;
+    if (patch.sourceText.length > maxSpan || patch.replacementText.length > maxSpan) throw new Error('تجاوز أحد التغييرات حدود الإحلال الآمن داخل النموذج. لم يتم إنشاء صياغة بديلة.');
+    const first = documentText.indexOf(patch.sourceText);
+    if (first < 0 || documentText.indexOf(patch.sourceText, first + 1) >= 0) throw new Error('تعذر مطابقة أحد مقاطع الإحلال مع النص الأصلي حرفياً وبموضع واحد. أوقفنا الصياغة بدلاً من إعادة كتابة النموذج.');
+    positions.push({ start: first, end: first + patch.sourceText.length, replacement: patch.replacementText });
+  }
+  positions.sort((a, b) => b.start - a.start);
+  for (let index = 1; index < positions.length; index++) {
+    if (positions[index - 1].start < positions[index].end) throw new Error('تداخلت مواضع التعديل المقترحة؛ لم يتم تغيير النموذج.');
+  }
+  for (const item of positions) documentText = documentText.slice(0, item.start) + item.replacement + documentText.slice(item.end);
+  if (!positions.length && !approved.length) throw new Error('لم يستطع النظام تحديد مواضع إحلال آمنة داخل النموذج. لم ينشئ صحيفة عامة أو يغيّر النص الأصلي.');
+
+  for (const addition of approved) {
+    const after = String(addition?.after || ''), text = String(addition?.text || '');
+    if (!after.trim() || !text.trim()) throw new Error('بيانات الفقرة المعتمدة غير مكتملة؛ لم يتم إدراجها.');
+    const at = documentText.indexOf(after);
+    if (at < 0 || documentText.indexOf(after, at + 1) >= 0) throw new Error('تعذر العثور على موضع الفقرة المعتمدة داخل النموذج بعد الإحلال. لم يتم إدراجها في موضع عشوائي.');
+    const insertAt = at + after.length;
+    documentText = documentText.slice(0, insertAt) + '\\n\\n' + text + documentText.slice(insertAt);
+  }
+  return documentText;
+}
+
 export default async function handler(req: any, res: any) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method Not Allowed' });
@@ -458,6 +597,7 @@ export default async function handler(req: any, res: any) {
       caseContext,
       vaultContext,
       _resumePartialText,
+      approvedTemplateAdditions,
     } = body || {};
 
     if (!facts || !facts.trim()) {
@@ -471,6 +611,7 @@ export default async function handler(req: any, res: any) {
     limitBodyString(vaultContext, 50000, 'سياق الخزانة');
     limitBodyString(caseAnalysisContext, 150000, 'سياق التحليل القانوني السابق');
     const directExecution = executionMode === 'deconstruction-transfer';
+    const finalWorkType = (customJudicialWorkType && customJudicialWorkType.trim()) || (effectiveWorkType && effectiveWorkType.trim()) || (briefType && briefType.trim()) || '';
     let draftingQuotaUntil: Record<string, number> = {};
     try {
       const parsed = typeof body?._draftingModelQuotaUntil === 'string'
@@ -527,6 +668,42 @@ export default async function handler(req: any, res: any) {
     if (directExecution && !finalWorkType) {
       return res.status(400).json({ error: 'نوع المستند المطلوب غير محدد في عملية النقل من التفنيد؛ ارجع وحدده قبل التنفيذ.' });
     }
+
+    const draftingVaultContext = String(vaultContext || '');
+    if (!draftingVaultContext.trim() || draftingVaultContext.includes('[[AMIN_VAULT_REFERENCE_REQUIRED]]')) {
+      throw new Error('لا يوجد نموذج صالح من خزنة المحامي. أوقف الصياغة واطلب من المحامي اختيار نموذج؛ يُمنع استخدام قالب أو صياغة عامة.');
+    }
+    if (!extractVaultTemplate(draftingVaultContext)) {
+      throw new Error('النموذج المختار لا يحتوي على النص الأصلي القابل للإحلال. أوقفنا الصياغة حتى لا نعيد تأليف المستند من الصفر.');
+    }
+    const templateResult = await generateVaultTemplateDraft({
+      vaultContext: draftingVaultContext, courtType, circuit, workType: finalWorkType || 'نوع العمل يحتاج تحديداً',
+      clientRole, clientName, opponentName, caseNumber, sessionDate, facts, defenses, requests,
+      customInstructions, caseAnalysisContext,
+      caseContext: typeof caseContext === 'string' ? caseContext : JSON.stringify(caseContext || {}),
+      executionReport, mandatoryRequests,
+      approvedTemplateAdditions: Array.isArray(approvedTemplateAdditions) ? approvedTemplateAdditions : [],
+      excludedModels: activeDraftingExcludedModels,
+    });
+    const safeTemplateResult = isContractDraftBody(body) ? templateResult : redactNationalIdsFromText(templateResult);
+    if (body?.stream === true) {
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.flushHeaders?.();
+      res.write(JSON.stringify({ type: 'start' }) + '\n');
+      const heartbeat = setInterval(() => { if (!res.writableEnded) res.write(JSON.stringify({ type: 'keepalive' }) + '\n'); }, 5000);
+      try {
+        res.write(JSON.stringify({ type: 'chunk', text: safeTemplateResult }) + '\n');
+        const usage = await consumeOperation(req, 'gemini-operation');
+        res.write(JSON.stringify({ type: 'done', remainingCredits: usage.remainingCredits, trialRemaining: usage.trialRemaining }) + '\n');
+        return res.end();
+      } finally { clearInterval(heartbeat); }
+    }
+    const usage = await consumeOperation(req, 'gemini-operation');
+    return res.json({ result: safeTemplateResult, remainingCredits: usage.remainingCredits, trialRemaining: usage.trialRemaining });
+
     const workTypeInstruction = finalWorkType
       ? `نوع المستند المطلوب من المحامي: ${finalWorkType}. التزم بهذا النوع.`
       : directExecution
@@ -537,12 +714,8 @@ export default async function handler(req: any, res: any) {
     // The execution stage formats and drafts; it does not repeat that analysis.
     const draftingFactsContext = directExecution ? facts : legalDossier;
     const draftingPriorAnalysisContext = directExecution ? String(executionReport || '') : '';
-    const draftingVaultContext = String(vaultContext || '');
     const isStyleOnlyVaultReference = draftingVaultContext.includes('[مرجع أسلوبي فقط');
     const isFormatOnlyVaultReference = draftingVaultContext.includes('[مرجع التنسيق والشكل فقط');
-    if (!draftingVaultContext.trim() || draftingVaultContext.includes('[[AMIN_VAULT_REFERENCE_REQUIRED]]')) {
-      throw new Error('لا يوجد نموذج صالح من خزنة المحامي. أوقف الصياغة واطلب من المحامي اختيار نموذج؛ يُمنع استخدام قالب أو صياغة عامة.');
-    }
     const draftingDefensesContext = String(defenses || '');
     const draftingRequestsContext = String(requests || '');
     const draftingInstructionsContext = String(customInstructions || '');
