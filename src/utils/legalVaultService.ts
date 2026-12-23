@@ -367,13 +367,13 @@ function rankVaultModels(models: LawModelItem[], criteria: LawVaultSearchCriteri
     }
 
     if (requestedLegalFamily) {
-      if (modelLegalFamily === requestedLegalFamily) score += 35;
-      else if (modelLegalFamily && modelLegalFamily !== requestedLegalFamily) score -= 28;
+      if (modelLegalFamily === requestedLegalFamily) score += 55;
+      else if (modelLegalFamily && modelLegalFamily !== requestedLegalFamily) score -= 45;
     }
 
     if (requestedDocFamily) {
-      if (modelDocFamily === requestedDocFamily) score += 55;
-      else if (modelDocFamily && modelDocFamily !== requestedDocFamily) score -= 45;
+      if (modelDocFamily === requestedDocFamily) score += 35;
+      else if (modelDocFamily && modelDocFamily !== requestedDocFamily) score -= 10;
       if (modelMatchesRequestedType(model, requestedType)) score += 100;
       else score -= 35;
     } else if (requestedType) {
@@ -385,7 +385,7 @@ function rankVaultModels(models: LawModelItem[], criteria: LawVaultSearchCriteri
     // case subject, court, or judicial-work type.
     score += Math.max(1, Math.min(5, Number(model.weight) || 3));
     return { model, score, index, modelDocFamily, modelLegalFamily, exactTypeMatch: modelMatchesRequestedType(model, requestedType), sameLegalFamily: Boolean(requestedLegalFamily && modelLegalFamily === requestedLegalFamily), sameCourt: Boolean(normalizedCourt && (normalizedMeta.includes(normalizedCourt) || normalizedContent.includes(normalizedCourt))), sameDocumentFamily: Boolean(requestedDocFamily && modelDocFamily === requestedDocFamily) };
-  }).sort((a, b) => Number(b.exactTypeMatch) - Number(a.exactTypeMatch) || subjectHits(b.model) - subjectHits(a.model) || Number(b.sameDocumentFamily) - Number(a.sameDocumentFamily) || Number(b.sameLegalFamily) - Number(a.sameLegalFamily) || Number(b.sameCourt) - Number(a.sameCourt) || b.score - a.score || a.index - b.index);
+  }).sort((a, b) => Number(b.exactTypeMatch) - Number(a.exactTypeMatch) || Number(b.sameLegalFamily) - Number(a.sameLegalFamily) || Number(b.sameCourt) - Number(a.sameCourt) || Number(b.sameDocumentFamily) - Number(a.sameDocumentFamily) || subjectHits(b.model) - subjectHits(a.model) || b.score - a.score || a.index - b.index);
 }
 
 export function findSimilarModels(criteria: LawVaultSearchCriteria, userId?: string): LawModelItem[] {
@@ -533,8 +533,8 @@ export function getCachedLawyerStyleContext(searchCriteria?: LawVaultSearchCrite
 
   const sourceModels = getAllLawModels(userId).filter((model) => String(model.content || '').trim());
   if (!sourceModels.length) {
-    return `[بصمة أسلوب المحامي — سياق للمهمة الحالية]
-[لا توجد نماذج شخصية محفوظة في خزنة هذا الحساب. لا تدّعِ استخدام أسلوب مرجعي؛ اكتب وفق المعلومات الحالية فقط.]`;
+    return `[[AMIN_VAULT_REFERENCE_REQUIRED]]
+لا يوجد نموذج صالح مختار من خزنة المحامي. يجب إيقاف الصياغة وطلب نموذج من المحامي؛ يُمنع استخدام أي قالب أو صياغة قانونية عامة.`;
   }
 
   const cachedAnalysis = getCachedVaultAnalysis(sourceModels, userId);
@@ -548,8 +548,8 @@ export function getCachedLawyerStyleContext(searchCriteria?: LawVaultSearchCrite
     ? sourceModels.find((model) => model.id === bestRanked.model.id)
     : undefined;
   if (!bestModel) {
-    return `[بصمة أسلوب المحامي — سياق للمهمة الحالية]
-[لا يوجد نموذج يحتوي على نص قابل للاستخدام في خزنة هذا الحساب. اكتب وفق المعلومات الحالية فقط.]`;
+    return `[[AMIN_VAULT_REFERENCE_REQUIRED]]
+لا يوجد نموذج صالح مختار من خزنة المحامي. يجب إيقاف الصياغة وطلب نموذج من المحامي؛ يُمنع استخدام أي قالب أو صياغة قانونية عامة.`;
   }
 
   const requestedType = criteria.judicialWorkType || criteria.briefType || '';
@@ -586,7 +586,7 @@ function stripLeadingOfficeLetterhead(value: string): string {
   return lines.filter((line, index) => index > 14 || !office.test(line)).join('\n').trim();
 }
 
-export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | string, userId?: string, referenceOptions?: { modelId?: string; mode?: 'full' | 'closest' | 'style-only' }): string {
+export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | string, userId?: string, referenceOptions?: { modelId?: string; mode?: 'full' | 'closest' | 'style-only' | 'format-only' }): string {
   let criteria: LawVaultSearchCriteria = {};
   if (typeof searchCriteria === 'string') criteria = { courtType: searchCriteria };
   else if (searchCriteria) criteria = searchCriteria;
@@ -604,8 +604,8 @@ export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | 
     ? ranked.find((item) => item.model.id === referenceOptions.modelId)
     : ranked[0];
   if (!best) {
-    return `[بصمة أسلوب المحامي — سياق للمهمة الحالية]
-[لا يوجد نموذج يحتوي على نص قابل للاستخدام في خزنة هذا الحساب. اكتب وفق المعلومات الحالية فقط.]`;
+    return `[[AMIN_VAULT_REFERENCE_REQUIRED]]
+لا يوجد نموذج صالح مختار من خزنة المحامي. يجب إيقاف الصياغة وطلب نموذج من المحامي؛ يُمنع استخدام أي قالب أو صياغة قانونية عامة.`;
   }
 
   const content = stripLeadingOfficeLetterhead(String(best.model.content || '').trim()) || String(best.model.content || '').trim();
@@ -627,6 +627,19 @@ export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | 
   const completenessLine = wasTruncated
     ? `تنبيه اكتمال: النموذج أطول من الحد الآمن المرسل؛ أُرسل أوله متصلاً حتى الحرف ${referenceText.length} من ${content.length}. حافظ على ترتيب الأجزاء الظاهرة ولا تدّعِ الاطلاع على الجزء غير المرسل.`
     : 'تنبيه اكتمال: أُرسل متن النموذج المرجعي كاملاً دون اقتطاع.';
+  if (referenceMode === 'format-only') {
+    return `[مرجع التنسيق والشكل فقط — من نموذج شخصي محفوظ في خزنة المحامي]
+${typeLine}
+${familyLine}
+${courtLine}
+${matchLine}
+[النموذج المستخدم لاستخراج الشكل والتنسيق: ${metadata || 'نموذج شخصي'}]
+${completenessLine}
+[النموذج المرجعي]
+${referenceText}
+
+استخدم من هذا النموذج الشكل والتنسيق والبناء البصري فقط: ترتيب مناطق الصفحة، مواضع العناوين، تقسيم الأقسام، تسلسل الفقرات، القوائم، وطريقة توزيع العناصر. لا تنقل عباراته أو جمله أو صياغته الحرفية؛ اكتب بألفاظ المحامي المستخلصة من نماذجه الأخرى إن كانت متاحة، وإلا اطلب منه اختيار «الأسلوب فقط» أو «النموذج كاملاً». لا تستخدم أي قالب قانوني عام أو مصدر خارج خزنة المحامي. لا تنقل وقائع أو أسماء أو أرقام أو طلبات أو دفوع القضية المرجعية.`;
+  }
   if (referenceMode === 'style-only') {
     return `[مرجع أسلوبي فقط — لا تستخدم النموذج كقالب أو هيكل]
 ${typeLine}
