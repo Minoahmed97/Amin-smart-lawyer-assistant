@@ -530,6 +530,7 @@ export default async function handler(req: any, res: any) {
     const continuationContext = [
       '[سياق استكمال مضغوط — لا تعِد إرسال المستندات أو النصوص الخام]',
       legalReasoningProtocol,
+      courtJurisdictionInstruction,
       strategyContext,
       workTypeInstruction,
       draftingOnlyInstruction,
@@ -539,7 +540,7 @@ export default async function handler(req: any, res: any) {
       draftingRequestsContext ? `[طلبات المحامي]\n${draftingRequestsContext}` : '',
       draftingDefensesContext ? `[دفوع المحامي]\n${draftingDefensesContext}` : '',
       draftingInstructionsContext ? `[تعليمات المحامي]\n${draftingInstructionsContext}` : '',
-      draftingVaultContext ? `[النموذج المرجعي الكامل الملزم في البناء والصياغة — لا تنقل وقائعه]\n${draftingVaultContext.slice(0, 16000)}` : '',
+      draftingVaultContext ? `[النموذج المرجعي الكامل الملزم — حافظ على أقسامه وفقراته وترتيبها دون زيادة أو حذف، واستبدل بيانات القضية القديمة فقط، ولا تخترع بيانات ناقصة]\n${draftingVaultContext.slice(0, 16000)}` : '',
       'استكمل من آخر موضع في النص السابق. لا تكرر النص المكتمل، ولا تضف وقائع أو طلبات أو أسانيد غير واردة. إذا لم يتوفر أي نموذج شخصي صالح فعلاً، استخدم أسلوباً قانونياً مهنياً عاماً.'
     ].filter(Boolean).join('\n\n');
 
