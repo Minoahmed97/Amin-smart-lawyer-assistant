@@ -102,7 +102,8 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
   const caseResultIdRef = useRef<string | null>(null);
   const resultOperationRef = useRef(0);
   const clearPersistenceRef = useRef(false);
-  const appliedCaseSelectionRef = useRef<number>(-1);
+  // Initialize from the current revision so remounting this view (for example, when switching AI modes) does not overwrite the saved working draft. Only a new explicit case selection changes the revision.
+  const appliedCaseSelectionRef = useRef<number>(caseSelectionRevision);
 
   // Load only the explicitly selected case into the deconstruction inputs.
   // Never hydrate these fields from the previously active case on initial mount.
