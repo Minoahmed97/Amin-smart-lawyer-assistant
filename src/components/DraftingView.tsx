@@ -584,7 +584,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     setPendingVaultReference(next);
   };
 
-  const startDraftGeneration = async (referenceModelId: string, referenceMode: 'full' | 'closest' | 'style-only') => {
+  const startDraftGeneration = async (referenceModelId: string, referenceMode: 'full' | 'closest' | 'style-only' | 'format-only') => {
 
     draftRestoreRef.current += 1;
     resultCaseIdRef.current = formData.caseContext?.caseId || null;
