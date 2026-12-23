@@ -3,8 +3,8 @@ import { executeWithKeyRotation, GEMINI_MODELS } from '../keyRotation.ts';
 type TemplateReplacement = { old: string; value: string };
 export type TemplateChange = { n: number; replacements: TemplateReplacement[] };
 
-const MAX_TEMPLATE_CHARS = 32_000;
-const MAX_CASE_DATA_CHARS = 16_000;
+const MAX_TEMPLATE_CHARS = 24_000;
+const MAX_CASE_DATA_CHARS = 10_000;
 const MAX_CHANGES = 80;
 const MAX_REPLACEMENTS_PER_PARAGRAPH = 8;
 
@@ -28,7 +28,7 @@ export function applyTemplateChanges(template: string, changes: TemplateChange[]
   lines.forEach((line, index) => { if (line.trim()) paragraphIndexes.push(index); });
   const byNumber = new Map<number, TemplateChange>();
   for (const raw of changes) {
-    if (!raw || !Number.isInteger(raw.n) || raw.n < 1 || raw.n > paragraphIndexes.length) {
+    if (!raw || Object.keys(raw as any).some((key) => !['n', 'replacements'].includes(key)) || !Number.isInteger(raw.n) || raw.n < 1 || raw.n > paragraphIndexes.length) {
       fail('رفضت تعديلات النموذج: رقم فقرة غير صالح.');
     }
     if (byNumber.has(raw.n)) fail('رفضت تعديلات النموذج: تكرار رقم الفقرة.');
@@ -46,6 +46,7 @@ export function applyTemplateChanges(template: string, changes: TemplateChange[]
       }
       if (seen.has(oldValue)) fail('رفضت تعديلات النموذج: تكرار قيمة الاستبدال.');
       seen.add(oldValue);
+      if (newValue === oldValue) fail('رفضت تعديلات النموذج: الاستبدال لا يغيّر قيمة القضية.');
       if (newValue !== '........' && !caseData.includes(newValue)) {
         fail('رفضت تعديلات النموذج: القيمة الجديدة غير موجودة في بيانات القضية المرسلة.');
       }
@@ -70,7 +71,10 @@ export function applyTemplateChanges(template: string, changes: TemplateChange[]
     }
   }
 
-  return { document: lines.join('\n'), touched, total: paragraphIndexes.length };
+  const document = lines.join('\n');
+  const outputParagraphCount = document.split('\n').filter((line) => line.trim()).length;
+  if (outputParagraphCount !== paragraphIndexes.length) fail('رفضت النتيجة: تغيّر عدد فقرات النموذج الأصلي.');
+  return { document, touched, total: paragraphIndexes.length };
 }
 
 export async function draftFromTemplate(template: string, caseData: string, deadlineAt: number): Promise<string> {
@@ -87,14 +91,12 @@ export async function draftFromTemplate(template: string, caseData: string, dead
 
 أعد JSON فقط: {"changes":[{"n":2,"replacements":[{"old":"القيمة القديمة","value":"القيمة الجديدة"}]}]}
 
-قواعد صارمة:
-- أرسل الفقرات التي تحتاج إحلالاً فقط؛ واترك غير المتغيرة دون ذكر.
-- كل تعديل استبدال حرفي لقيمة قديمة قصيرة ومحددة داخل الفقرة نفسها، وليس نص فقرة جديداً.
-- لا تضف أو تحذف أو تعيد صياغة أو تختصر أو تصحح أي كلمة أو فقرة.
-- لا تستخدم مفردات أو بيانات جديدة إلا إذا وردت حرفياً في بيانات القضية. عند غياب قيمة لازمة استخدم "........".
-- لا تغيّر علامات الترقيم أو ترتيب الكلمات أو المسافات خارج موضع الاستبدال.
-- إذا لم تستطع تحديد إحلال آمن، أعد changes فارغة.
-- لا تُرجع مفاتيح غير n و replacements، ولا markdown أو شرحاً.
+قواعد:
+- أرسل التغييرات اللازمة فقط؛ كل تغيير استبدال حرفي قصير داخل الفقرة المحددة.
+- ممنوع إضافة أو حذف أو إعادة صياغة أو اختصار أي نص.
+- القيمة الجديدة يجب أن تكون من بيانات القضية حرفياً، أو "........" عند غيابها.
+- لا تغيّر أي حرف خارج موضع الاستبدال. عند الشك أعد changes فارغة.
+- أخرج JSON فقط بالمفاتيح n و replacements.
 
 [فقرات النموذج المرقمة]
 ${numbered}
@@ -106,13 +108,13 @@ ${compactCaseData}`;
     const response = await ai.models.generateContent({
       model,
       contents: prompt,
-      config: { temperature: 0, maxOutputTokens: 8192, responseMimeType: 'application/json' },
+      config: { temperature: 0, maxOutputTokens: 4096, responseMimeType: 'application/json' },
     });
     const raw = String(response.text || '').trim().replace(/^\`\`\`(?:json)?\s*|\s*\`\`\`$/g, '');
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed?.changes)) fail('لم يُرجع Gemini قائمة تعديلات صالحة على النموذج.');
     return parsed.changes as TemplateChange[];
-  }, GEMINI_MODELS, undefined, false, { draftingMode: true, deadlineAt });
+  }, GEMINI_MODELS, undefined, false, { draftingMode: true, deadlineAt, requestTimeoutMs: 120_000 });
 
   const result = applyTemplateChanges(source, changes, compactCaseData);
   return `[[AMIN_STRATEGY]]
