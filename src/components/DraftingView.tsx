@@ -153,7 +153,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
   const [isLiveEditing, setIsLiveEditing] = useState<boolean>(false);
   const [vaultModelsCount, setVaultModelsCount] = useState<number>(0);
   const [pendingVaultReference, setPendingVaultReference] = useState<LawVaultReferenceRecommendation | null>(null);
-  const [vaultReferenceMode, setVaultReferenceMode] = useState<'full' | 'closest' | 'style-only' | 'format-only'>('full');
+  const [vaultReferenceMode, setVaultReferenceMode] = useState<'full' | 'closest'>('full');
   const [rejectedVaultReferenceIds, setRejectedVaultReferenceIds] = useState<string[]>([]);
 
   const [wordTemplates, setWordTemplates] = useState<LegalDocTemplate[]>([]);
@@ -584,7 +584,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     setPendingVaultReference(next);
   };
 
-  const startDraftGeneration = async (referenceModelId: string, referenceMode: 'full' | 'closest' | 'style-only' | 'format-only') => {
+  const startDraftGeneration = async (referenceModelId: string, referenceMode: 'full' | 'closest') => {
 
     draftRestoreRef.current += 1;
     resultCaseIdRef.current = formData.caseContext?.caseId || null;
@@ -1218,28 +1218,17 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
                 <p><strong className="text-white">الغرض المقترح:</strong> {pendingVaultReference.exactTypeMatch ? 'البناء والأسلوب وتسلسل الفقرات معاً، دون نقل بيانات القضية المرجعية.' : 'استخدام نموذجك الأقرب كاملاً، مع تكييف نوع المستند المطلوب مع الحفاظ على بناء المحامي وعباراته.'}</p>
               </div>
               <div className="space-y-2">
-                <p className="text-xs font-bold text-amber-200">اختر طريقة الاستفادة من النموذج:</p>
-                {pendingVaultReference.exactTypeMatch ? (
-                <label className="flex items-start gap-2 rounded-lg border border-slate-700 p-2 text-xs text-slate-200">
+                <p className="text-xs font-bold text-amber-200">اختر أحد الخيارين لطريقة استخدام نموذجك:</p>
+                <label className="flex items-start gap-2 rounded-lg border border-slate-700 p-3 text-xs text-slate-200">
                   <input type="radio" name="vault-reference-mode" checked={vaultReferenceMode === 'full'} onChange={() => setVaultReferenceMode('full')} />
-                  <span><strong>استخدام النموذج كاملاً</strong><span className="block text-slate-400">الحفاظ على بنائه وأقسامه وتسلسل فقراته، مع استبدال بيانات القضية فقط. استخدمه إذا كان مطابقاً لنوع المستند.</span></span>
+                  <span><strong>الخيار الأول: استخدام النموذج نفسه حرفياً</strong><span className="block text-slate-400">حافظ على عباراتي وجُملي ومفرداتي وترتيب فقراتي وشكل النموذج كما هي، واستبدل بيانات ووقائع القضية القديمة بالجديدة فقط، دون إضافة أو حذف من عندك. يُستخدم عند وجود نموذج مطابق.</span></span>
                 </label>
-                ) : (
-                <label className="flex items-start gap-2 rounded-lg border border-slate-700 p-2 text-xs text-slate-200">
+                <label className="flex items-start gap-2 rounded-lg border border-slate-700 p-3 text-xs text-slate-200">
                   <input type="radio" name="vault-reference-mode" checked={vaultReferenceMode === 'closest'} onChange={() => setVaultReferenceMode('closest')} />
-                  <span><strong>استخدام أقرب نموذج كاملاً</strong><span className="block text-slate-400">إذا لم يوجد نموذج مطابق، يكيّف أقرب نموذج من الخزنة مع نوع الدعوى الحالية دون نقل وقائع النموذج.</span></span>
-                </label>
-                )}
-                <label className="flex items-start gap-2 rounded-lg border border-slate-700 p-2 text-xs text-slate-200">
-                  <input type="radio" name="vault-reference-mode" checked={vaultReferenceMode === 'style-only'} onChange={() => setVaultReferenceMode('style-only')} />
-                  <span><strong>أخذ أسلوب المحامي فقط</strong><span className="block text-slate-400">يستخدم طريقة الكتابة واللغة دون اتباع هيكل النموذج أو أقسامه.</span></span>
-                </label>
-                <label className="flex items-start gap-2 rounded-lg border border-slate-700 p-2 text-xs text-slate-200">
-                  <input type="radio" name="vault-reference-mode" checked={vaultReferenceMode === 'format-only'} onChange={() => setVaultReferenceMode('format-only')} />
-                  <span><strong>استخدام الشكل والتنسيق فقط</strong><span className="block text-slate-400">يأخذ توزيع الصفحة والعناوين والأقسام وترتيبها البصري من النموذج، دون نقل عباراته أو نصوصه.</span></span>
+                  <span><strong>الخيار الثاني: أقرب نموذج مع أسلوبي وشكلي</strong><span className="block text-slate-400">استخدم أقرب نموذج من خزنتي، وخذ منه طريقة الكتابة والعبارات وبصمة أسلوبي، وكذلك الشكل وترتيب الأقسام والتنسيق، مع تكييفه لنوع المستند الجديد دون استخدام أي نموذج عام.</span></span>
                 </label>
               </div>
-              <p className="text-[11px] leading-relaxed text-slate-400">لن تبدأ الصياغة قبل اختيارك. تظل وقائع القضية الحالية وطلباتها ونوع المستند هي المرجع الحاكم، ولا تُنقل بيانات النموذج المرجعي.</p>
+              <p className="text-[11px] leading-relaxed text-slate-400">لن تبدأ الصياغة قبل اختيارك. لا تستخدم قوالب عامة؛ النموذج المختار من خزنتك هو المرجع، وتُستبدل بيانات القضية القديمة ببيانات القضية الحالية فقط.</p>
               <div className="flex flex-wrap gap-2">
                 <button type="button" onClick={() => { const id = pendingVaultReference.model.id; setPendingVaultReference(null); void startDraftGeneration(id, vaultReferenceMode); }} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-600">اعتماد الاختيار وبدء الصياغة</button>
                 <button type="button" onClick={rejectPendingVaultReference} className="rounded-lg border border-rose-500/50 bg-rose-950/40 px-3 py-2 text-xs font-bold text-rose-200 hover:bg-rose-900/50">رفض النموذج والبحث عن آخر</button>
