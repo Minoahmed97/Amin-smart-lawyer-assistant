@@ -442,7 +442,7 @@ function parseVaultPatchJson(raw: string): any {
 }
 
 async function generateVaultTemplateDraft(args: {
-  vaultContext: string; courtType?: string; circuit?: string; workType: string;
+  vaultContext: string; draftText?: string; courtType?: string; circuit?: string; workType: string;
   clientRole?: string; clientName?: string; opponentName?: string; caseNumber?: string; sessionDate?: string;
   facts: string; defenses?: string; requests?: string; customInstructions?: string;
   caseAnalysisContext?: string; caseContext?: string; executionReport?: string; mandatoryRequests?: string;
@@ -452,6 +452,9 @@ async function generateVaultTemplateDraft(args: {
   if (!selected) throw new Error('تعذر استخراج النص الأصلي للنموذج المختار من الخزنة. أوقفنا الصياغة حتى لا نستخدم قالباً عاماً.');
   const approved = Array.isArray(args.approvedTemplateAdditions) ? args.approvedTemplateAdditions : [];
   const prompt = `أنت منفّذ إحلال بيانات داخل نموذج قانوني شخصي، ولست مؤلفاً لمستند جديد.
+المسودة الأولية الناتجة من المرحلة السابقة (مرجع لفهم المطلوب فقط؛ لا تستبدل بها نص النموذج ولا تعِد كتابتها):
+${args.draftText || ''}
+
 أعد JSON صالحاً فقط بالشكل:
 {"replacements":[{"sourceText":"مقطع حرفي موجود كما هو في النموذج","replacementText":"المقطع بعد تحديث بيانات القضية الحالية فقط","reason":"سبب التغيير"}],"proposedAdditions":[{"after":"نص حرفي ثابت موجود في النموذج سيأتي بعده الإدراج","text":"فقرة جديدة مقترحة","reason":"لماذا لا يمكن إتمام التكييف دونها"}]}
 
@@ -610,6 +613,7 @@ export default async function handler(req: any, res: any) {
       _resumePartialText,
       approvedTemplateAdditions,
     } = body || {};
+    const draftingPipelineStage = String(body?._draftingPipelineStage || 'draft');
 
     if (!facts || !facts.trim()) {
       return res.status(400).json({ error: 'يرجى كتابة وقائع الدعوى.' });
@@ -667,41 +671,65 @@ export default async function handler(req: any, res: any) {
       return res.status(400).json({ error: 'نوع المستند المطلوب غير محدد في عملية النقل من التفنيد؛ ارجع وحدده قبل التنفيذ.' });
     }
 
-    const draftingVaultContext = String(vaultContext || '');
-    if (!draftingVaultContext.trim() || draftingVaultContext.includes('[[AMIN_VAULT_REFERENCE_REQUIRED]]')) {
+    const selectedVaultContext = String(vaultContext || '');
+    if (!selectedVaultContext.trim() || selectedVaultContext.includes('[[AMIN_VAULT_REFERENCE_REQUIRED]]')) {
       throw new Error('لا يوجد نموذج صالح من خزنة المحامي. أوقف الصياغة واطلب من المحامي اختيار نموذج؛ يُمنع استخدام قالب أو صياغة عامة.');
     }
-    if (!extractVaultTemplate(draftingVaultContext)) {
+    if (!extractVaultTemplate(selectedVaultContext)) {
       throw new Error('النموذج المختار لا يحتوي على النص الأصلي القابل للإحلال. أوقفنا الصياغة حتى لا نعيد تأليف المستند من الصفر.');
     }
-    const templateResult = await generateVaultTemplateDraft({
-      vaultContext: draftingVaultContext, courtType, circuit, workType: finalWorkType || 'نوع العمل يحتاج تحديداً',
-      clientRole, clientName, opponentName, caseNumber, sessionDate, facts, defenses, requests,
-      customInstructions, caseAnalysisContext,
-      caseContext: typeof caseContext === 'string' ? caseContext : JSON.stringify(caseContext || {}),
-      executionReport, mandatoryRequests,
-      approvedTemplateAdditions: Array.isArray(approvedTemplateAdditions) ? approvedTemplateAdditions : [],
-      excludedModels: activeDraftingExcludedModels,
-    });
-    const safeTemplateResult = isContractDraftBody(body) ? templateResult : redactNationalIdsFromText(templateResult);
-    if (body?.stream === true) {
-      res.statusCode = 200;
-      res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
-      res.setHeader('Cache-Control', 'no-cache, no-transform');
-      res.setHeader('X-Accel-Buffering', 'no');
-      res.flushHeaders?.();
-      res.write(JSON.stringify({ type: 'start' }) + '\n');
-      const heartbeat = setInterval(() => { if (!res.writableEnded) res.write(JSON.stringify({ type: 'keepalive' }) + '\n'); }, 5000);
-      try {
-        res.write(JSON.stringify({ type: 'chunk', text: safeTemplateResult }) + '\n');
-        const usage = await consumeOperation(req, 'gemini-operation');
-        res.write(JSON.stringify({ type: 'done', remainingCredits: usage.remainingCredits, trialRemaining: usage.trialRemaining }) + '\n');
-        return res.end();
-      } finally { clearInterval(heartbeat); }
-    }
-    const usage = await consumeOperation(req, 'gemini-operation');
-    return res.json({ result: safeTemplateResult, remainingCredits: usage.remainingCredits, trialRemaining: usage.trialRemaining });
 
+    // Stage 2 runs in a separate worker invocation after the first draft is persisted.
+    if (draftingPipelineStage === 'template') {
+      const priorDraft = String(_resumePartialText || '');
+      if (!priorDraft.trim()) throw new Error('لا توجد مسودة محفوظة لتطبيق نموذج الخزنة عليها.');
+      const draftDocument = priorDraft.match(/\[\[AMIN_DOCUMENT\]\]([\s\S]*?)\[\[\/AMIN_DOCUMENT\]\]/)?.[1]?.trim() || priorDraft;
+      const templateResult = await generateVaultTemplateDraft({
+        vaultContext: selectedVaultContext, draftText: draftDocument,
+        courtType, circuit, workType: finalWorkType || 'نوع العمل يحتاج تحديداً',
+        clientRole, clientName, opponentName, caseNumber, sessionDate, facts, defenses, requests,
+        customInstructions, caseAnalysisContext,
+        caseContext: typeof caseContext === 'string' ? caseContext : JSON.stringify(caseContext || {}),
+        executionReport, mandatoryRequests,
+        approvedTemplateAdditions: Array.isArray(approvedTemplateAdditions) ? approvedTemplateAdditions : [],
+        excludedModels: activeDraftingExcludedModels,
+      });
+      const safeTemplateResult = isContractDraftBody(body) ? templateResult : redactNationalIdsFromText(templateResult);
+      if (body?.stream === true) {
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache, no-transform');
+        res.setHeader('X-Accel-Buffering', 'no');
+        res.flushHeaders?.();
+        res.write(JSON.stringify({ type: 'start' }) + '\n');
+        const heartbeat = setInterval(() => { if (!res.writableEnded) res.write(JSON.stringify({ type: 'keepalive' }) + '\n'); }, 5000);
+        try {
+          if (safeTemplateResult.startsWith('[[AMIN_TEMPLATE_APPROVAL_REQUIRED]]')) {
+            res.write(JSON.stringify({ type: 'chunk', text: safeTemplateResult }) + '\n');
+            const usage = await consumeOperation(req, 'gemini-operation');
+            res.write(JSON.stringify({ type: 'done', remainingCredits: usage.remainingCredits, trialRemaining: usage.trialRemaining }) + '\n');
+          } else {
+            const strategy = priorDraft.match(/\[\[AMIN_STRATEGY\]\][\s\S]*?\[\[\/AMIN_STRATEGY\]\]/)?.[0] || '';
+            const finalDocument = `${strategy ? strategy + '\n\n' : ''}[[AMIN_DOCUMENT]]\n${safeTemplateResult}\n[[/AMIN_DOCUMENT]]`;
+            res.write(JSON.stringify({ type: 'chunk', text: finalDocument }) + '\n');
+            await consumeOperation(req, 'gemini-operation');
+            res.write(JSON.stringify({ type: 'yield', payload: { _draftingPipelineStage: 'review', _draftingReviewPending: '1' } }) + '\n');
+          }
+          return res.end();
+        } finally { clearInterval(heartbeat); }
+      }
+      if (safeTemplateResult.startsWith('[[AMIN_TEMPLATE_APPROVAL_REQUIRED]]')) {
+        const usage = await consumeOperation(req, 'gemini-operation');
+        return res.json({ result: safeTemplateResult, remainingCredits: usage.remainingCredits, trialRemaining: usage.trialRemaining });
+      }
+      const strategy = priorDraft.match(/\[\[AMIN_STRATEGY\]\][\s\S]*?\[\[\/AMIN_STRATEGY\]\]/)?.[0] || '';
+      const finalDocument = `${strategy ? strategy + '\n\n' : ''}[[AMIN_DOCUMENT]]\n${safeTemplateResult}\n[[/AMIN_DOCUMENT]]`;
+      const usage = await consumeOperation(req, 'gemini-operation');
+      return res.json({ result: finalDocument, remainingCredits: usage.remainingCredits, trialRemaining: usage.trialRemaining });
+    }
+
+    // Stage 1 uses the existing free-drafting engine without sending the full vault template.
+    const draftingVaultContext = '';
     const workTypeInstruction = finalWorkType
       ? `نوع المستند المطلوب من المحامي: ${finalWorkType}. التزم بهذا النوع.`
       : directExecution
