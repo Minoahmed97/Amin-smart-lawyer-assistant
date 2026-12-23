@@ -1426,11 +1426,15 @@ export default async function handler(req: any, res: any) {
           console.warn('Stale AI job recovery deferred:', safeDiagnosticMessage(recoveryError?.message || recoveryError));
         }
       }
+      const counterBriefStage = String(job?.payload?._draftingPipelineStage || 'draft');
+      const canExposeCounterBriefPartial = job.task_type !== 'counter-brief' || counterBriefStage === 'review';
       return res.status(200).json({
         jobId: job.id,
         status: job.status,
         stage: job.status === 'running' && job.error === 'legal-review' ? 'reviewing' : (job.status === 'running' ? 'drafting' : job.status),
-        partialResult: job.partial_result || '',
+        // Never expose the free-draft checkpoint as a user-facing counter-brief result.
+        // The partial document becomes visible only after the vault stage has completed.
+        partialResult: canExposeCounterBriefPartial ? (job.partial_result || '') : '',
         result: job.result || '',
         error: job.error || null,
         updatedAt: job.updated_at || null,
