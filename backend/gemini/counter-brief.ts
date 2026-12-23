@@ -531,7 +531,7 @@ ${selected.text}
   const positions: Array<{ start: number; end: number; replacement: string }> = [];
   for (const patch of patches) {
     if (!patch.sourceText || !patch.replacementText || patch.sourceText === patch.replacementText) continue;
-    if (patch.sourceText.includes('\\n\\n') || patch.replacementText.includes('\\n\\n')) throw new Error('رفض النظام تغيير حدود الفقرات الأصلية. لم يتم تعديل النموذج.');
+    if (patch.sourceText.includes('\n\n') || patch.replacementText.includes('\n\n')) throw new Error('رفض النظام تغيير حدود الفقرات الأصلية. لم يتم تعديل النموذج.');
     const maxSpan = selected.mode === 'full' ? 900 : 2200;
     if (patch.sourceText.length > maxSpan || patch.replacementText.length > maxSpan) throw new Error('تجاوز أحد التغييرات حدود الإحلال الآمن داخل النموذج. لم يتم إنشاء صياغة بديلة.');
     const first = documentText.indexOf(patch.sourceText);
@@ -551,7 +551,7 @@ ${selected.text}
     const at = documentText.indexOf(after);
     if (at < 0 || documentText.indexOf(after, at + 1) >= 0) throw new Error('تعذر العثور على موضع الفقرة المعتمدة داخل النموذج بعد الإحلال. لم يتم إدراجها في موضع عشوائي.');
     const insertAt = at + after.length;
-    documentText = documentText.slice(0, insertAt) + '\\n\\n' + text + documentText.slice(insertAt);
+    documentText = documentText.slice(0, insertAt) + '\n\n' + text + documentText.slice(insertAt);
   }
   return documentText;
 }
@@ -611,7 +611,6 @@ export default async function handler(req: any, res: any) {
     limitBodyString(vaultContext, 50000, 'سياق الخزانة');
     limitBodyString(caseAnalysisContext, 150000, 'سياق التحليل القانوني السابق');
     const directExecution = executionMode === 'deconstruction-transfer';
-    const finalWorkType = (customJudicialWorkType && customJudicialWorkType.trim()) || (effectiveWorkType && effectiveWorkType.trim()) || (briefType && briefType.trim()) || '';
     let draftingQuotaUntil: Record<string, number> = {};
     try {
       const parsed = typeof body?._draftingModelQuotaUntil === 'string'
@@ -645,20 +644,8 @@ export default async function handler(req: any, res: any) {
         return res.status(400).json({ error: 'لا يمكن تنفيذ الصياغة المباشرة دون تقرير التفنيد المنقول. أعد نقل النتيجة من التفنيد.' });
       }
     }
-    // Free drafting keeps its independent legal-analysis stage. A transfer from
-    // deconstruction skips this second analysis and uses the completed report.
-    const legalDossier = directExecution ? '' : await prepareLegalIntelligenceReport(
-      'صياغة المستند القضائي المطلوب من ملف القضية وبيانات المحامي',
-      [
-        { label: 'وقائع القضية', text: facts },
-        ...(typeof defenses === 'string' && defenses.trim() ? [{ label: 'دفوع المحامي', text: defenses }] : []),
-        ...(typeof requests === 'string' && requests.trim() ? [{ label: 'طلبات المحامي', text: requests }] : []),
-        ...(typeof customInstructions === 'string' && customInstructions.trim() ? [{ label: 'تعليمات المحامي', text: customInstructions }] : []),
-        ...(typeof caseAnalysisContext === 'string' && caseAnalysisContext.trim() ? [{ label: 'التحليل القانوني السابق', text: caseAnalysisContext }] : []),
-        ...(typeof caseContext === 'string' && caseContext.trim() ? [{ label: 'ملف القضية والمستندات', text: caseContext }] : []),
-        ...(typeof vaultContext === 'string' && vaultContext.trim() ? [{ label: 'نموذج المحامي المرجعي الكامل — البناء والصياغة', text: vaultContext }] : []),
-      ],
-    );
+    // Vault-backed drafting now bypasses the former free-form legal-dossier rewrite stage.
+    const legalDossier = '';
 
     const finalWorkType =
       (customJudicialWorkType && customJudicialWorkType.trim()) ||
