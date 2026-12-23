@@ -72,29 +72,12 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     const saved = persistentStorage.getJSON<DraftingFormData>('amin_judicial_draft_form');
     if (saved) {
       const restored = { ...saved };
-      // A previously active case must not silently repopulate the form on app
-      // startup. Saved case data is restored only through the explicit case picker.
+      // Keep the lawyer's unfinished form values across navigation/reload.
+      // Detach the previously active case context on startup so its case record
+      // is not silently treated as the currently selected case. An explicit
+      // case selection below will hydrate the matching case data.
       if (restored.caseContext && !initialFormData?.caseContext) {
-        return {
-          ...restored,
-          caseTitle: '',
-          courtType: '',
-          circuit: '',
-          briefType: '',
-          judicialWorkType: '',
-          customJudicialWorkType: '',
-          clientRole: 'مدعى عليه',
-          clientName: '',
-          opponentName: '',
-          caseNumber: '',
-          sessionDate: '',
-          facts: '',
-          defenses: '',
-          requests: '',
-          customInstructions: '',
-          caseAnalysisContext: '',
-          caseContext: undefined,
-        };
+        restored.caseContext = undefined;
       }
       const restoredWorkType = String(restored.judicialWorkType || '').trim();
       const restoredCustomWorkType = String(restored.customJudicialWorkType || '').trim();
