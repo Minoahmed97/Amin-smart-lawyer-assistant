@@ -312,6 +312,7 @@ function getDraftingModelQuotaCooldown(error: any, attemptedModel: string): { mo
     }
   };
   visit(error);
+  try { fragments.push(JSON.stringify(error)); } catch {}
   const normalized = fragments.join(' ').replace(/\\"/g, '"').toLowerCase();
   const perModelDailyQuota =
     /generate_content_free_tier_requests|generate requests per day per project per model|generaterequestsperdayperprojectpermodel|requests?\s+per\s+day/.test(normalized) &&
