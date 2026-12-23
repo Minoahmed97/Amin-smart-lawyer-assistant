@@ -687,10 +687,9 @@ export default async function handler(req: any, res: any) {
       const templateResult = await generateVaultTemplateDraft({
         vaultContext: selectedVaultContext, draftText: draftDocument,
         courtType, circuit, workType: finalWorkType || 'نوع العمل يحتاج تحديداً',
-        clientRole, clientName, opponentName, caseNumber, sessionDate, facts, defenses, requests,
-        customInstructions, caseAnalysisContext,
-        caseContext: typeof caseContext === 'string' ? caseContext : JSON.stringify(caseContext || {}),
-        executionReport, mandatoryRequests,
+        clientRole, clientName, opponentName, caseNumber, sessionDate,
+        // The completed first-stage draft already carries the case facts and decisions.
+        // Do not resend the bulky source dossier/reports with the full template.
         approvedTemplateAdditions: Array.isArray(approvedTemplateAdditions) ? approvedTemplateAdditions : [],
         excludedModels: activeDraftingExcludedModels,
       });
