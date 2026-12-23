@@ -683,8 +683,13 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
                   <span className="text-[11px] text-slate-400">
                     تشخيص القضية وتحديد الإجراء أو المستند الأنسب
                   </span>
-                  {analysisResult && (transferSections.sourceDocumentType || transferSections.documentType) && (
+                  {analysisResult && (transferSections.judicialSystem || transferSections.sourceDocumentType || transferSections.documentType) && (
                     <div className="mt-2 flex flex-wrap gap-2">
+                      {transferSections.judicialSystem && (
+                        <span className="rounded-lg border border-amber-500/40 bg-amber-950/40 px-2 py-1 text-[11px] font-bold text-amber-200">
+                          تصنيف جهة القضاء: {transferSections.judicialSystem.split('\n')[0].slice(0, 100)}
+                        </span>
+                      )}
                       {transferSections.sourceDocumentType && (
                         <span className="rounded-lg border border-sky-500/30 bg-sky-950/40 px-2 py-1 text-[11px] text-sky-200">
                           المستند محل الفحص: {transferSections.sourceDocumentType}
@@ -750,16 +755,27 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
                             '[شرح موضوع النزاع ونتيجة التفنيد والدفوع المقترحة — تُراجع على ضوء المستندات ولا تُنقل كوقائع مستقلة]:',
                             analysisReport,
                           ].filter(Boolean).join('\n\n');
+                          const completeTransferReport = [
+                            legalStrategyRecommendation ? '[التوصية الاستراتيجية]:\n' + legalStrategyRecommendation : '',
+                            transferSections.judicialSystem ? '[تصنيف جهة القضاء]:\n' + transferSections.judicialSystem : '',
+                            '[تقرير التفنيد الكامل]:\n' + analysisReport,
+                            '[الوقائع المنظمة المنقولة للصياغة]:\n' + extractedFacts,
+                            '[الدفوع وتعليمات بناء المستند]:\n' + draftingBrief,
+                            '[نوع المستند المطلوب]:\n' + selectedResponseType,
+                            '[نوع المستند الأصلي محل الفحص]:\n' + (transferSections.sourceDocumentType || sourceDocumentType),
+                            '[الطلبات المنقولة]:\n' + (transferSections.requests || mandatoryRequests),
+                          ].filter(Boolean).join('\n\n');
                           onTransferToDrafting({
                             facts: extractedFacts,
                             defenses: draftingBrief,
                             documentType: selectedResponseType,
                             sourceDocumentType: transferSections.sourceDocumentType || sourceDocumentType,
+                            judicialSystem: transferSections.judicialSystem,
                             mandatoryRequests,
                             draftingRequests: transferSections.requests || mandatoryRequests,
-                            executionReport: [legalStrategyRecommendation, analysisReport].filter(Boolean).join('\n\n'),
+                            executionReport: completeTransferReport,
                             caseNature,
-                            analysisContext: [legalStrategyRecommendation, analysisReport].filter(Boolean).join('\n\n'),
+                            analysisContext: completeTransferReport,
                             sourceDocumentText: opponentBriefText,
                           });
                         }
