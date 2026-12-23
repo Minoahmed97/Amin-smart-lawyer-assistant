@@ -586,7 +586,7 @@ function stripLeadingOfficeLetterhead(value: string): string {
   return lines.filter((line, index) => index > 14 || !office.test(line)).join('\n').trim();
 }
 
-export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | string, userId?: string, referenceOptions?: { modelId?: string; mode?: 'full' | 'style-only' }): string {
+export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | string, userId?: string, referenceOptions?: { modelId?: string }): string {
   let criteria: LawVaultSearchCriteria = {};
   if (typeof searchCriteria === 'string') criteria = { courtType: searchCriteria };
   else if (searchCriteria) criteria = searchCriteria;
@@ -610,18 +610,6 @@ export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | 
 
   const content = stripLeadingOfficeLetterhead(String(best.model.content || '').trim()) || String(best.model.content || '').trim();
   const metadata = [best.model.title, best.model.judicialWorkType, best.model.category].filter(Boolean).join(' — ');
-  if (referenceOptions?.mode === 'style-only') {
-    const styleProfileOnly = deriveStyleProfile(content, false);
-    return `[بصمة أسلوب المحامي — استخدام أسلوبي فقط]
-النموذج الذي وافق المحامي على استخدامه: ${metadata || 'نموذج شخصي محفوظ'}.
-نوع المستند الحالي يظل هو الحاكم؛ لا تستعر هيكل النموذج أو عناوينه أو طلباته.
-[الخصائص الأسلوبية المستخلصة]
-${styleProfileOnly}
-[قواعد ملزمة]
-- استخلص النبرة والمفردات وطول الجمل والفقرات وطريقة الانتقال واللغة المهنية فقط.
-- لا تنقل أي وقائع أو أسماء أو تواريخ أو أرقام أو مبالغ أو مستندات أو دفوع أو طلبات أو مواد قانونية من النموذج.
-- لا تغيّر نوع المستند المطلوب ولا تستعر ترتيب النموذج أو بنيته؛ ابنِ المستند وفق نوع المهمة الحالية ووقائعها وطلبات المحامي وحدها.`;
-  }
   // Send one continuous, substantially complete reference rather than a few
   // disconnected excerpts. Keep the payload bounded for the existing API.
   const MAX_REFERENCE_CHARS = 38000;
