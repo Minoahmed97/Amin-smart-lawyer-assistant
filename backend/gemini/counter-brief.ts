@@ -499,8 +499,6 @@ ${args.caseContext || ''}
 ${args.caseAnalysisContext || ''}
 تقرير التفنيد عند النقل:
 ${args.executionReport || ''}
-الإضافات التي وافق المحامي عليها مسبقاً، ويجب إدراجها حرفياً بعد مواضعها المحددة:
-${JSON.stringify(approved)}
 
 النموذج الأصلي — لا تغيّر أي حرف خارج المقاطع التي ستعيدها في replacements:
 <MODEL>
