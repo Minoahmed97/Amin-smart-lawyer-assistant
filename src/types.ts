@@ -31,6 +31,7 @@ export interface DeconstructionDraftingTransfer {
   /** نوع المستند القضائي الذي انتهى إليه التفنيد أو اختاره المحامي. */
   documentType: string;
   sourceDocumentType?: string;
+  judicialSystem?: string;
   mandatoryRequests?: string;
   draftingRequests?: string;
   executionReport?: string;
