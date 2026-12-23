@@ -427,6 +427,10 @@ export default async function handler(req: any, res: any) {
         body = JSON.parse(body);
       } catch {}
     }
+
+    // Redact before destructuring so every downstream prompt field receives the sanitized data.
+    // National IDs are permitted only for actual contract-drafting work products.
+    if (!isContractDraftBody(body)) body = redactNationalIdsDeep(body);
     const {
       courtType,
       circuit,
@@ -452,10 +456,6 @@ export default async function handler(req: any, res: any) {
       vaultContext,
       _resumePartialText,
     } = body || {};
-
-    // National IDs are allowed only for actual contract-drafting work products.
-    // A lawsuit or memorandum concerning a contract remains a non-contract document.
-    if (!isContractDraftBody(body)) body = redactNationalIdsDeep(body);
 
     if (!facts || !facts.trim()) {
       return res.status(400).json({ error: 'يرجى كتابة وقائع الدعوى.' });
