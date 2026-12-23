@@ -422,7 +422,6 @@ type VaultTemplatePatch = { sourceText: string; replacementText: string; reason?
 function countTemplateSentences(value: string): number {
   return (String(value || '').match(/[.!؟؛]/g) || []).length;
 }
-type VaultTemplateAddition = { after: string; text: string; reason?: string };
 
 function extractVaultTemplate(vaultContext: string): { text: string; mode: 'full' | 'closest' } | null {
   const begin = '[AMIN_VAULT_TEMPLATE_BEGIN]';
@@ -450,11 +449,9 @@ async function generateVaultTemplateDraft(args: {
   clientRole?: string; clientName?: string; opponentName?: string; caseNumber?: string; sessionDate?: string;
   facts: string; defenses?: string; requests?: string; customInstructions?: string;
   caseAnalysisContext?: string; caseContext?: string; executionReport?: string; mandatoryRequests?: string;
-  approvedTemplateAdditions?: VaultTemplateAddition[]; excludedModels?: string[];
 }): Promise<string> {
   const selected = extractVaultTemplate(args.vaultContext);
   if (!selected) throw new Error('تعذر استخراج النص الأصلي للنموذج المختار من الخزنة. أوقفنا الصياغة حتى لا نستخدم قالباً عاماً.');
-  const approved = Array.isArray(args.approvedTemplateAdditions) ? args.approvedTemplateAdditions : [];
   const prompt = `أنت منفّذ إحلال بيانات داخل نموذج قانوني شخصي، ولست مؤلفاً لمستند جديد.
 المسودة الأولية الناتجة من المرحلة السابقة (مرجع لفهم المطلوب فقط؛ لا تستبدل بها نص النموذج ولا تعِد كتابتها):
 ${args.draftText || ''}
@@ -603,7 +600,6 @@ export default async function handler(req: any, res: any) {
       caseContext,
       vaultContext,
       _resumePartialText,
-      approvedTemplateAdditions,
     } = body || {};
     const draftingPipelineStage = String(body?._draftingPipelineStage || 'draft');
 
@@ -682,7 +678,6 @@ export default async function handler(req: any, res: any) {
         clientRole, clientName, opponentName, caseNumber, sessionDate, facts: '',
         // The completed first-stage draft already carries the case facts and decisions.
         // Do not resend the bulky source dossier/reports with the full template.
-        approvedTemplateAdditions: Array.isArray(approvedTemplateAdditions) ? approvedTemplateAdditions : [],
         excludedModels: activeDraftingExcludedModels,
       });
       const safeTemplateResult = isContractDraftBody(body) ? templateResult : redactNationalIdsFromText(templateResult);
