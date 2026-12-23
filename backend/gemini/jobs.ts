@@ -1031,8 +1031,12 @@ async function processJob(jobId: string, userId: string, token: string, taskType
           // The template has already been applied in stage 2. Stage 3 audits the resulting document itself;
           // do not resend the full template and inflate the review prompt. Other task types retain prior behavior.
           const reviewVaultContext = taskType === 'counter-brief' ? '' : (hasLawyerReference ? vaultContext : '');
-          const review = await reviewLegalDocument(proposedDocument, lastGeminiConnection || undefined, reviewVaultContext, processStartedAt + 280_000);
-          const reviewedDocument = review.document.trim();
+          // counter-brief stage 2 has already applied validated, in-place substitutions
+          // to the original lawyer template. A generative review here would rewrite it
+          // and defeat the sentence/paragraph preservation contract. Keep it byte-for-byte.
+          const reviewedDocument = taskType === 'counter-brief'
+            ? proposedDocument
+            : (await reviewLegalDocument(proposedDocument, lastGeminiConnection || undefined, reviewVaultContext, processStartedAt + 280_000)).document.trim();
           const strategy = firstStageText.match(/\[\[AMIN_STRATEGY\]\][\s\S]*?\[\[\/AMIN_STRATEGY\]\]/)?.[0] || '';
           fullText = `${strategy ? strategy + '\n\n' : ''}[[AMIN_DOCUMENT]]\n${reviewedDocument}\n[[/AMIN_DOCUMENT]]`;
           console.info('[legal-review] completed', { jobId, taskType, durationMs: Date.now() - reviewStartedAt, originalCharacters, reviewedCharacters: reviewedDocument.length, firstStageCharacters: firstStageText.length });
