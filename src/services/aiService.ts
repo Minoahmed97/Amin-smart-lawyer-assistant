@@ -814,8 +814,8 @@ async function callDirectGeminiApi(_prompt: string, _systemInstruction = EGYPTIA
 }
 
 function buildEgyptianJurisdictionGuard(values: Array<string | undefined>): string {
-  const text = values.filter(Boolean).join(' ').replace(/[\\u064B-\\u065F\\u0670]/g, '').toLowerCase();
-  const isSignatureValidity = /صحه\\s*توقيع|صحة\\s*توقيع|دعوى\\s*صحه\\s*التوقيع|دعوى\\s*صحة\\s*التوقيع/.test(text);
+  const text = values.filter(Boolean).join(' ').replace(/[\u064B-\u065F\u0670]/g, '').toLowerCase();
+  const isSignatureValidity = /صحه\s*توقيع|صحة\s*توقيع|دعوى\s*صحه\s*التوقيع|دعوى\s*صحة\s*التوقيع/.test(text);
   if (isSignatureValidity) {
     return `[قيد الاختصاص القضائي المصري — ملزم في هذه المهمة]
 التصنيف القضائي: مدني — منازعة صحة توقيع على عقد أمام القضاء العادي.
@@ -855,9 +855,9 @@ export async function deconstructBrief( params: { taskMode?: 'deconstruct' | 're
         courtType: params.courtType,
         briefType: params.sourceDocumentType,
         judicialWorkType: params.judicialWorkType || 'تفنيد مستند قضائي',
-        factsOrSubject: [params.opponentBriefText, params.additionalFacts, params.mandatoryRequests].filter(Boolean).join('\\n'),
+        factsOrSubject: [params.opponentBriefText, params.additionalFacts, params.mandatoryRequests].filter(Boolean).join('\n'),
       }, params.userId, { mode: 'style-only' }),
-    ].filter(Boolean).join('\\n\\n'),
+    ].filter(Boolean).join('\n\n'),
   };
 
   try {
