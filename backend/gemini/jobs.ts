@@ -1028,7 +1028,10 @@ async function processJob(jobId: string, userId: string, token: string, taskType
           await patchJob(jobId, userId, { partial_result: firstStageText });
           const originalCharacters = proposedDocument.length;
           console.info('[legal-review] started', { jobId, taskType, documentCharacters: originalCharacters, estimatedInputTokens: Math.ceil(originalCharacters / 4), preferredConnectionAvailable: Boolean(lastGeminiConnection), hasLawyerReference });
-          const review = await reviewLegalDocument(proposedDocument, lastGeminiConnection || undefined, hasLawyerReference ? vaultContext : '', processStartedAt + 280_000);
+          // The template has already been applied in stage 2. Stage 3 audits the resulting document itself;
+          // do not resend the full template and inflate the review prompt. Other task types retain prior behavior.
+          const reviewVaultContext = taskType === 'counter-brief' ? '' : (hasLawyerReference ? vaultContext : '');
+          const review = await reviewLegalDocument(proposedDocument, lastGeminiConnection || undefined, reviewVaultContext, processStartedAt + 280_000);
           const reviewedDocument = review.document.trim();
           const strategy = firstStageText.match(/\[\[AMIN_STRATEGY\]\][\s\S]*?\[\[\/AMIN_STRATEGY\]\]/)?.[0] || '';
           fullText = `${strategy ? strategy + '\n\n' : ''}[[AMIN_DOCUMENT]]\n${reviewedDocument}\n[[/AMIN_DOCUMENT]]`;
