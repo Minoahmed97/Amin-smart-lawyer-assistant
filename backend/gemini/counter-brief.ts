@@ -387,6 +387,33 @@ function compactDraftingSource(value: unknown, maxChars: number, label: string):
   selected.sort((a, b) => a.index - b.index);
   return `[مقتطف انتقائي من ${label}; تم حذف أجزاء بسبب حد السياق، فلا تفترض أن المقتطف يتضمن كل تفاصيل المصدر.\n\n${selected.map((item) => item.text).join('\n\n')}`;
 }
+function isContractDraftBody(body: any): boolean {
+  const explicitType = [
+    body?.customJudicialWorkType,
+    body?.effectiveWorkType,
+    body?.judicialWorkType,
+    body?.briefType,
+  ].filter((value) => typeof value === 'string' && value.trim()).join(' ');
+  // A lawsuit about a contract is not itself a contract.
+  if (/(صحيفة|دعوى|مذكرة|استئناف|طعن|إعلان|اعلان|إنذار|انذار|طلب|تظلم|تفنيد|رد على)/i.test(explicitType)) return false;
+  return /^(?:صياغة\s+)?(?:عقد|عقود)(?:\s|$)|(?:إعداد|تحرير|صياغة)\s+(?:عقد|اتفاقية)|\bcontract drafting\b/i.test(explicitType.trim());
+}
+
+function redactNationalIdsDeep(value: any): any {
+  if (typeof value === 'string') {
+    return value.replace(/[0-9٠-٩]{14}/g, '[رقم قومي محجوب — لا يُستخدم في هذا النوع من المستندات]');
+  }
+  if (Array.isArray(value)) return value.map(redactNationalIdsDeep);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([key, nested]) => [key, redactNationalIdsDeep(nested)]));
+  }
+  return value;
+}
+
+function redactNationalIdsFromText(value: string): string {
+  return value.replace(/[0-9٠-٩]{14}/g, '');
+}
+
 export default async function handler(req: any, res: any) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method Not Allowed' });
@@ -425,6 +452,10 @@ export default async function handler(req: any, res: any) {
       vaultContext,
       _resumePartialText,
     } = body || {};
+
+    // National IDs are allowed only for actual contract-drafting work products.
+    // A lawsuit or memorandum concerning a contract remains a non-contract document.
+    if (!isContractDraftBody(body)) body = redactNationalIdsDeep(body);
 
     if (!facts || !facts.trim()) {
       return res.status(400).json({ error: 'يرجى كتابة وقائع الدعوى.' });
@@ -572,16 +603,25 @@ export default async function handler(req: any, res: any) {
       }, 5000);
 
       let streamedAny = false;
+      let nationalIdRedactionTail = '';
       const writeChunk = (text: string) => {
         if (text) {
           streamedAny = true;
-          res.write(JSON.stringify({ type: 'chunk', text }) + '\n');
+          const combined = nationalIdRedactionTail + text;
+          // Retain a suffix so a 14-digit ID split across chunks cannot leak.
+          const safeLength = Math.max(0, combined.length - 20);
+          const safeChunk = combined.slice(0, safeLength);
+          nationalIdRedactionTail = combined.slice(safeLength);
+          const outputText = isContractDraftBody(body) ? safeChunk : redactNationalIdsFromText(safeChunk);
+          if (outputText) res.write(JSON.stringify({ type: 'chunk', text: outputText }) + '\n');
         }
       };
       try {
         // Forward actual model chunks as they arrive. The generator keeps
         // handling continuation internally while the client sees live output.
         await generateDeepLegalResponse(prompt, writeChunk, { legalResearch, resumeText: typeof _resumePartialText === 'string' ? _resumePartialText : '', continuationContext, deadlineAt: draftingAnalysisDeadline, onConnection: typeof body?._onGeminiConnection === 'function' ? body._onGeminiConnection : undefined, excludedModels: activeDraftingExcludedModels });
+        const finalTail = isContractDraftBody(body) ? nationalIdRedactionTail : redactNationalIdsFromText(nationalIdRedactionTail);
+        if (finalTail) res.write(JSON.stringify({ type: 'chunk', text: finalTail }) + '\n');
         if (!streamedAny) throw new Error('لم تُنتج خدمة الذكاء الاصطناعي نتيجة صالحة.');
         await consumeOperation(req, 'gemini-operation');
         res.write(JSON.stringify({ type: 'done' }) + '\n');
@@ -598,9 +638,10 @@ export default async function handler(req: any, res: any) {
     }
 
     const resultText = await generateDeepLegalResponse(prompt, undefined, { legalResearch, resumeText: typeof _resumePartialText === 'string' ? _resumePartialText : '', continuationContext, deadlineAt: draftingAnalysisDeadline, onConnection: typeof body?._onGeminiConnection === 'function' ? body._onGeminiConnection : undefined, excludedModels: activeDraftingExcludedModels });
-    if (!resultText.trim()) throw new Error('لم تُنتج خدمة الذكاء الاصطناعي نتيجة صالحة.');
+    const safeResultText = isContractDraftBody(body) ? resultText : redactNationalIdsFromText(resultText);
+    if (!safeResultText.trim()) throw new Error('لم تُنتج خدمة الذكاء الاصطناعي نتيجة صالحة.');
     const usage = await consumeOperation(req, 'gemini-operation');
-    return res.json({ result: resultText, remainingCredits: usage.remainingCredits, trialRemaining: usage.trialRemaining });
+    return res.json({ result: safeResultText, remainingCredits: usage.remainingCredits, trialRemaining: usage.trialRemaining });
   } catch (err: any) {
     console.error('Error in /api/gemini/counter-brief:', err);
     const statusCode = Number(err?.statusCode);
