@@ -267,7 +267,8 @@ ${vaultContext}
       if (pipelineState.stage === 'analyze') {
         const batchSize = 4;
         const index = Math.max(0, Number(pipelineState.analysisIndex || 0));
-        const batch = pipelineState.extractions.slice(index, index + batchSize)
+        const batchCount = Math.min(batchSize, Math.max(0, pipelineState.extractions.length - index));
+        const batch = pipelineState.extractions.slice(index, index + batchCount)
           .map((value: string, offset: number) => `[ملخص الجزء ${index + offset + 1}]\n${String(value || '')}`)
           .join('\n\n');
         const analysisPrompt = `[مرحلة التحليل القانوني المقارن — دفعة ${Math.floor(index / batchSize) + 1}]
@@ -295,7 +296,7 @@ ${judicialSystemClassificationInstruction}`;
         await generateDeepLegalResponse(analysisPrompt, (part: string) => { output += part; }, generationOptions);
         if (!output.trim()) throw new Error('لم تنتج دفعة التحليل القانوني نتيجة صالحة.');
         pipelineState.analysisLedger = output.trim().slice(0, 18000);
-        pipelineState.analysisIndex = index + batch.length;
+        pipelineState.analysisIndex = index + batchCount;
         if (pipelineState.analysisIndex < pipelineState.extractions.length) {
           emitCheckpoint(pipelineState);
           return;
