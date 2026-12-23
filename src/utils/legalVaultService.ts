@@ -586,7 +586,7 @@ function stripLeadingOfficeLetterhead(value: string): string {
   return lines.filter((line, index) => index > 14 || !office.test(line)).join('\n').trim();
 }
 
-export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | string, userId?: string, referenceOptions?: { modelId?: string; mode?: 'full' | 'closest' | 'style-only' | 'format-only' }): string {
+export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | string, userId?: string, referenceOptions?: { modelId?: string; mode?: 'full' | 'closest' }): string {
   let criteria: LawVaultSearchCriteria = {};
   if (typeof searchCriteria === 'string') criteria = { courtType: searchCriteria };
   else if (searchCriteria) criteria = searchCriteria;
@@ -617,7 +617,7 @@ export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | 
   const wasTruncated = content.length > referenceText.length;
   const exactTypeMatch = best.exactTypeMatch;
   const referenceMode = referenceOptions?.mode || (exactTypeMatch ? 'full' : 'closest');
-  const styleProfile = deriveStyleProfile(content, referenceMode !== 'style-only');
+  const styleProfile = deriveStyleProfile(content, true);
   const typeLine = requestedType ? `نوع المستند المطلوب: ${requestedType}.` : 'يُحدد نوع المستند من طلب المستخدم ووقائعه.';
   const familyLine = requestedLegalFamily ? `الفرع القانوني الأقرب: ${requestedLegalFamily}.` : 'يراعى الفرع القانوني الثابت من وقائع المهمة.';
   const courtLine = criteria.courtType ? `المحكمة أو الجهة: ${criteria.courtType}.` : 'تراعى جهة القضاء المحددة في المهمة.';
@@ -627,31 +627,6 @@ export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | 
   const completenessLine = wasTruncated
     ? `تنبيه اكتمال: النموذج أطول من الحد الآمن المرسل؛ أُرسل أوله متصلاً حتى الحرف ${referenceText.length} من ${content.length}. حافظ على ترتيب الأجزاء الظاهرة ولا تدّعِ الاطلاع على الجزء غير المرسل.`
     : 'تنبيه اكتمال: أُرسل متن النموذج المرجعي كاملاً دون اقتطاع.';
-  if (referenceMode === 'format-only') {
-    return `[مرجع التنسيق والشكل فقط — من نموذج شخصي محفوظ في خزنة المحامي]
-${typeLine}
-${familyLine}
-${courtLine}
-${matchLine}
-[النموذج المستخدم لاستخراج الشكل والتنسيق: ${metadata || 'نموذج شخصي'}]
-${completenessLine}
-[النموذج المرجعي]
-${referenceText}
-
-استخدم من هذا النموذج الشكل والتنسيق والبناء البصري فقط: ترتيب مناطق الصفحة، مواضع العناوين، تقسيم الأقسام، تسلسل الفقرات، القوائم، وطريقة توزيع العناصر. لا تنقل عباراته أو جمله أو صياغته الحرفية؛ اكتب بألفاظ المحامي المستخلصة من نماذجه الأخرى إن كانت متاحة، وإلا اطلب منه اختيار «الأسلوب فقط» أو «النموذج كاملاً». لا تستخدم أي قالب قانوني عام أو مصدر خارج خزنة المحامي. لا تنقل وقائع أو أسماء أو أرقام أو طلبات أو دفوع القضية المرجعية.`;
-  }
-  if (referenceMode === 'style-only') {
-    return `[مرجع أسلوبي فقط — لا تستخدم النموذج كقالب أو هيكل]
-${typeLine}
-${familyLine}
-${courtLine}
-${matchLine}
-
-[ملامح أسلوب المحامي المستخلصة من النموذج المختار: ${metadata || 'نموذج شخصي'}]
-${styleProfile}
-
-التزم بخصائص المحامي الأسلوبية في اللغة والمفردات وطول الجمل والفقرات وطريقة الربط والنبرة والخاتمة، لكن ابنِ المستند من الصفر وفق نوع المستند الحالي ووقائعه وطلباته. لا تنقل ترتيب أقسام النموذج أو عناوينه أو دفوعه أو طلباته أو أي بيانات تخص القضية المرجعية. لا تضف فقرة أو دفعاً لمجرد وجوده في النموذج المرجعي.`;
-  }
   const referenceBlock = `[النموذج المرجعي المختار — ${metadata || 'نموذج شخصي محفوظ'}]
 ${referenceText}`;
   return `[بصمة أسلوب المحامي — مرجع فعلي]
@@ -660,7 +635,7 @@ ${typeLine}
 ${familyLine}
 ${courtLine}
 ${matchLine}
-${referenceMode === 'closest' ? 'وضع الاستخدام: أقرب نموذج كامل بعد تكييف بنيته مع نوع المستند الحالي.' : 'وضع الاستخدام: النموذج المختار كاملاً بوصفه مرجعاً لنفس نوع المستند.'}
+${referenceMode === 'closest' ? 'وضع الاستخدام: أقرب نموذج من خزنة المحامي؛ استخدم عباراته وطريقة كتابته وبصمته الأسلوبية، واستفد من شكله وترتيب أقسامه وتنسيقه، مع تكييفه لنوع المستند الحالي.' : 'وضع الاستخدام: النموذج المختار كاملاً بوصفه مرجعاً لنفس نوع المستند.'}
 ${completenessLine}
 
 [ملامح الأسلوب والبناء المستخلصة من النموذج]
@@ -676,5 +651,5 @@ ${referenceBlock}
 - لا تنقل أي واقعة أو اسم طرف أو تاريخ أو رقم قضية أو مبلغ أو مستند أو دفع أو طلب أو سند قانوني خاص بقضية النموذج. استخدم وقائع القضية الحالية وحدها.
 - لا تنسخ بيانات المكتب أو المحامي أو الشعار أو العناوين أو أرقام الاتصال أو التوقيع؛ استخدم بيانات الحساب الحالي فقط.
 - إذا كان النموذج مختلف النوع، استخدمه كاملاً كمرجع للبناء والصياغة، مع تكييف الأقسام والعناوين التي لا تلائم نوع المستند الحالي دون فرض نوعه أو نقل بياناته.
-- عند غياب التطابق الحرفي، طبّق أقرب نموذج فعلي كاملاً بعد تكييف بنيته مع نوع المستند الحالي، ولا تكتفِ باستخلاص ملامح أسلوب عامة.`;
+- عند غياب التطابق الحرفي، طبّق أقرب نموذج فعلي من الخزنة معاً: عباراته وطريقة كتابته وبصمة المحامي وشكله وترتيب أقسامه وتنسيقه، بعد تكييفه مع نوع المستند الحالي. لا تكتفِ بملامح أسلوب عامة، ولا تستخدم أي قالب عام.`;
 }
