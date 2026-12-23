@@ -615,8 +615,9 @@ export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | 
   const MAX_REFERENCE_CHARS = 38000;
   const referenceText = content.slice(0, MAX_REFERENCE_CHARS);
   const wasTruncated = content.length > referenceText.length;
-  const styleProfile = deriveStyleProfile(content, true);
   const exactTypeMatch = best.exactTypeMatch;
+  const referenceMode = referenceOptions?.mode || (exactTypeMatch ? 'full' : 'closest');
+  const styleProfile = deriveStyleProfile(content, referenceMode !== 'style-only');
   const typeLine = requestedType ? `نوع المستند المطلوب: ${requestedType}.` : 'يُحدد نوع المستند من طلب المستخدم ووقائعه.';
   const familyLine = requestedLegalFamily ? `الفرع القانوني الأقرب: ${requestedLegalFamily}.` : 'يراعى الفرع القانوني الثابت من وقائع المهمة.';
   const courtLine = criteria.courtType ? `المحكمة أو الجهة: ${criteria.courtType}.` : 'تراعى جهة القضاء المحددة في المهمة.';
@@ -626,7 +627,6 @@ export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | 
   const completenessLine = wasTruncated
     ? `تنبيه اكتمال: النموذج أطول من الحد الآمن المرسل؛ أُرسل أوله متصلاً حتى الحرف ${referenceText.length} من ${content.length}. حافظ على ترتيب الأجزاء الظاهرة ولا تدّعِ الاطلاع على الجزء غير المرسل.`
     : 'تنبيه اكتمال: أُرسل متن النموذج المرجعي كاملاً دون اقتطاع.';
-  const referenceMode = referenceOptions?.mode || (exactTypeMatch ? 'full' : 'closest');
   if (referenceMode === 'style-only') {
     return `[مرجع أسلوبي فقط — لا تستخدم النموذج كقالب أو هيكل]
 ${typeLine}
