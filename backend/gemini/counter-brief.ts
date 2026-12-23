@@ -706,26 +706,22 @@ export default async function handler(req: any, res: any) {
         try {
           if (safeTemplateResult.startsWith('[[AMIN_TEMPLATE_APPROVAL_REQUIRED]]')) {
             res.write(JSON.stringify({ type: 'chunk', text: safeTemplateResult }) + '\n');
-            const usage = await consumeOperation(req, 'gemini-operation');
-            res.write(JSON.stringify({ type: 'done', remainingCredits: usage.remainingCredits, trialRemaining: usage.trialRemaining }) + '\n');
+            res.write(JSON.stringify({ type: 'done' }) + '\n');
           } else {
             const strategy = priorDraft.match(/\[\[AMIN_STRATEGY\]\][\s\S]*?\[\[\/AMIN_STRATEGY\]\]/)?.[0] || '';
             const finalDocument = `${strategy ? strategy + '\n\n' : ''}[[AMIN_DOCUMENT]]\n${safeTemplateResult}\n[[/AMIN_DOCUMENT]]`;
             res.write(JSON.stringify({ type: 'chunk', text: finalDocument }) + '\n');
-            await consumeOperation(req, 'gemini-operation');
             res.write(JSON.stringify({ type: 'yield', payload: { _draftingPipelineStage: 'review', _draftingReviewPending: '1' } }) + '\n');
           }
           return res.end();
         } finally { clearInterval(heartbeat); }
       }
       if (safeTemplateResult.startsWith('[[AMIN_TEMPLATE_APPROVAL_REQUIRED]]')) {
-        const usage = await consumeOperation(req, 'gemini-operation');
-        return res.json({ result: safeTemplateResult, remainingCredits: usage.remainingCredits, trialRemaining: usage.trialRemaining });
+        return res.json({ result: safeTemplateResult });
       }
       const strategy = priorDraft.match(/\[\[AMIN_STRATEGY\]\][\s\S]*?\[\[\/AMIN_STRATEGY\]\]/)?.[0] || '';
       const finalDocument = `${strategy ? strategy + '\n\n' : ''}[[AMIN_DOCUMENT]]\n${safeTemplateResult}\n[[/AMIN_DOCUMENT]]`;
-      const usage = await consumeOperation(req, 'gemini-operation');
-      return res.json({ result: finalDocument, remainingCredits: usage.remainingCredits, trialRemaining: usage.trialRemaining });
+      return res.json({ result: finalDocument });
     }
 
     // Stage 1 uses the existing free-drafting engine without sending the full vault template.
@@ -826,7 +822,11 @@ export default async function handler(req: any, res: any) {
         if (finalTail) res.write(JSON.stringify({ type: 'chunk', text: finalTail }) + '\n');
         if (!streamedAny) throw new Error('لم تُنتج خدمة الذكاء الاصطناعي نتيجة صالحة.');
         await consumeOperation(req, 'gemini-operation');
-        res.write(JSON.stringify({ type: 'done' }) + '\n');
+        if (draftingPipelineStage === 'draft') {
+          res.write(JSON.stringify({ type: 'yield', payload: { _draftingPipelineStage: 'template' } }) + '\n');
+        } else {
+          res.write(JSON.stringify({ type: 'done' }) + '\n');
+        }
         return res.end();
       } catch (streamErr: any) {
         if (!res.writableEnded) {
