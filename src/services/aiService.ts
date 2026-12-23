@@ -849,15 +849,13 @@ export async function deconstructBrief( params: { taskMode?: 'deconstruct' | 're
     ourPosition: params.ourPosition || '',
     additionalFacts: params.additionalFacts || '',
     caseContext: params.caseContext ? JSON.stringify(params.caseContext) : '',
-    vaultContext: [
-      jurisdictionGuard,
-      getLawyerStyleContext({
+    jurisdictionContext: jurisdictionGuard,
+    vaultContext: getLawyerStyleContext({
         courtType: params.courtType,
         briefType: params.judicialWorkType || '',
         judicialWorkType: params.judicialWorkType || '',
         factsOrSubject: [params.caseNature, params.sourceDocumentType, params.opponentBriefText, params.additionalFacts, params.mandatoryRequests].filter(Boolean).join('\n'),
       }, params.userId, { mode: 'style-only' }),
-    ].filter(Boolean).join('\n\n'),
   };
 
   try {
