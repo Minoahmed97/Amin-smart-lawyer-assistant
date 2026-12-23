@@ -106,7 +106,11 @@ export async function buildDocxFromTemplate(templateBlob: Blob, content: string)
   }
 
   for (let index = 0; index < paragraphs.length; index += 1) {
-    setText(paragraphs[index], newLines[index]);
+    // A paragraph whose normalized text is unchanged must not be rewritten;
+    // this preserves its original runs, spacing and character formatting.
+    if (clean(rawText(paragraphs[index])) !== newLines[index]) {
+      setText(paragraphs[index], newLines[index]);
+    }
     if (clean(rawText(paragraphs[index])) !== newLines[index]) {
       throw new Error('تعذر التحقق من إحلال الفقرة رقم ' + (index + 1) + ' داخل ملف Word؛ لم يتم إنشاء الملف.');
     }
