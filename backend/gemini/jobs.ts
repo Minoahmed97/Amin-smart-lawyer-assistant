@@ -953,6 +953,12 @@ async function processJob(jobId: string, userId: string, token: string, taskType
   try {
     phase = 'mark-running';
     await patchJob(jobId, userId, { status: 'running', error: null });
+    if (taskType === 'counter-brief' && draftingStage === 'review' && payload._draftingTemplateApplied !== '1') {
+      const message = 'تعذر إثبات اكتمال تطبيق نموذج الخزنة؛ أوقف النظام التسليم منعاً لإظهار مسودة غير مطابقة.';
+      await patchJob(jobId, userId, { status: 'failed', error: message, partial_result: fullText, payload, completed_at: new Date().toISOString() });
+      await sendCompletionPush(userId, jobId, taskType, 'failed', payload.fileName || '');
+      return;
+    }
     if (taskType === 'ocr' && await isUserCancelledOcrJob(jobId, userId)) return;
     if (taskType === 'ocr' && payload.storagePath) {
       payload.base64Data = await downloadOcrObjectAsBase64(payload.storagePath);
@@ -977,14 +983,19 @@ async function processJob(jobId: string, userId: string, token: string, taskType
     };
     phase = 'run-handler';
     // Drafting review runs in its own invocation; the saved draft is not regenerated.
-    const reviewOnly = taskType === 'counter-brief' && payload._draftingReviewPending === '1' && Boolean(fullText.trim());
+    const reviewOnly = taskType === 'counter-brief' && payload._draftingReviewPending === '1' && payload._draftingTemplateApplied === '1' && Boolean(fullText.trim());
     if (!reviewOnly) await TASK_HANDLERS[taskType](fakeReq, fakeRes);
     if (taskType === 'ocr' && await isUserCancelledOcrJob(jobId, userId)) return;
     phase = 'flush-partial-result';
     await pendingWrite;
     if (stageYielded && taskType === 'counter-brief') {
+      const nextStage = String(stageCheckpoint._draftingPipelineStage || '');
+      if (nextStage === 'review' && stageCheckpoint._draftingTemplateApplied !== '1') {
+        throw new Error('مرحلة تطبيق نموذج الخزنة لم تقدم إثبات اكتمال صالحاً؛ لن تنتقل المهمة إلى المراجعة.');
+      }
       phase = 'queue-next-drafting-stage';
       await requeueDraftingStage(jobId, userId, fullText, stageCheckpoint);
+      console.info('[drafting-pipeline] stage checkpoint', JSON.stringify({ jobId, completedStage: draftingStage, nextStage, templateApplied: stageCheckpoint._draftingTemplateApplied === '1', templateHash: stageCheckpoint._draftingTemplateHash || undefined, templateResultHash: stageCheckpoint._draftingTemplateResultHash || undefined, checkpointCharacters: fullText.length }));
       return;
     }
     if (stageYielded && taskType === 'deconstruct') {
@@ -1020,6 +1031,14 @@ async function processJob(jobId: string, userId: string, token: string, taskType
       const proposedDocument = isDeconstructionReport
         ? firstStageText.match(/\[\[AMIN_PROPOSED_DOCUMENT\]\]([\s\S]*?)\[\[\/AMIN_PROPOSED_DOCUMENT\]\]/)?.[1]?.trim() || ''
         : firstStageText.match(/\[\[AMIN_DOCUMENT\]\]([\s\S]*?)\[\[\/AMIN_DOCUMENT\]\]/)?.[1]?.trim() || '';
+      if (taskType === 'counter-brief') {
+        const expectedTemplateHash = String(payload._draftingTemplateResultHash || '');
+        const actualTemplateHash = proposedDocument ? crypto.createHash('sha256').update(proposedDocument).digest('hex') : '';
+        if (payload._draftingTemplateApplied !== '1' || !expectedTemplateHash || actualTemplateHash !== expectedTemplateHash) {
+          throw new Error('فشل التحقق من بصمة المستند بعد تطبيق نموذج الخزنة؛ أُوقف التسليم ولم تُعتمد المسودة.');
+        }
+        console.info('[drafting-pipeline] template result verified', JSON.stringify({ jobId, templateApplied: true, resultCharacters: proposedDocument.length, expectedHash: expectedTemplateHash, actualHash: actualTemplateHash, hashMatched: true }));
+      }
       if (proposedDocument) {
         try {
           const vaultContext = String(payload.vaultContext || '');
@@ -1068,6 +1087,12 @@ async function processJob(jobId: string, userId: string, token: string, taskType
       } else {
         await patchJob(jobId, userId, { status: 'failed', error, partial_result: durableFailureText, payload: taskType === 'counter-brief' ? payload : {} });
       }
+      await sendCompletionPush(userId, jobId, taskType, 'failed', payload.fileName || '');
+      return;
+    }
+    if (taskType === 'counter-brief' && (draftingStage !== 'review' || payload._draftingTemplateApplied !== '1')) {
+      const message = 'لم تكتمل مرحلة تطبيق نموذج الخزنة والتحقق منه؛ لم يُسلّم أي مستند نهائي.';
+      await patchJob(jobId, userId, { status: 'failed', error: message, partial_result: fullText, payload, completed_at: new Date().toISOString() });
       await sendCompletionPush(userId, jobId, taskType, 'failed', payload.fileName || '');
       return;
     }
