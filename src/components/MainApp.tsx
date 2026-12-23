@@ -350,6 +350,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
     const lockedCaseNature = transfer.caseNature?.trim() || '';
     const selectedResponseType = transfer.documentType?.trim() || '';
     const sourceDocumentType = transfer.sourceDocumentType?.trim() || '';
+    const judicialSystem = transfer.judicialSystem?.trim() || '';
     const mandatoryRequests = transfer.mandatoryRequests?.trim() || '';
     const draftingRequests = transfer.draftingRequests?.trim() || mandatoryRequests;
     const executionReport = transfer.executionReport?.trim() || transfer.analysisContext?.trim() || '';
@@ -363,6 +364,9 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
       sourceDocumentType
         ? 'نوع المستند الأصلي الذي تم فحصه: "' + sourceDocumentType + '". لا تخلط بينه وبين المستند المطلوب إنشاؤه.'
         : 'نوع المستند الأصلي كما صنفه التفنيد محفوظ في التقرير المرفق؛ لا تفترض أنه مذكرة.',
+      judicialSystem
+        ? 'تصنيف جهة القضاء الذي انتهى إليه التفنيد: "' + judicialSystem + '". حافظ على هذا التصنيف في الصياغة، ولا تغيّره إلا إذا كشف مستند أصلي في ملف القضية تعارضاً واضحاً؛ عندئذٍ صرّح بالتعارض ولا تستبدل التصنيف بصمت.'
+        : 'تصنيف جهة القضاء غير محسوم في النقل؛ لا تخترع جهة قضائية، واذكر الحاجة إلى استكمال بياناتها.',
       lockedCaseNature
         ? 'طبيعة النزاع التي حددها التفنيد: "' + lockedCaseNature + '". حافظ عليها.'
         : 'طبيعة النزاع غير محسومة صراحةً؛ لا تضف وصفاً غير ثابت.',
@@ -423,6 +427,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
       verificationNotes: [
         ...(existingCase?.verificationNotes || []),
         'بيانات المحكمة ورقم الدعوى وأطرافها وصفة الموكل لا تُستنتج من تقرير التفنيد؛ تُستكمل من ملف القضية.',
+        ...(judicialSystem ? ['تصنيف جهة القضاء المنقول من التفنيد: ' + judicialSystem] : []),
         'الوقائع والادعاءات المنقولة من المستند الأصلي تظل خاضعة للتحقق من مصدرها ودلالتها.',
       ],
     };
