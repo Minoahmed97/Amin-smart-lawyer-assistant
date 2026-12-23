@@ -475,12 +475,33 @@ export default async function handler(req: any, res: any) {
     // «عدّل على نموذجي»: مسار مستقل لا يمر بالتحليل أو بروتوكول الصياغة من الصفر.
     if (typeof baseTemplate === 'string' && baseTemplate.trim()) {
       limitBodyString(baseTemplate, 120000, 'النموذج');
-      const caseData = ([
-        ['نوع المستند', effectiveWorkType || briefType], ['المحكمة', courtType], ['الدائرة', circuit],
-        ['رقم الدعوى', caseNumber], ['الجلسة', sessionDate], ['الموكل', clientName], ['صفته', clientRole],
-        ['الخصم', opponentName], ['الوقائع', facts], ['الدفوع', defenses], ['الطلبات', requests || mandatoryRequests],
-        ['تعليمات المحامي', customInstructions], ['تقرير التفنيد', executionReport], ['تحليل سابق', caseAnalysisContext], ['ملف القضية', caseContext],
-      ] as Array<[string, unknown]>).filter(([, value]) => String(value || '').trim()).map(([label, value]) => `${label}: ${value}`).join('\n');
+      const caseFields: Array<[string, unknown, number]> = [
+        ['نوع المستند', effectiveWorkType || briefType, 120], ['المحكمة', courtType, 120], ['الدائرة', circuit, 120],
+        ['رقم الدعوى', caseNumber, 80], ['الجلسة', sessionDate, 80], ['الموكل', clientName, 120],
+        ['صفته', clientRole, 80], ['الخصم', opponentName, 120],
+        ...(directExecution
+          ? [['تقرير التفنيد المعتمد', executionReport, 11000] as [string, unknown, number]]
+          : [
+              ['الوقائع', facts, 5000], ['الدفوع', defenses, 2500],
+              ['الطلبات', requests || mandatoryRequests, 1800], ['تعليمات المحامي', customInstructions, 1000],
+            ] as Array<[string, unknown, number]>),
+      ];
+      const caseData = caseFields
+        .filter(([, value]) => String(value || '').trim())
+        .map(([label, value, max]) => {
+          const text = String(value).trim();
+          if (text.length > max) {
+            const error: any = new Error(`بيانات «${label}» طويلة لمسار تعديل النموذج. اختصر هذا الجزء فقط ثم أعد المحاولة؛ لم يُرسل طلب إلى Gemini.`);
+            error.statusCode = 413;
+            throw error;
+          }
+          return `${label}: ${text}`;
+        }).join('\n');
+      if (caseData.length > 16000) {
+        const error: any = new Error('بيانات القضية أطول من الحد الآمن لمسار تعديل النموذج. اختصر المدخلات ثم أعد المحاولة؛ لم يُرسل طلب إلى Gemini.');
+        error.statusCode = 413;
+        throw error;
+      }
       const text = await draftFromTemplate(baseTemplate, caseData, Date.now() + 270000);
       const usage = await consumeOperation(req, 'gemini-operation');
       if (body?.stream === true) {
