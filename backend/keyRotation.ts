@@ -106,11 +106,23 @@ function markRotationFailure(
       keyCooldowns.set(key, Number.MAX_SAFE_INTEGER);
     }
   } else if (kind === 'quota') {
-    // In legal drafting, confirmed quota exhaustion excludes this key from all model attempts.
+    // A per-day/project/model quota is shared by every API key in that Google project.
+    // Do not retry the exhausted model with the remaining keys.
     if (quotaOnlyKeyExclusion && pool === 'general') {
-      draftingQuotaKeyCooldownUntil.set(key, now + KEY_QUOTA_COOLDOWN_MS);
+      const dailyQuota = /per day|daily|requests per day|quota exceeded for metric|limit:\\s*\\d+/.test(message);
+      const retryMatch = message.match(/retry in\\s+(?:(\\d+)h\\s*)?(?:(\\d+)m\\s*)?(?:(\\d+(?:\\.\\d+)?)s)?/i);
+      const retryMs = retryMatch
+        ? ((Number(retryMatch[1]) || 0) * 3600 + (Number(retryMatch[2]) || 0) * 60 + (Number(retryMatch[3]) || 0)) * 1000
+        : 0;
+      if (dailyQuota) {
+        const cooldownMs = Math.min(retryMs || 24 * 60 * 60 * 1000, 24 * 60 * 60 * 1000);
+        draftingModelQuotaCooldownUntil.set(model, Math.max(draftingModelQuotaCooldownUntil.get(model) || 0, now + cooldownMs));
+      } else {
+        draftingQuotaKeyCooldownUntil.set(key, now + KEY_QUOTA_COOLDOWN_MS);
+      }
+      pairCooldowns.set(pair, now + KEY_QUOTA_COOLDOWN_MS);
     } else {
-      keyCooldowns.set(key, now + KEY_QUOTA_COOLDOWN_MS);
+      keyCooldowns.set(key, KEY_QUOTA_COOLDOWN_MS + now);
       pairCooldowns.set(pair, now + KEY_QUOTA_COOLDOWN_MS);
     }
   } else if (status === 503 || /high demand|service unavailable|temporarily unavailable/.test(message)) {
