@@ -552,7 +552,7 @@ ${selected.text}
     if (positions[index - 1].start < positions[index].end) throw new Error('تداخلت مواضع التعديل المقترحة؛ لم يتم تغيير النموذج.');
   }
   for (const item of positions) documentText = documentText.slice(0, item.start) + item.replacement + documentText.slice(item.end);
-  if (!positions.length) return selected.text;
+  if (!positions.length) throw new Error('لم يحدد المحرك أي إحلال موثوق لبيانات القضية داخل النموذج؛ أوقفنا التسليم حتى لا تظهر بيانات القضية القديمة في المستند الجديد.');
 
   const originalParagraphCount = selected.text.split(/\n\s*\n/).length;
   const finalParagraphCount = documentText.split(/\n\s*\n/).length;
