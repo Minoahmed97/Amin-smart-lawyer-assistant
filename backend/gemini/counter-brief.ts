@@ -401,7 +401,10 @@ function isContractDraftBody(body: any): boolean {
 
 function redactNationalIdsDeep(value: any): any {
   if (typeof value === 'string') {
-    return value.replace(/[0-9٠-٩]{14}/g, '[رقم قومي محجوب — لا يُستخدم في هذا النوع من المستندات]');
+    return value.replace(/(?<![0-9٠-٩])(?:[0-9٠-٩][\\s-]?){13}[0-9٠-٩](?![0-9٠-٩])/g, '[رقم قومي محجوب — لا يُستخدم في هذا النوع من المستندات]');
+  }
+  if (typeof value === 'number' && Number.isSafeInteger(value) && String(Math.abs(value)).length === 14) {
+    return '[رقم قومي محجوب — لا يُستخدم في هذا النوع من المستندات]';
   }
   if (Array.isArray(value)) return value.map(redactNationalIdsDeep);
   if (value && typeof value === 'object') {
@@ -411,7 +414,7 @@ function redactNationalIdsDeep(value: any): any {
 }
 
 function redactNationalIdsFromText(value: string): string {
-  return value.replace(/[0-9٠-٩]{14}/g, '');
+  return value.replace(/(?<![0-9٠-٩])(?:[0-9٠-٩][\\s-]?){13}[0-9٠-٩](?![0-9٠-٩])/g, '');
 }
 
 export default async function handler(req: any, res: any) {
