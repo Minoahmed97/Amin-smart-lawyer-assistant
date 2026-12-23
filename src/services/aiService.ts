@@ -855,7 +855,7 @@ export async function deconstructBrief( params: { taskMode?: 'deconstruct' | 're
         briefType: params.judicialWorkType || '',
         judicialWorkType: params.judicialWorkType || '',
         factsOrSubject: [params.caseNature, params.sourceDocumentType, params.opponentBriefText, params.additionalFacts, params.mandatoryRequests].filter(Boolean).join('\n'),
-      }, params.userId, { mode: 'style-only' }),
+      }, params.userId, { mode: 'full' }),
   };
 
   try {
