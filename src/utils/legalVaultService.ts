@@ -632,6 +632,7 @@ export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | 
   return `[بصمة أسلوب المحامي — مرجع فعلي]
 [مرجع المحامي الملزم — نموذج فعلي من خزنة هذا الحساب]
 [AMIN_VAULT_REFERENCE_MODE:${referenceMode}]
+${wasTruncated ? '[AMIN_VAULT_TEMPLATE_TRUNCATED]' : ''}
 ${typeLine}
 ${familyLine}
 ${courtLine}
