@@ -1003,7 +1003,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
       fullText = JSON.stringify(handlerJson);
     }
 
-    if (taskType === 'counter-brief' && !reviewOnly && fakeRes.statusCode < 400 && !streamError && fullText.trim()) {
+    if (taskType === 'counter-brief' && !reviewOnly && fakeRes.statusCode < 400 && !streamError && fullText.trim() && !fullText.includes('[[AMIN_TEMPLATE_APPROVAL_REQUIRED]]')) {
       // Generation and review together can exceed the 300s function limit.
       phase = 'queue-drafting-review';
       await patchJob(jobId, userId, { partial_result: fullText, payload: { ...payload, _draftingReviewPending: '1' } });
@@ -1047,6 +1047,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
 
     if (fakeRes.statusCode >= 400 || streamError || !fullText.trim()) {
       const error = streamError || `تعذر إكمال المهمة (HTTP ${fakeRes.statusCode}).`;
+      const durableFailureText = fullText.trim() ? fullText : (taskType === 'counter-brief' && draftingStage === 'template' ? String(payload._resumePartialText || '') : fullText);
       phase = 'persist-handler-failure';
       if (taskType === 'counter-brief' && !reviewFailed && await retryDeadlineDraftingJob(jobId, userId, payload, fullText, error)) return;
       if (taskType === 'deconstruct' && await retryDeadlineDeconstructionJob(jobId, userId, payload, fullText, error)) return;
@@ -1058,7 +1059,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
         });
         if (!finalized) return;
       } else {
-        await patchJob(jobId, userId, { status: 'failed', error, partial_result: fullText, payload: taskType === 'counter-brief' ? payload : {} });
+        await patchJob(jobId, userId, { status: 'failed', error, partial_result: durableFailureText, payload: taskType === 'counter-brief' ? payload : {} });
       }
       await sendCompletionPush(userId, jobId, taskType, 'failed', payload.fileName || '');
       return;
@@ -1096,7 +1097,8 @@ async function processJob(jobId: string, userId: string, token: string, taskType
         });
         if (!finalized) return;
       } else {
-        await patchJob(jobId, userId, { status: 'failed', error: message, partial_result: fullText, payload: taskType === 'counter-brief' ? payload : {} });
+        const durableFailureText = fullText.trim() ? fullText : (taskType === 'counter-brief' && draftingStage === 'template' ? String(payload._resumePartialText || '') : fullText);
+        await patchJob(jobId, userId, { status: 'failed', error: message, partial_result: durableFailureText, payload: taskType === 'counter-brief' ? payload : {} });
       }
       await sendCompletionPush(userId, jobId, taskType, 'failed', payload.fileName || '');
     } catch (persistError: any) {
