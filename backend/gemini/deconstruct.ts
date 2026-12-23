@@ -68,8 +68,12 @@ export default async function handler(req: any, res: any) {
       && vaultContext.includes('[بصمة أسلوب المحامي — استخدام أسلوبي فقط]');
     // Deconstruction and drafting use the selected real vault reference when available; source-verification remains authoritative.
 
-    rateLimit(req, 'gemini-deconstruct', 8, 10 * 60 * 1000);
-    await enforceAiCooldown(req);
+    const isDurableWorkerStage = String(req?.headers?.['x-amin-internal-job-stage'] || '') === '1'
+      && Boolean(String(body?._jobId || '').trim());
+    if (!isDurableWorkerStage) {
+      rateLimit(req, 'gemini-deconstruct', 8, 10 * 60 * 1000);
+      await enforceAiCooldown(req);
+    }
 
     limitBodyString(taskInputText, 900000, isDrafting ? 'وقائع الصياغة' : 'المستند المقدم');
     limitBodyString(vaultContext, 50000, 'سياق الخزانة');
@@ -308,6 +312,7 @@ ${sourceVerificationGate}
         let output = '';
         await generateDeepLegalResponse(finalSequentialPrompt, (part: string) => { output += part; writeStageOutput(part); }, generationOptions);
         if (!output.trim()) throw new Error('لم تنتج المرحلة النهائية تقرير تفنيد صالحاً.');
+        await consumeOperation(req, 'gemini-operation');
         res.write(JSON.stringify({ type: 'done' }) + '\n');
         return res.end();
       }
