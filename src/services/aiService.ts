@@ -813,30 +813,8 @@ async function callDirectGeminiApi(_prompt: string, _systemInstruction = EGYPTIA
   throw new Error('تعذر الاتصال بالخادم المركزي للذكاء الاصطناعي.');
 }
 
-function buildEgyptianJurisdictionGuard(values: Array<string | undefined>): string {
-  const text = values.filter(Boolean).join(' ').replace(/[\u064B-\u065F\u0670]/g, '').toLowerCase();
-  const isSignatureValidity = /صحه\s*توقيع|صحة\s*توقيع|دعوى\s*صحه\s*التوقيع|دعوى\s*صحة\s*التوقيع/.test(text);
-  if (isSignatureValidity) {
-    return `[قيد الاختصاص القضائي المصري — ملزم في هذه المهمة]
-التصنيف القضائي: مدني — منازعة صحة توقيع على عقد أمام القضاء العادي.
-نوع المستند الأصلي (عقد) لا يغيّر نوع الدعوى المطلوبة. إذا كان المطلوب صحيفة صحة توقيع، فالتزم بوصفها دعوى مدنية، والمحكمة الجزئية المدنية المختصة بحسب الاختصاص المحلي والنوعي. وإذا كان المطلوب استئنافاً، فهو استئناف مدني تابع لها أمام جهة الاستئناف المدنية المختصة.
-يحظر وصفها بأنها دعوى إدارية أو أسرية أو جنائية، ويحظر إدخال مجلس الدولة أو محكمة القضاء الإداري أو المحكمة الإدارية العليا دون مستند من القضية الحالية يثبت اختصاصها.
-لا تخترع اسم المحكمة أو الدائرة أو رقم الدعوى أو أي بيانات غير متاحة.`;
-  }
-  return `[تصنيف جهة القضاء — إلزامي قبل التفنيد أو الصياغة]
-صنّف الدعوى الحالية من واقع المستندات والطلبات والخصوم وجهة التقاضي، واختر تصنيفاً واحداً فقط: مدني/القضاء العادي، أسرة، مجلس الدولة/القضاء الإداري، جنائي. لا تخلط بين نوع المستند الأصلي ونوع الدعوى، ولا تجعل مجرد وجود عقد أو لفظ في مستند دليلاً كافياً على فرع قضائي بعينه.
-اذكر الدليل النصي الذي استندت إليه ودرجة الثقة. إذا لم تكفِ الأوراق فقل: غير محسوم — يلزم استكمال البيانات، ولا تخترع جهة قضائية.
-لا تذكر مجلس الدولة إلا إذا دلّت الأوراق على منازعة إدارية، ولا تذكر محكمة الأسرة إلا إذا دلّت على منازعة أحوال شخصية، ولا تصنف جنائياً إلا إذا دلّت على اتهام أو دعوى جنائية.`;
-}
-
 export async function deconstructBrief( params: { taskMode?: 'deconstruct' | 'reply'; opponentBriefText: string; courtType?: string; caseNature?: string; judicialWorkType?: string; sourceDocumentType?: string; mandatoryRequests?: string; ourPosition?: string; additionalFacts?: string; caseContext?: LegalCaseContext; userId?: string; }, onChunk?: (text: string) => void, onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void ): Promise<string> {
   await throttleRequests();
-  const jurisdictionGuard = buildEgyptianJurisdictionGuard([
-    params.courtType, params.caseNature, params.judicialWorkType,
-    params.sourceDocumentType, params.mandatoryRequests, params.opponentBriefText,
-    params.caseContext?.court, params.caseContext?.caseNature,
-    params.caseContext?.selectedDocumentType, params.caseContext?.requests,
-  ]);
   const payload = {
     taskMode: params.taskMode || 'deconstruct',
     ...(params.taskMode === 'reply' ? { _routeTaskType: 'deconstruct' } : {}),
@@ -849,13 +827,11 @@ export async function deconstructBrief( params: { taskMode?: 'deconstruct' | 're
     ourPosition: params.ourPosition || '',
     additionalFacts: params.additionalFacts || '',
     caseContext: params.caseContext ? JSON.stringify(params.caseContext) : '',
-    jurisdictionContext: jurisdictionGuard,
     vaultContext: getLawyerStyleContext({
-        courtType: params.courtType,
-        briefType: params.judicialWorkType || '',
-        judicialWorkType: params.judicialWorkType || '',
-        factsOrSubject: [params.caseNature, params.sourceDocumentType, params.opponentBriefText, params.additionalFacts, params.mandatoryRequests].filter(Boolean).join('\n'),
-      }, params.userId),
+      courtType: params.courtType,
+      judicialWorkType: params.judicialWorkType,
+      factsOrSubject: params.opponentBriefText,
+    }, params.userId),
   };
 
   try {
@@ -867,7 +843,7 @@ export async function deconstructBrief( params: { taskMode?: 'deconstruct' | 're
   }
 }
 
-export async function draftCounterBrief(params: { courtType?: string; circuit?: string; briefType?: string; judicialWorkType?: string; customJudicialWorkType?: string; clientRole?: string; clientName?: string; opponentName?: string; caseNumber?: string; sessionDate?: string; facts: string; defenses?: string; requests?: string; customInstructions?: string; caseAnalysisContext?: string; executionMode?: 'deconstruction-transfer' | 'free'; executionReport?: string; sourceDocumentType?: string; mandatoryRequests?: string; caseContext?: LegalCaseContext; userId?: string; vaultReferenceModelId?: string; vaultReferenceMode?: 'full' | 'closest'; approvedTemplateAdditions?: Array<{ after: string; text: string; reason?: string }>;  }, onChunk?: (text: string) => void, onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void ): Promise<string> {
+export async function draftCounterBrief(params: { courtType?: string; circuit?: string; briefType?: string; judicialWorkType?: string; customJudicialWorkType?: string; clientRole?: string; clientName?: string; opponentName?: string; caseNumber?: string; sessionDate?: string; facts: string; defenses?: string; requests?: string; customInstructions?: string; caseAnalysisContext?: string; executionMode?: 'deconstruction-transfer' | 'free'; executionReport?: string; sourceDocumentType?: string; mandatoryRequests?: string; caseContext?: LegalCaseContext; userId?: string; }, onChunk?: (text: string) => void, onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void ): Promise<string> {
   await throttleRequests();
   const effectiveWorkType =
     params.customJudicialWorkType?.trim()
@@ -878,26 +854,14 @@ export async function draftCounterBrief(params: { courtType?: string; circuit?: 
           ? params.briefType.trim()
           : String(params.caseContext?.selectedDocumentType || '').trim();
 
-  const jurisdictionGuard = buildEgyptianJurisdictionGuard([
-    params.courtType, effectiveWorkType, params.briefType, params.sourceDocumentType,
-    params.facts, params.caseAnalysisContext, params.caseContext?.court,
-    params.caseContext?.caseNature, params.caseContext?.selectedDocumentType,
-    params.caseContext?.requests,
-  ]);
-  const lawyerVaultContext = [
-    jurisdictionGuard,
-    getLawyerStyleContext({
-      courtType: params.courtType,
-      briefType: params.briefType,
-      judicialWorkType: effectiveWorkType,
-      factsOrSubject: params.facts,
-    }, params.userId, { modelId: params.vaultReferenceModelId, mode: params.vaultReferenceMode }),
-  ].filter(Boolean).join('\\n\\n');
-  if (lawyerVaultContext.includes('[[AMIN_VAULT_REFERENCE_REQUIRED]]')) {
-    throw new Error('لا يوجد نموذج صالح مختار من خزنتك. أضف نموذجاً أو اختر نموذجاً آخر؛ لا يمكن بدء صياغة عامة.');
-  }
+  const lawyerVaultContext = getLawyerStyleContext({
+    courtType: params.courtType,
+    briefType: params.briefType,
+    judicialWorkType: effectiveWorkType,
+    factsOrSubject: params.facts,
+  }, params.userId);
   try {
-    const { userId: _userId, caseAnalysisContext: _caseAnalysisContext, vaultReferenceModelId: _vaultReferenceModelId, vaultReferenceMode: _vaultReferenceMode, ...requestParams } = params;
+    const { userId: _userId, caseAnalysisContext: _caseAnalysisContext, ...requestParams } = params;
     const requestPayload = {
       ...requestParams,
       _draftCaseFingerprint: getDraftCaseFingerprint(params),
@@ -943,9 +907,6 @@ export async function refineDraftText( draftText: string, enhancementType: 'more
   const lawyerVaultContext = getLawyerStyleContext({
     factsOrSubject: draftText,
   }, userId);
-  if (lawyerVaultContext.includes('[[AMIN_VAULT_REFERENCE_REQUIRED]]')) {
-    throw new Error('لا يوجد نموذج صالح في خزنتك. أضف نموذجاً قبل تعديل الصياغة؛ يُمنع استخدام صياغة عامة.');
-  }
 
   try {
     const requestPayload = {
