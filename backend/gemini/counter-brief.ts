@@ -419,6 +419,18 @@ function redactNationalIdsFromText(value: string): string {
 }
 
 
+function extractVaultTemplate(vaultContext: string): { text: string; mode: 'full' | 'closest' } | null {
+  const begin = '[AMIN_VAULT_TEMPLATE_BEGIN]';
+  const end = '[AMIN_VAULT_TEMPLATE_END]';
+  const startIndex = vaultContext.indexOf(begin);
+  const endIndex = vaultContext.indexOf(end, startIndex + begin.length);
+  if (startIndex < 0 || endIndex < 0 || vaultContext.includes('[AMIN_VAULT_TEMPLATE_TRUNCATED]')) return null;
+  const text = vaultContext.slice(startIndex + begin.length, endIndex).replace(/^\\r?\\n|\\r?\\n$/g, '');
+  if (!text.trim()) return null;
+  const mode = /\\[AMIN_VAULT_REFERENCE_MODE:closest\\]/.test(vaultContext) ? 'closest' : 'full';
+  return { text, mode };
+}
+
 async function generateVaultTemplateDraft(args: {
   vaultContext: string; draftText?: string; courtType?: string; circuit?: string; workType: string;
   clientRole?: string; clientName?: string; opponentName?: string; caseNumber?: string; sessionDate?: string;
