@@ -975,7 +975,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
           await patchJob(jobId, userId, { partial_result: firstStageText });
           const originalCharacters = proposedDocument.length;
           console.info('[legal-review] started', { jobId, taskType, documentCharacters: originalCharacters, estimatedInputTokens: Math.ceil(originalCharacters / 4), preferredConnectionAvailable: Boolean(lastGeminiConnection) });
-          const review = await reviewLegalDocument(proposedDocument, lastGeminiConnection || undefined, '', processStartedAt + 280_000);
+          const review = await reviewLegalDocument(proposedDocument, lastGeminiConnection || undefined, processStartedAt + 280_000);
           const reviewedDocument = review.document.trim();
           const strategy = firstStageText.match(/\[\[AMIN_STRATEGY\]\][\s\S]*?\[\[\/AMIN_STRATEGY\]\]/)?.[0] || '';
           fullText = `${strategy ? strategy + '\n\n' : ''}[[AMIN_DOCUMENT]]\n${reviewedDocument}\n[[/AMIN_DOCUMENT]]`;
