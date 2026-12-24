@@ -897,7 +897,7 @@ export async function draftCounterBrief(params: { courtType?: string; circuit?: 
     throw new Error('لا يوجد نموذج صالح مختار من خزنتك. أضف نموذجاً أو اختر نموذجاً آخر؛ لا يمكن بدء صياغة عامة.');
   }
   try {
-    const { userId: _userId, caseAnalysisContext: _caseAnalysisContext, vaultReferenceModelId: _vaultReferenceModelId, vaultReferenceMode: _vaultReferenceMode, ...requestParams } = params;
+    const { userId: _userId, caseAnalysisContext: _caseAnalysisContext, vaultReferenceModelId: _vaultReferenceModelId, vaultReferenceModel: _vaultReferenceModel, vaultReferenceMode: _vaultReferenceMode, ...requestParams } = params;
     const requestPayload = {
       ...requestParams,
       _draftCaseFingerprint: getDraftCaseFingerprint(params),
