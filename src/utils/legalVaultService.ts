@@ -394,16 +394,6 @@ function rankVaultModels(models: LawModelItem[], criteria: LawVaultSearchCriteri
 
 export function findSimilarModels(criteria: LawVaultSearchCriteria, userId?: string): LawModelItem[] {
   const models = getAllLawModels(userId).filter((model) => String(model.content || '').trim());
-  // The UI passes the exact model snapshot selected by the lawyer. Keep that
-  // snapshot authoritative if the local vault cache changes between selection
-  // and request construction; never silently substitute another model.
-  const suppliedModel = referenceOptions?.model;
-  if (suppliedModel && (!referenceOptions?.modelId || suppliedModel.id === referenceOptions.modelId) &&
-      String(suppliedModel.content || '').trim()) {
-    const existingIndex = models.findIndex((model) => model.id === suppliedModel.id);
-    if (existingIndex >= 0) models[existingIndex] = suppliedModel;
-    else models.push(suppliedModel);
-  }
   return rankVaultModels(models, criteria).map((item) => item.model);
 }
 
@@ -606,6 +596,16 @@ export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | 
   else if (searchCriteria) criteria = searchCriteria;
 
   const models = getAllLawModels(userId).filter((model) => String(model.content || '').trim());
+  // The UI passes the exact model snapshot selected by the lawyer. Keep that
+  // snapshot authoritative if the local vault cache changes between selection
+  // and request construction; never silently substitute another model.
+  const suppliedModel = referenceOptions?.model;
+  if (suppliedModel && (!referenceOptions?.modelId || suppliedModel.id === referenceOptions.modelId) &&
+      String(suppliedModel.content || '').trim()) {
+    const existingIndex = models.findIndex((model) => model.id === suppliedModel.id);
+    if (existingIndex >= 0) models[existingIndex] = suppliedModel;
+    else models.push(suppliedModel);
+  }
   const requestedType = criteria.judicialWorkType || criteria.briefType || '';
   const requestedLegalFamily = legalFamily(`${criteria.courtType || ''} ${requestedType} ${criteria.factsOrSubject || ''}`);
   if (!models.length) {
