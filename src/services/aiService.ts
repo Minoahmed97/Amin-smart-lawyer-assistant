@@ -848,10 +848,53 @@ export async function draftCounterBrief(params: { courtType?: string; circuit?: 
           ? params.briefType.trim()
           : String(params.caseContext?.selectedDocumentType || '').trim();
 
+  const lawyerVaultContext = getLawyerStyleContext({
+    courtType: params.courtType,
+    briefType: params.briefType,
+    judicialWorkType: effectiveWorkType,
+    factsOrSubject: params.facts,
+  }, params.userId);
+  try {
+    const { userId: _userId, caseAnalysisContext: _caseAnalysisContext, ...requestParams } = params;
+    const requestPayload = {
+      ...requestParams,
+      _draftCaseFingerprint: getDraftCaseFingerprint(params),
+      caseContext: params.caseContext ? JSON.stringify(params.caseContext) : '',
+      effectiveWorkType,
+      taskMode: 'drafting',
+      vaultContext: lawyerVaultContext,
+      caseAnalysisContext: '',
+    };
+    const existingPayloadLength = Object.entries(requestPayload).reduce(
+      (total, [key, value]) => total + (key !== 'caseAnalysisContext' && ['string', 'number', 'boolean'].includes(typeof value) ? String(value).length : 0),
+      0,
+    );
+    const contextBudget = Math.max(0, Math.min(150000, 1200000 - existingPayloadLength - 1024));
+    if (contextBudget && params.caseAnalysisContext?.trim()) {
+      requestPayload.caseAnalysisContext = params.caseAnalysisContext.trim().slice(0, contextBudget);
+    }
+    const result = await requestSavedJob('counter-brief', requestPayload, onChunk, params.userId, undefined, undefined, undefined, undefined, { onStage });
+    return cleanDirectResponse(result);
+  } catch (err: any) {
+    throw new Error(err?.message || 'تعذر إتمام العملية عبر الخادم المركزي.');
+  }
+}
+
+export async function refineDraftText(
+  draftText: string,
+  enhancementType: 'moreDecisive' | 'addPrecedents' | 'addProceduralDefenses' | 'auditCheck',
+  onChunk?: (text: string) => void,
+  userId?: string,
+  caseContext?: string,
+): Promise<string> {
+  await throttleRequests();
+  const lawyerVaultContext = getLawyerStyleContext({ factsOrSubject: draftText }, userId);
+
   try {
     const requestPayload = {
       draftText,
       enhancementType,
+      vaultContext: lawyerVaultContext,
       caseContext: '',
     };
     const existingPayloadLength = Object.entries(requestPayload).reduce(
