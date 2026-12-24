@@ -1,9 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { deconstructBrief, resumeSavedAiTask } from '../services/aiService.ts';
 import { FileUploadZone } from './FileUploadZone.tsx';
-import { StyleTemplateSelector } from './StyleTemplateSelector.tsx';
 import { VoiceDictateButton } from './VoiceDictateButton.tsx';
-import { StyleTemplate, DEFAULT_STYLE_TEMPLATES } from '../data/styleTemplates.ts';
 import { AppliedRulesAuditBadge } from './AppliedRulesAuditBadge.tsx';
 import { persistentStorage } from '../utils/persistentStorage.ts';
 import { LegalFollowupChat } from './LegalFollowupChat.tsx';
@@ -87,7 +85,6 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
   const [uploadedDocName, setUploadedDocName] = useState<string>(() => {
     return persistentStorage.getItem('judicial_deconstruct_docname', '');
   });
-  const [selectedTemplate, setSelectedTemplate] = useState<StyleTemplate>(DEFAULT_STYLE_TEMPLATES[0]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [generationStage, setGenerationStage] = useState<'drafting' | 'reviewing'>('drafting');
   const [isUploadingDoc, setIsUploadingDoc] = useState<boolean>(false);
@@ -611,14 +608,6 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
               ></textarea>
             </div>
 
-            <div className="pt-1">
-              <StyleTemplateSelector
-                onSelectTemplate={(tmpl) => setSelectedTemplate(tmpl)}
-                selectedTemplateId={selectedTemplate.id}
-                onExemplarChange={() => {}}
-                currentExemplarText={selectedTemplate.content}
-              />
-            </div>
 
             <button
               type="submit"
