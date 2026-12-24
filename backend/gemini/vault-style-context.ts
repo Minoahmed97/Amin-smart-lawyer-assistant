@@ -15,10 +15,10 @@ export function extractLawyerStyleOnlyContext(value: unknown, maxChars = 12000):
       raw.indexOf('[AMIN_VAULT_TEMPLATE_BEGIN]', profileStart + profileMarker.length),
     ].filter((index) => index >= 0);
     const profileEnd = possibleEnds.length ? Math.min(...possibleEnds) : raw.length;
-    const metadata = raw.slice(0, profileStart).split(/\\r?\\n/)
+    const metadata = raw.slice(0, profileStart).split(/\r?\n/)
       .map((line) => line.trim())
       .filter((line) => /^(?:نوع المستند المطلوب:|الفرع القانوني الأقرب:|المحكمة أو الجهة:|حالة المطابقة:)/.test(line))
-      .join('\\n');
+      .join('\n');
     const profile = raw.slice(profileStart, profileEnd).trim();
     const result = [
       '[بصمة أسلوب المحامي — استخدام أسلوبي فقط]',
