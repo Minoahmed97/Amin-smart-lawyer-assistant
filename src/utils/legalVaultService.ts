@@ -399,8 +399,10 @@ export function findSimilarModels(criteria: LawVaultSearchCriteria, userId?: str
   // and request construction; never silently substitute another model.
   const suppliedModel = referenceOptions?.model;
   if (suppliedModel && (!referenceOptions?.modelId || suppliedModel.id === referenceOptions.modelId) &&
-      String(suppliedModel.content || '').trim() && !models.some((model) => model.id === suppliedModel.id)) {
-    models.push(suppliedModel);
+      String(suppliedModel.content || '').trim()) {
+    const existingIndex = models.findIndex((model) => model.id === suppliedModel.id);
+    if (existingIndex >= 0) models[existingIndex] = suppliedModel;
+    else models.push(suppliedModel);
   }
   return rankVaultModels(models, criteria).map((item) => item.model);
 }
