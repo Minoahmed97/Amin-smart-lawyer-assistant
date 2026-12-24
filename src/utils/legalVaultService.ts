@@ -394,6 +394,14 @@ function rankVaultModels(models: LawModelItem[], criteria: LawVaultSearchCriteri
 
 export function findSimilarModels(criteria: LawVaultSearchCriteria, userId?: string): LawModelItem[] {
   const models = getAllLawModels(userId).filter((model) => String(model.content || '').trim());
+  // The UI passes the exact model snapshot selected by the lawyer. Keep that
+  // snapshot authoritative if the local vault cache changes between selection
+  // and request construction; never silently substitute another model.
+  const suppliedModel = referenceOptions?.model;
+  if (suppliedModel && (!referenceOptions?.modelId || suppliedModel.id === referenceOptions.modelId) &&
+      String(suppliedModel.content || '').trim() && !models.some((model) => model.id === suppliedModel.id)) {
+    models.push(suppliedModel);
+  }
   return rankVaultModels(models, criteria).map((item) => item.model);
 }
 
@@ -590,7 +598,7 @@ function stripLeadingOfficeLetterhead(value: string): string {
   return lines.filter((line, index) => index > 14 || !office.test(line)).join('\n').trim();
 }
 
-export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | string, userId?: string, referenceOptions?: { modelId?: string; mode?: 'full' | 'closest' }): string {
+export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | string, userId?: string, referenceOptions?: { modelId?: string; model?: LawModelItem; mode?: 'full' | 'closest' }): string {
   let criteria: LawVaultSearchCriteria = {};
   if (typeof searchCriteria === 'string') criteria = { courtType: searchCriteria };
   else if (searchCriteria) criteria = searchCriteria;
