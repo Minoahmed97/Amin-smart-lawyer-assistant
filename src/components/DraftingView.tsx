@@ -10,7 +10,7 @@ import {
   getSavedDraftJobReference,
   clearSavedDraftJobReference,
 } from '../services/aiService.ts';
-import { getAllLawModels, recommendLawyerReference, type LawVaultReferenceRecommendation } from '../utils/legalVaultService.ts';
+import { getAllLawModels } from '../utils/legalVaultService.ts';
 import {
   FileText,
   Sparkles,
@@ -37,7 +37,6 @@ import { copyTextSafely, shareLegalDoc } from '../utils/clipboardHelper.ts';
 import { exportLegalDocToWord } from '../utils/exportHelper.ts';
 import { getLegalDocTemplates, LegalDocTemplate } from '../utils/legalTemplateService.ts';
 import { persistentStorage } from '../utils/persistentStorage.ts';
-import { getDraftResult, setDraftResult, removeDraftResult } from '../utils/draftResultStorage.ts';
 import { AppliedRulesAuditBadge } from './AppliedRulesAuditBadge.tsx';
 import { LegalFollowupChat } from './LegalFollowupChat.tsx';
 import { LegalFactsCompletenessReview } from './LegalFactsCompletenessReview.tsx';
@@ -72,13 +71,6 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     const saved = persistentStorage.getJSON<DraftingFormData>('amin_judicial_draft_form');
     if (saved) {
       const restored = { ...saved };
-      // Keep the lawyer's unfinished form values across navigation/reload.
-      // Detach the previously active case context on startup so its case record
-      // is not silently treated as the currently selected case. An explicit
-      // case selection below will hydrate the matching case data.
-      if (restored.caseContext && !initialFormData?.caseContext) {
-        restored.caseContext = undefined;
-      }
       const restoredWorkType = String(restored.judicialWorkType || '').trim();
       const restoredCustomWorkType = String(restored.customJudicialWorkType || '').trim();
       const restoredBriefType = String(restored.briefType || '').trim();
@@ -124,15 +116,6 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
   // Keep each saved result tied to the exact active case/input snapshot.
   const draftCaseFingerprint = getDraftCaseFingerprint(formData);
   const draftResultStorageKey = `amin_judicial_draft_result_user_${sanitizeDraftJobUserId(userId)}_${draftCaseFingerprint}`;
-  const persistDraftResult = (value: string) => {
-    persistentStorage.setItem(draftResultStorageKey, value || '');
-  };
-  const clearPersistedDraftResult = () => {
-    persistentStorage.removeItem(draftResultStorageKey);
-    void removeDraftResult(userId, draftCaseFingerprint).catch((error) => {
-      console.warn('Durable draft result cleanup failed:', error);
-    });
-  };
 
   const [uploadedDocName, setUploadedDocName] = useState<string>(() => {
     return persistentStorage.getItem('amin_judicial_draft_docname', '');
@@ -152,18 +135,12 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
   const [fontFamily, setFontFamily] = useState<'traditional' | 'amiri'>('traditional');
   const [isLiveEditing, setIsLiveEditing] = useState<boolean>(false);
   const [vaultModelsCount, setVaultModelsCount] = useState<number>(0);
-  const [pendingVaultReference, setPendingVaultReference] = useState<LawVaultReferenceRecommendation | null>(null);
-  const [pendingTemplateApproval, setPendingTemplateApproval] = useState<{ modelId: string; mode: 'full' | 'closest'; additions: Array<{ after: string; text: string; reason?: string }> } | null>(null);
-  const [vaultReferenceMode, setVaultReferenceMode] = useState<'full' | 'closest'>('full');
-  const [rejectedVaultReferenceIds, setRejectedVaultReferenceIds] = useState<string[]>([]);
-
   const [wordTemplates, setWordTemplates] = useState<LegalDocTemplate[]>([]);
   const [templateMode, setTemplateMode] = useState<'auto' | 'manual'>('auto');
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
   const resultCaseIdRef = useRef<string | null>(null);
   const caseResultIdRef = useRef<string | null>(null);
   const resultOperationRef = useRef(0);
-  const draftRestoreRef = useRef(0);
   const clearPersistenceRef = useRef(false);
 
   const statuteVerification = splitStatuteVerificationReport(generatedBrief);
@@ -199,8 +176,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
         { id: 'صحيفة دعوى مدنية', label: 'صحيفة دعوى مدنية', roleHint: 'مدعٍ' },
         { id: 'صحيفة دعوى تجارية', label: 'صحيفة دعوى تجارية', roleHint: 'مدعٍ' },
         { id: 'صحيفة دعوى تعويض', label: 'صحيفة دعوى تعويض', roleHint: 'مدعٍ' },
-        { id: 'صحيفة دعوى صحة توقيع', label: 'صحيفة دعوى صحة توقيع', roleHint: 'مدعٍ' },
-        { id: 'صحيفة دعوى صحة ونفاذ', label: 'صحيفة دعوى صحة ونفاذ', roleHint: 'مدعٍ' },
+        { id: 'صحيفة دعوى صحة توقيع أو صحة ونفاذ', label: 'دعوى صحة توقيع / صحة ونفاذ', roleHint: 'مدعٍ' },
         { id: 'صحيفة دعوى مستعجلة', label: 'صحيفة دعوى مستعجلة أو وقتية', roleHint: 'مدعٍ' },
         { id: 'طلب عارض أو طلبات إضافية', label: 'طلب عارض / تعديل طلبات', roleHint: '' },
         { id: 'طلب تدخل أو إدخال خصم', label: 'طلب تدخل أو إدخال خصم', roleHint: '' },
@@ -308,14 +284,8 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
   useEffect(() => {
     // Never let the previous case's render write into the newly selected case.
     if (generatedBriefFingerprint !== draftCaseFingerprint) return;
-    if (clearPersistenceRef.current) clearPersistedDraftResult();
-    else if (generatedBrief.trim()) {
-      persistDraftResult(generatedBrief);
-      void setDraftResult(userId, draftCaseFingerprint, generatedBrief).catch((error) => {
-        console.warn('Durable draft result save failed:', error);
-      });
-    }
-    // Empty transient renders must not overwrite a durable completed result.
+    if (clearPersistenceRef.current) persistentStorage.removeItem(draftResultStorageKey);
+    else persistentStorage.setItem(draftResultStorageKey, generatedBrief || '');
   }, [generatedBrief, generatedBriefFingerprint, draftCaseFingerprint, draftResultStorageKey]);
 
   useEffect(() => {
@@ -428,7 +398,6 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
 
   const clearForm = () => {
     resultOperationRef.current += 1;
-    draftRestoreRef.current += 1;
     setIsLoading(false);
     setIsRefining(false);
     setDraftError('');
@@ -462,7 +431,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     setGeneratedBrief('');
     setRefineNote('');
     persistentStorage.removeItem('amin_judicial_draft_form');
-    clearPersistedDraftResult();
+    persistentStorage.removeItem(draftResultStorageKey);
     clearSavedDraftJobReference(userId, draftCaseFingerprint);
     persistentStorage.removeItem('amin_judicial_draft_docname');
 
@@ -483,25 +452,6 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     setGeneratedBrief(persistentStorage.getItem(draftResultStorageKey, ''));
     setGeneratedBriefFingerprint(draftCaseFingerprint);
   }, [draftCaseFingerprint, draftResultStorageKey, generatedBriefFingerprint]);
-
-  // Restore large completed results from IndexedDB when localStorage was quota-limited.
-  // A newer generation/case switch invalidates this asynchronous read.
-  useEffect(() => {
-    let active = true;
-    const restoreId = ++draftRestoreRef.current;
-    void getDraftResult(userId, draftCaseFingerprint).then((durableResult) => {
-      if (!active || restoreId !== draftRestoreRef.current || !durableResult.trim()) return;
-      const localResult = persistentStorage.getItem(draftResultStorageKey, '');
-      if (durableResult.length >= localResult.length) {
-        persistentStorage.setItem(draftResultStorageKey, durableResult);
-        setGeneratedBrief(durableResult);
-        setGeneratedBriefFingerprint(draftCaseFingerprint);
-      }
-    }).catch((error) => {
-      console.warn('Durable draft result restore failed:', error);
-    });
-    return () => { active = false; };
-  }, [userId, draftCaseFingerprint, draftResultStorageKey]);
 
   // Resume only when both the saved job and its payload belong to this case snapshot.
   useEffect(() => {
@@ -524,7 +474,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
       if (active && operationId === resultOperationRef.current) {
         const savedPartial = persistentStorage.getItem(draftResultStorageKey, '');
         const next = chunk.startsWith(savedPartial) ? chunk : savedPartial + chunk;
-        persistDraftResult(next);
+        persistentStorage.setItem(draftResultStorageKey, next);
         setGeneratedBrief(next);
         setGeneratedBriefFingerprint(draftCaseFingerprint);
       }
@@ -535,7 +485,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
       if (!active || operationId !== resultOperationRef.current) return;
       setGeneratedBrief(result);
       setGeneratedBriefFingerprint(draftCaseFingerprint);
-      persistDraftResult(result);
+      persistentStorage.setItem(draftResultStorageKey, result);
       setRefineNote('اكتملت مهمة الصياغة المحفوظة.');
     }).catch((err: any) => {
       if (active && operationId === resultOperationRef.current) setDraftError(err?.message || 'تعذر استعادة مهمة الصياغة المحفوظة.');
@@ -546,53 +496,18 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
   }, [userId, draftCaseFingerprint, caseSelectionRevision]);
 
 
-  const generateDraft = () => {
-    if (isUploadingDoc || isLoading) return;
+  const generateDraft = async () => {
+    if (isUploadingDoc) return;
     if (!formData.facts.trim()) {
       setDraftError('يرجى كتابة وقائع الدعوى أو رفع ملف المستندات أولاً.');
       return;
     }
-    const requestedWorkType = formData.judicialWorkType === '__custom__'
-      ? (formData.customJudicialWorkType || '').trim()
-      : (formData.judicialWorkType || formData.briefType || formData.caseContext?.selectedDocumentType || '').trim();
-    const recommendation = recommendLawyerReference({
-      courtType: formData.courtType,
-      briefType: formData.briefType,
-      judicialWorkType: requestedWorkType,
-      factsOrSubject: formData.facts,
-    }, userId, rejectedVaultReferenceIds);
-    if (!recommendation) {
-      setDraftError('لم يتبقَّ نموذج مرجعي متاح للمراجعة في الخزينة. أزل رفض النماذج أو أضف نموذجاً مناسباً ثم أعد المحاولة.');
-      return;
-    }
-    setVaultReferenceMode(recommendation.exactTypeMatch ? 'full' : 'closest');
-    setPendingVaultReference(recommendation);
-  };
 
-  const rejectPendingVaultReference = () => {
-    if (!pendingVaultReference) return;
-    const rejected = [...rejectedVaultReferenceIds, pendingVaultReference.model.id];
-    setRejectedVaultReferenceIds(rejected);
-    const requestedWorkType = formData.judicialWorkType === '__custom__'
-      ? (formData.customJudicialWorkType || '').trim()
-      : (formData.judicialWorkType || formData.briefType || formData.caseContext?.selectedDocumentType || '').trim();
-    const next = recommendLawyerReference({
-      courtType: formData.courtType,
-      briefType: formData.briefType,
-      judicialWorkType: requestedWorkType,
-      factsOrSubject: formData.facts,
-    }, userId, rejected);
-    setPendingVaultReference(next);
-  };
-
-  const startDraftGeneration = async (referenceModelId: string, referenceMode: 'full' | 'closest', approvedTemplateAdditions: Array<{ after: string; text: string; reason?: string }> = []) => {
-
-    draftRestoreRef.current += 1;
     resultCaseIdRef.current = formData.caseContext?.caseId || null;
     caseResultIdRef.current = formData.caseContext?.caseId ? `result-${formData.caseContext.caseId}-draft-${Date.now()}` : null;
     const operationId = ++resultOperationRef.current;
     setGeneratedBriefFingerprint(draftCaseFingerprint);
-    clearPersistedDraftResult();
+    persistentStorage.removeItem(draftResultStorageKey);
     setIsLoading(true);
     setGenerationStage('drafting');
     setRefineNote('');
@@ -644,33 +559,18 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
           ? (formData.customJudicialWorkType || '').trim()
           : formData.briefType,
         userId,
-        vaultReferenceModelId: referenceModelId,
-        vaultReferenceMode: referenceMode,
-        approvedTemplateAdditions,
       }, (chunk) => {
-        if (chunk.includes('[[AMIN_TEMPLATE_APPROVAL_REQUIRED]]')) return;
         if (operationId === resultOperationRef.current) {
           const savedPartial = persistentStorage.getItem(draftResultStorageKey, '');
-          persistDraftResult(savedPartial + chunk);
+          persistentStorage.setItem(draftResultStorageKey, savedPartial + chunk);
           setGeneratedBriefFingerprint(draftCaseFingerprint);
           setGeneratedBrief((current) => current + chunk);
         }
       }, (stage) => { if (operationId === resultOperationRef.current) setGenerationStage(stage === 'reviewing' ? 'reviewing' : 'drafting'); });
-      const approvalMarkerIndex = aiText.indexOf('[[AMIN_TEMPLATE_APPROVAL_REQUIRED]]');
-      if (approvalMarkerIndex >= 0 && operationId === resultOperationRef.current) {
-        const approvalPayload = JSON.parse(aiText.slice(approvalMarkerIndex + '[[AMIN_TEMPLATE_APPROVAL_REQUIRED]]'.length).trim());
-        const additions = Array.isArray(approvalPayload?.proposedAdditions) ? approvalPayload.proposedAdditions : [];
-        if (!additions.length) throw new Error('تعذر تحديد موضع الإضافة المقترحة. لم يتم تعديل النموذج.');
-        setPendingTemplateApproval({ modelId: referenceModelId, mode: referenceMode, additions });
-        setGeneratedBrief('');
-        setDraftError('');
-        setRefineNote('توقفت الصياغة لحين مراجعة الفقرة الجديدة واعتمادها منك.');
-        return;
-      }
       if (aiText && operationId === resultOperationRef.current) {
         setGeneratedBrief(aiText);
         setGeneratedBriefFingerprint(draftCaseFingerprint);
-        persistDraftResult(aiText);
+        persistentStorage.setItem(draftResultStorageKey, aiText);
         setRefineNote('تمت العملية بنجاح.');
       }
     } catch (err: any) {
@@ -735,7 +635,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
         const finalDocument = refinedOutput.document || refined;
         const finalOutput = combineLegalStrategyOutput(finalStrategy, finalDocument);
         setGeneratedBrief(finalOutput);
-        persistDraftResult(finalOutput);
+        persistentStorage.setItem(draftResultStorageKey, finalOutput);
         const notes: Record<string, string> = {
           moreDecisive: 'تم تعزيز العبارات القضائية وجعل الصياغة أكثر حسماً.',
           addPrecedents: 'تم تدعيم المذكرة بأحدث مبادئ وأحكام محكمة النقض المصرية.',
@@ -1219,60 +1119,6 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
             />
           </div>
 
-          {pendingTemplateApproval && (
-            <div className="rounded-xl border border-sky-400/60 bg-slate-950 p-4 space-y-3" role="dialog" aria-modal="true" aria-labelledby="template-approval-title">
-              <h4 id="template-approval-title" className="text-sm font-bold text-sky-200">موافقتك مطلوبة قبل إضافة فقرة جديدة</h4>
-              <p className="text-xs leading-6 text-slate-300">النموذج لا يحتوي على هذه الفقرة، ولذلك لم يضفها أمين تلقائياً. راجع النص ووافق عليه فقط إذا كنت تريد إدراجه.</p>
-              {pendingTemplateApproval.additions.map((addition, index) => (
-                <div key={index} className="rounded-lg border border-slate-700 bg-slate-900 p-3 space-y-2 text-xs">
-                  <p className="text-amber-200 font-bold">الفقرة المقترحة {index + 1}</p>
-                  {addition.reason && <p className="text-slate-400">{addition.reason}</p>}
-                  <p className="whitespace-pre-wrap leading-7 text-slate-100">{addition.text}</p>
-                </div>
-              ))}
-              <div className="flex flex-wrap gap-2">
-                <button type="button" onClick={() => { const pending = pendingTemplateApproval; if (!pending) return; setPendingTemplateApproval(null); void startDraftGeneration(pending.modelId, pending.mode, pending.additions); }} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-600">أوافق على إضافة الفقرة وواصل</button>
-                <button type="button" onClick={() => { setPendingTemplateApproval(null); setDraftError('تم إيقاف الصياغة؛ لم تتم إضافة الفقرة المقترحة.'); }} className="rounded-lg border border-rose-500/50 bg-rose-950/40 px-3 py-2 text-xs font-bold text-rose-200 hover:bg-rose-900/50">رفض الإضافة وإيقاف الصياغة</button>
-              </div>
-            </div>
-          )}
-          {pendingVaultReference && (
-            <div className="rounded-xl border border-amber-400/60 bg-slate-950 p-4 space-y-3" role="dialog" aria-modal="true" aria-labelledby="vault-reference-review-title">
-              <div className="flex items-center justify-between gap-2">
-                <h4 id="vault-reference-review-title" className="text-sm font-bold text-amber-200">مراجعة النموذج المرجعي قبل الصياغة</h4>
-                <span className="text-[10px] rounded-full border border-amber-500/40 px-2 py-1 text-amber-200">{pendingVaultReference.exactTypeMatch ? 'مطابقة نوع المستند' : 'أقرب نموذج متاح — يُستخدم كاملاً'}</span>
-              </div>
-              <div className="rounded-lg border border-slate-700 bg-slate-900 p-3 space-y-1 text-xs text-slate-200">
-                <p><strong className="text-white">اسم النموذج:</strong> {pendingVaultReference.model.title}</p>
-                <p><strong className="text-white">نوعه بالخزينة:</strong> {pendingVaultReference.model.judicialWorkType || pendingVaultReference.model.category || 'غير محدد'}</p>
-                <p><strong className="text-white">سبب الاختيار:</strong> {pendingVaultReference.exactTypeMatch ? 'مطابق لنوع العمل المطلوب، مع مراعاة المحكمة والفرع القانوني.' : 'أقرب نموذج من خزنتك بحسب الفرع القانوني وجهة القضاء وموضوع المهمة؛ لا توجد مطابقة حرفية لنوع المستند.'}</p>
-                <p><strong className="text-white">الغرض المقترح:</strong> {pendingVaultReference.exactTypeMatch ? 'البناء والأسلوب وتسلسل الفقرات معاً، دون نقل بيانات القضية المرجعية.' : 'استخدام نموذجك الأقرب كاملاً، مع تكييف نوع المستند المطلوب مع الحفاظ على بناء المحامي وعباراته.'}</p>
-              </div>
-              <div className="space-y-2">
-                <p className="text-xs font-bold text-amber-200">اختر أحد الخيارين لطريقة استخدام نموذجك:</p>
-                <label className="flex items-start gap-2 rounded-lg border border-slate-700 p-3 text-xs text-slate-200">
-                  <input type="radio" name="vault-reference-mode" checked={vaultReferenceMode === 'full'} onChange={() => setVaultReferenceMode('full')} />
-                  <span><strong>الخيار الأول: استخدام النموذج نفسه حرفياً</strong><span className="block text-slate-400">حافظ على عباراتي وجُملي ومفرداتي وترتيب فقراتي وشكل النموذج كما هي، واستبدل بيانات ووقائع القضية القديمة بالجديدة فقط، دون إضافة أو حذف من عندك. يُستخدم عند وجود نموذج مطابق.</span></span>
-                </label>
-                <label className="flex items-start gap-2 rounded-lg border border-slate-700 p-3 text-xs text-slate-200">
-                  <input type="radio" name="vault-reference-mode" checked={vaultReferenceMode === 'closest'} onChange={() => setVaultReferenceMode('closest')} />
-                  <span><strong>الخيار الثاني: أقرب نموذج مع أسلوبي وشكلي</strong><span className="block text-slate-400">استخدم أقرب نموذج من خزنتي، وخذ منه طريقة الكتابة والعبارات وبصمة أسلوبي، وكذلك الشكل وترتيب الأقسام والتنسيق، مع تكييفه لنوع المستند الجديد دون استخدام أي نموذج عام.</span></span>
-                </label>
-              </div>
-              <p className="text-[11px] leading-relaxed text-slate-400">لن تبدأ الصياغة قبل اختيارك. لا تستخدم قوالب عامة؛ النموذج المختار من خزنتك هو المرجع، وتُستبدل بيانات القضية القديمة ببيانات القضية الحالية فقط.</p>
-              <div className="flex flex-wrap gap-2">
-                <button type="button" onClick={() => { const id = pendingVaultReference.model.id; setPendingVaultReference(null); void startDraftGeneration(id, vaultReferenceMode); }} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-600">اعتماد الاختيار وبدء الصياغة</button>
-                <button type="button" onClick={rejectPendingVaultReference} className="rounded-lg border border-rose-500/50 bg-rose-950/40 px-3 py-2 text-xs font-bold text-rose-200 hover:bg-rose-900/50">رفض النموذج والبحث عن آخر</button>
-                <button type="button" onClick={() => setPendingVaultReference(null)} className="rounded-lg border border-slate-600 px-3 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800">إلغاء</button>
-              </div>
-            </div>
-          )}
-          {pendingVaultReference === null && rejectedVaultReferenceIds.length > 0 && (
-            <div className="rounded-lg border border-slate-700 bg-slate-900/70 p-2 text-[11px] text-slate-300">
-              تم استبعاد النماذج التي رفضتها من الترشيح الحالي. اضغط «الصياغة القانونية» لعرض النموذج التالي.
-              <button type="button" onClick={() => setRejectedVaultReferenceIds([])} className="mr-2 text-amber-300 underline">إعادة ضبط الرفض</button>
-            </div>
-          )}
           <button
             type="button"
             onClick={generateDraft}
@@ -1539,7 +1385,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
                     onChange={(e) => {
                       const updated = combineLegalStrategyOutput(legalStrategyRecommendation, e.target.value);
                       setGeneratedBrief(updated);
-                      persistDraftResult(updated);
+                      persistentStorage.setItem(draftResultStorageKey, updated);
                     }}
                     className="w-full p-4 border border-amber-500/60 rounded-xl text-white bg-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500 font-sans"
                     style={{
@@ -1650,7 +1496,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
         generatedText={generatedDocument}
         isComplete={!isLoading && !isRefining}
       />}
-      {generatedBrief && <LegalFollowupChat taskType="draft" userId={userId} originalContext={JSON.stringify(formData)} result={generatedDocument} onResultChange={(nextResult) => { const updated = combineLegalStrategyOutput(legalStrategyRecommendation, nextResult); setGeneratedBrief(updated); persistDraftResult(updated); }} />}
+      {generatedBrief && <LegalFollowupChat taskType="draft" userId={userId} originalContext={JSON.stringify(formData)} result={generatedDocument} onResultChange={(nextResult) => { const updated = combineLegalStrategyOutput(legalStrategyRecommendation, nextResult); setGeneratedBrief(updated); persistentStorage.setItem(draftResultStorageKey, updated); }} />}
     </div>
   );
 };
