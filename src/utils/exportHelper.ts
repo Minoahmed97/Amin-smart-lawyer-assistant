@@ -7,8 +7,6 @@ export interface LegalWordExportOptions {
   pageMarginCm?: number;
   templateMode?: 'auto' | 'manual';
   templateId?: string;
-  /** Exact original DOCX retrieved from the lawyer vault; takes precedence over print-template selection. */
-  templateBlob?: Blob;
   courtType?: string;
   workType?: string;
   facts?: string;
@@ -1213,11 +1211,6 @@ export async function exportLegalDocToWord(content: string, baseTitle = 'صيا�
   if (!content?.trim()) return;
   const cleanTitle = baseTitle.replace(/[\\/:*?"<>|]/g, '_').slice(0, 90) || 'صياغة_قضائية';
   const userId = options.userId;
-  if (userId && options.templateBlob) {
-    const originalTemplate = await makeTemplateDocxBlob(content, options.templateBlob, options.templateId || 'amin_vault_original_template', options);
-    downloadBlob(originalTemplate, `${cleanTitle}_${Date.now()}.docx`);
-    return;
-  }
   if (userId && options.templateMode !== undefined) {
     try {
       let template: LegalDocTemplate | null = null;
