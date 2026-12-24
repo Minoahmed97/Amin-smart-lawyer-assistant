@@ -531,7 +531,7 @@ export default async function handler(req: any, res: any) {
       draftingDefensesContext ? `[دفوع المحامي]\n${draftingDefensesContext}` : '',
       draftingInstructionsContext ? `[تعليمات المحامي]\n${draftingInstructionsContext}` : '',
 
-      'استكمل من آخر موضع في النص السابق. لا تكرر النص المكتمل، ولا تضف وقائع أو طلبات أو أسانيد غير واردة. إذا لم يتوفر نموذج أسلوبي، استخدم أسلوباً قانونياً مهنياً عاماً.'
+      'استكمل من آخر موضع في النص السابق. لا تكرر النص المكتمل، ولا تضف وقائع أو طلبات أو أسانيد غير واردة.'
     ].filter(Boolean).join('\n\n');
 
     if (body?.stream === true) {
