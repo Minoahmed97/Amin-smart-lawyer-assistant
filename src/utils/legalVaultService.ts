@@ -230,8 +230,6 @@ function canonicalDocumentType(value: string): string {
   if (text.includes('حافظة') && text.includes('مستند')) return 'حافظة مستندات';
   if (text.includes('صحيفة') && text.includes('مستند')) return 'صحيفة مستندات';
   if (text.includes('اعادة') && text.includes('اعلان')) return 'اعادة اعلان';
-  if (text.includes('صحه') && text.includes('توقيع')) return 'صحيفة دعوى صحة توقيع';
-  if (text.includes('صحه') && text.includes('نفاذ')) return 'صحيفة دعوى صحة ونفاذ';
   if (text.includes('طعن') && text.includes('نقض')) return 'طعن بالنقض';
   if (text.includes('استئناف') && (text.includes('صحيفة') || text.includes('مذكرة'))) return text.includes('مذكرة') ? 'مذكرة استئناف' : 'صحيفة استئناف';
   if ((text.includes('الغاء') || text.includes('إلغاء')) && (text.includes('صحيفة') || text.includes('دعوى') || text.includes('عريضة'))) return 'صحيفة دعوى الغاء';
@@ -367,13 +365,13 @@ function rankVaultModels(models: LawModelItem[], criteria: LawVaultSearchCriteri
     }
 
     if (requestedLegalFamily) {
-      if (modelLegalFamily === requestedLegalFamily) score += 55;
-      else if (modelLegalFamily && modelLegalFamily !== requestedLegalFamily) score -= 45;
+      if (modelLegalFamily === requestedLegalFamily) score += 35;
+      else if (modelLegalFamily && modelLegalFamily !== requestedLegalFamily) score -= 28;
     }
 
     if (requestedDocFamily) {
-      if (modelDocFamily === requestedDocFamily) score += 35;
-      else if (modelDocFamily && modelDocFamily !== requestedDocFamily) score -= 10;
+      if (modelDocFamily === requestedDocFamily) score += 55;
+      else if (modelDocFamily && modelDocFamily !== requestedDocFamily) score -= 45;
       if (modelMatchesRequestedType(model, requestedType)) score += 100;
       else score -= 35;
     } else if (requestedType) {
@@ -385,40 +383,12 @@ function rankVaultModels(models: LawModelItem[], criteria: LawVaultSearchCriteri
     // case subject, court, or judicial-work type.
     score += Math.max(1, Math.min(5, Number(model.weight) || 3));
     return { model, score, index, modelDocFamily, modelLegalFamily, exactTypeMatch: modelMatchesRequestedType(model, requestedType), sameLegalFamily: Boolean(requestedLegalFamily && modelLegalFamily === requestedLegalFamily), sameCourt: Boolean(normalizedCourt && (normalizedMeta.includes(normalizedCourt) || normalizedContent.includes(normalizedCourt))), sameDocumentFamily: Boolean(requestedDocFamily && modelDocFamily === requestedDocFamily) };
-  }).sort((a, b) => Number(b.exactTypeMatch) - Number(a.exactTypeMatch) || Number(b.sameLegalFamily) - Number(a.sameLegalFamily) || Number(b.sameCourt) - Number(a.sameCourt) || Number(b.sameDocumentFamily) - Number(a.sameDocumentFamily) || subjectHits(b.model) - subjectHits(a.model) || b.score - a.score || a.index - b.index);
+  }).sort((a, b) => Number(b.exactTypeMatch) - Number(a.exactTypeMatch) || subjectHits(b.model) - subjectHits(a.model) || Number(b.sameDocumentFamily) - Number(a.sameDocumentFamily) || Number(b.sameLegalFamily) - Number(a.sameLegalFamily) || Number(b.sameCourt) - Number(a.sameCourt) || b.score - a.score || a.index - b.index);
 }
 
 export function findSimilarModels(criteria: LawVaultSearchCriteria, userId?: string): LawModelItem[] {
   const models = getAllLawModels(userId).filter((model) => String(model.content || '').trim());
   return rankVaultModels(models, criteria).map((item) => item.model);
-}
-
-export interface LawVaultReferenceRecommendation {
-  model: LawModelItem;
-  score: number;
-  exactTypeMatch: boolean;
-  sameDocumentFamily: boolean;
-  sameLegalFamily: boolean;
-  sameCourt: boolean;
-}
-
-export function recommendLawyerReference(
-  criteria: LawVaultSearchCriteria,
-  userId?: string,
-  excludedModelIds: string[] = [],
-): LawVaultReferenceRecommendation | null {
-  const models = getAllLawModels(userId).filter((model) => String(model.content || '').trim());
-  const excluded = new Set(excludedModelIds);
-  const candidate = rankVaultModels(models, criteria).find((item) => !excluded.has(item.model.id));
-  if (!candidate) return null;
-  return {
-    model: candidate.model,
-    score: candidate.score,
-    exactTypeMatch: candidate.exactTypeMatch,
-    sameDocumentFamily: candidate.sameDocumentFamily,
-    sameLegalFamily: candidate.sameLegalFamily,
-    sameCourt: candidate.sameCourt,
-  };
 }
 
 function countPhrase(text: string, phrase: string): number {
@@ -533,8 +503,8 @@ export function getCachedLawyerStyleContext(searchCriteria?: LawVaultSearchCrite
 
   const sourceModels = getAllLawModels(userId).filter((model) => String(model.content || '').trim());
   if (!sourceModels.length) {
-    return `[[AMIN_VAULT_REFERENCE_REQUIRED]]
-لا يوجد نموذج صالح مختار من خزنة المحامي. يجب إيقاف الصياغة وطلب نموذج من المحامي؛ يُمنع استخدام أي قالب أو صياغة قانونية عامة.`;
+    return `[بصمة أسلوب المحامي — سياق للمهمة الحالية]
+[لا توجد نماذج شخصية محفوظة في خزنة هذا الحساب. لا تدّعِ استخدام أسلوب مرجعي؛ اكتب وفق المعلومات الحالية فقط.]`;
   }
 
   const cachedAnalysis = getCachedVaultAnalysis(sourceModels, userId);
@@ -548,8 +518,8 @@ export function getCachedLawyerStyleContext(searchCriteria?: LawVaultSearchCrite
     ? sourceModels.find((model) => model.id === bestRanked.model.id)
     : undefined;
   if (!bestModel) {
-    return `[[AMIN_VAULT_REFERENCE_REQUIRED]]
-لا يوجد نموذج صالح مختار من خزنة المحامي. يجب إيقاف الصياغة وطلب نموذج من المحامي؛ يُمنع استخدام أي قالب أو صياغة قانونية عامة.`;
+    return `[بصمة أسلوب المحامي — سياق للمهمة الحالية]
+[لا يوجد نموذج يحتوي على نص قابل للاستخدام في خزنة هذا الحساب. اكتب وفق المعلومات الحالية فقط.]`;
   }
 
   const requestedType = criteria.judicialWorkType || criteria.briefType || '';
@@ -586,7 +556,7 @@ function stripLeadingOfficeLetterhead(value: string): string {
   return lines.filter((line, index) => index > 14 || !office.test(line)).join('\n').trim();
 }
 
-export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | string, userId?: string, referenceOptions?: { modelId?: string; mode?: 'full' | 'closest' }): string {
+export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | string, userId?: string): string {
   let criteria: LawVaultSearchCriteria = {};
   if (typeof searchCriteria === 'string') criteria = { courtType: searchCriteria };
   else if (searchCriteria) criteria = searchCriteria;
@@ -595,30 +565,26 @@ export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | 
   const requestedType = criteria.judicialWorkType || criteria.briefType || '';
   const requestedLegalFamily = legalFamily(`${criteria.courtType || ''} ${requestedType} ${criteria.factsOrSubject || ''}`);
   if (!models.length) {
-    return `[[AMIN_VAULT_REFERENCE_REQUIRED]]
-لا توجد نماذج شخصية محفوظة في خزنة هذا الحساب. أوقف الصياغة واطلب من المحامي إضافة نموذج أو اختياره؛ يُمنع استخدام أي قالب أو صياغة قانونية عامة.`;
+    return `[بصمة أسلوب المحامي — سياق للمهمة الحالية]
+[لا توجد نماذج شخصية محفوظة في خزنة هذا الحساب. لا تدّعِ استخدام أسلوب مرجعي؛ اكتب وفق المعلومات الحالية فقط.]`;
   }
 
   const ranked = rankVaultModels(models, criteria);
-  const best = referenceOptions?.modelId
-    ? ranked.find((item) => item.model.id === referenceOptions.modelId)
-    : ranked[0];
+  const best = ranked[0];
   if (!best) {
-    return `[[AMIN_VAULT_REFERENCE_REQUIRED]]
-لا يوجد نموذج صالح مختار من خزنة المحامي. يجب إيقاف الصياغة وطلب نموذج من المحامي؛ يُمنع استخدام أي قالب أو صياغة قانونية عامة.`;
+    return `[بصمة أسلوب المحامي — سياق للمهمة الحالية]
+[لا يوجد نموذج يحتوي على نص قابل للاستخدام في خزنة هذا الحساب. اكتب وفق المعلومات الحالية فقط.]`;
   }
 
-  // Preserve the lawyer's source model intact for controlled text substitution.
-  const content = String(best.model.content || '').trim();
-  const metadata = [best.model.title, best.model.judicialWorkType, best.model.category].filter(Boolean).join(' — ');
+  const content = stripLeadingOfficeLetterhead(String(best.model.content || '').trim()) || String(best.model.content || '').trim();
   // Send one continuous, substantially complete reference rather than a few
   // disconnected excerpts. Keep the payload bounded for the existing API.
   const MAX_REFERENCE_CHARS = 38000;
   const referenceText = content.slice(0, MAX_REFERENCE_CHARS);
   const wasTruncated = content.length > referenceText.length;
-  const exactTypeMatch = best.exactTypeMatch;
-  const referenceMode = referenceOptions?.mode || (exactTypeMatch ? 'full' : 'closest');
   const styleProfile = deriveStyleProfile(content, true);
+  const metadata = [best.model.title, best.model.judicialWorkType, best.model.category].filter(Boolean).join(' — ');
+  const exactTypeMatch = best.exactTypeMatch;
   const typeLine = requestedType ? `نوع المستند المطلوب: ${requestedType}.` : 'يُحدد نوع المستند من طلب المستخدم ووقائعه.';
   const familyLine = requestedLegalFamily ? `الفرع القانوني الأقرب: ${requestedLegalFamily}.` : 'يراعى الفرع القانوني الثابت من وقائع المهمة.';
   const courtLine = criteria.courtType ? `المحكمة أو الجهة: ${criteria.courtType}.` : 'تراعى جهة القضاء المحددة في المهمة.';
@@ -628,16 +594,14 @@ export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | 
   const completenessLine = wasTruncated
     ? `تنبيه اكتمال: النموذج أطول من الحد الآمن المرسل؛ أُرسل أوله متصلاً حتى الحرف ${referenceText.length} من ${content.length}. حافظ على ترتيب الأجزاء الظاهرة ولا تدّعِ الاطلاع على الجزء غير المرسل.`
     : 'تنبيه اكتمال: أُرسل متن النموذج المرجعي كاملاً دون اقتطاع.';
-  const referenceBlock = `[النموذج المرجعي المختار — ${metadata || 'نموذج شخصي محفوظ'}]\n[AMIN_VAULT_TEMPLATE_BEGIN]\n${referenceText}\n[AMIN_VAULT_TEMPLATE_END]`;
+  const referenceBlock = `[النموذج المرجعي المختار — ${metadata || 'نموذج شخصي محفوظ'}]
+${referenceText}`;
   return `[بصمة أسلوب المحامي — مرجع فعلي]
 [مرجع المحامي الملزم — نموذج فعلي من خزنة هذا الحساب]
-[AMIN_VAULT_REFERENCE_MODE:${referenceMode}]
-${wasTruncated ? '[AMIN_VAULT_TEMPLATE_TRUNCATED]' : ''}
 ${typeLine}
 ${familyLine}
 ${courtLine}
 ${matchLine}
-${referenceMode === 'closest' ? 'وضع الاستخدام: أقرب نموذج من خزنة المحامي؛ استخدم عباراته وطريقة كتابته وبصمته الأسلوبية، واستفد من شكله وترتيب أقسامه وتنسيقه، مع تكييفه لنوع المستند الحالي.' : 'وضع الاستخدام: النموذج المختار كاملاً بوصفه مرجعاً لنفس نوع المستند.'}
 ${completenessLine}
 
 [ملامح الأسلوب والبناء المستخلصة من النموذج]
@@ -647,11 +611,10 @@ ${referenceBlock}
 
 [قواعد التطبيق الإلزامية]
 - هذا النموذج هو المرجع الأساسي لطريقة الكتابة والبناء. لا تكتفِ بتقليد نبرة عامة أو أخذ أجزاء منتقاة منه.
-- حاكِ النموذج المرجعي محاكاة بنيوية وأسلوبية دقيقة: اتبع ترتيب العناوين والأقسام والفقرات وتسلسل عرض الوقائع والدفوع والردود والطلبات، وطريقة بناء كل فقرة والانتقال بينها، وطول الفقرات والجمل والمصطلحات والعبارات الافتتاحية والختامية. لا تستبدل النموذج بقالب قانوني عام أو بعناوين نمطية من عندك.
-- إذا كان النموذج مطابقاً لنوع المستند الحالي، فاجعل بنيته وتسلسل حججه وطريقة عرضه هي الأصل، وغيّر فقط البيانات والوقائع والطلبات لتطابق القضية الحالية. إذا اختلف نوع المستند، كيّف أقسام النموذج وتسلسله بما يلائم نوع المستند الحالي مع الاحتفاظ بأكبر قدر ممكن من طريقة البناء والصياغة، ولا تغيّر النوع القانوني المطلوب.
+- حافظ على ترتيب العناوين والأقسام والفقرات وتسلسل عرض الوقائع والدفوع والردود والطلبات، وطريقة الانتقال بينها، وطول الفقرات والجمل والمصطلحات والعبارات الافتتاحية والختامية، بقدر ما يلائم نوع المستند الحالي.
 - لا تسقط قسماً أو عنواناً أو مرحلة حجاجية ظاهرة في النموذج لمجرد تفضيلك لصياغة أقصر. إذا كان قسم غير منطبق على القضية الحالية، اذكره فقط إذا كان لازماً ثم بيّن عدم انطباقه بدلاً من اختلاق محتوى له.
 - لا تنقل أي واقعة أو اسم طرف أو تاريخ أو رقم قضية أو مبلغ أو مستند أو دفع أو طلب أو سند قانوني خاص بقضية النموذج. استخدم وقائع القضية الحالية وحدها.
 - لا تنسخ بيانات المكتب أو المحامي أو الشعار أو العناوين أو أرقام الاتصال أو التوقيع؛ استخدم بيانات الحساب الحالي فقط.
-- إذا كان النموذج مختلف النوع، استخدمه كاملاً كمرجع للبناء والصياغة، مع تكييف الأقسام والعناوين التي لا تلائم نوع المستند الحالي دون فرض نوعه أو نقل بياناته.
-- عند غياب التطابق الحرفي، طبّق أقرب نموذج فعلي من الخزنة معاً: عباراته وطريقة كتابته وبصمة المحامي وشكله وترتيب أقسامه وتنسيقه، بعد تكييفه مع نوع المستند الحالي. لا تكتفِ بملامح أسلوب عامة، ولا تستخدم أي قالب عام.`;
+- إذا كان النموذج مختلف النوع، حافظ على بصمته في الكتابة والتسلسل حيثما يلائم، ولا تحوّله إلى نوع المستند الحالي ولا تفرض عناوين غير مناسبة.
+- عند غياب التطابق الحرفي، لا تخترع أن النموذج مطابق؛ طبّق أقرب مرجع مع إظهار حدود الملاءمة في البناء الداخلي فقط.`;
 }
