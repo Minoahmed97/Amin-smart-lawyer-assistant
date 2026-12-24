@@ -1142,11 +1142,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
               </>
             )}
           </button>
-          {vaultModelsCount === 0 && (
-            <div role="status" className="mt-2 rounded-lg border border-amber-500/40 bg-amber-950/30 px-3 py-2 text-xs leading-relaxed text-amber-200">
-              تنبيه: لا توجد نماذج شخصية محفوظة في خزنة هذا الحساب. لن يبدأ التوليد حتى تضيف نموذجاً من مكتبتك، وذلك لمنع إنشاء صياغة عامة على أنها مستند مستند إلى أسلوبك.
-            </div>
-          )}
+
         </div>
 
         {/* Output Panel (7 cols) */}
