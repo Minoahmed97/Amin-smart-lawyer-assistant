@@ -1,7 +1,7 @@
 import { getLawyerStyleContext } from '../utils/legalVaultService.ts';
 import { getSessionToken } from './authService.ts';
 import { upload } from '@vercel/blob/client';
-import type { LegalCaseContext, LawModelItem, SmartDocumentEditorRequest } from '../types.ts';
+import type { LegalCaseContext, SmartDocumentEditorRequest } from '../types.ts';
 
 // Throttling control to prevent burst requests
 let lastRequestTimestamp = 0;
@@ -867,7 +867,7 @@ export async function deconstructBrief( params: { taskMode?: 'deconstruct' | 're
   }
 }
 
-export async function draftCounterBrief(params: { courtType?: string; circuit?: string; briefType?: string; judicialWorkType?: string; customJudicialWorkType?: string; clientRole?: string; clientName?: string; opponentName?: string; caseNumber?: string; sessionDate?: string; facts: string; defenses?: string; requests?: string; customInstructions?: string; caseAnalysisContext?: string; executionMode?: 'deconstruction-transfer' | 'free'; executionReport?: string; sourceDocumentType?: string; mandatoryRequests?: string; caseContext?: LegalCaseContext; userId?: string; vaultReferenceModelId?: string; vaultReferenceModel?: LawModelItem; vaultReferenceMode?: 'full' | 'closest'; approvedTemplateAdditions?: Array<{ after: string; text: string; reason?: string }>;  }, onChunk?: (text: string) => void, onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void ): Promise<string> {
+export async function draftCounterBrief(params: { courtType?: string; circuit?: string; briefType?: string; judicialWorkType?: string; customJudicialWorkType?: string; clientRole?: string; clientName?: string; opponentName?: string; caseNumber?: string; sessionDate?: string; facts: string; defenses?: string; requests?: string; customInstructions?: string; caseAnalysisContext?: string; executionMode?: 'deconstruction-transfer' | 'free'; executionReport?: string; sourceDocumentType?: string; mandatoryRequests?: string; caseContext?: LegalCaseContext; userId?: string; vaultReferenceModelId?: string; vaultReferenceMode?: 'full' | 'closest'; approvedTemplateAdditions?: Array<{ after: string; text: string; reason?: string }>;  }, onChunk?: (text: string) => void, onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void ): Promise<string> {
   await throttleRequests();
   const effectiveWorkType =
     params.customJudicialWorkType?.trim()
@@ -891,13 +891,13 @@ export async function draftCounterBrief(params: { courtType?: string; circuit?: 
       briefType: params.briefType,
       judicialWorkType: effectiveWorkType,
       factsOrSubject: params.facts,
-    }, params.userId, { modelId: params.vaultReferenceModelId, model: params.vaultReferenceModel, mode: params.vaultReferenceMode }),
+    }, params.userId, { modelId: params.vaultReferenceModelId, mode: params.vaultReferenceMode }),
   ].filter(Boolean).join('\\n\\n');
   if (lawyerVaultContext.includes('[[AMIN_VAULT_REFERENCE_REQUIRED]]')) {
     throw new Error('لا يوجد نموذج صالح مختار من خزنتك. أضف نموذجاً أو اختر نموذجاً آخر؛ لا يمكن بدء صياغة عامة.');
   }
   try {
-    const { userId: _userId, caseAnalysisContext: _caseAnalysisContext, vaultReferenceModelId: _vaultReferenceModelId, vaultReferenceModel: _vaultReferenceModel, vaultReferenceMode: _vaultReferenceMode, ...requestParams } = params;
+    const { userId: _userId, caseAnalysisContext: _caseAnalysisContext, vaultReferenceModelId: _vaultReferenceModelId, vaultReferenceMode: _vaultReferenceMode, ...requestParams } = params;
     const requestPayload = {
       ...requestParams,
       _draftCaseFingerprint: getDraftCaseFingerprint(params),
