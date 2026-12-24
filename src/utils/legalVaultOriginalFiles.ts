@@ -58,17 +58,6 @@ export async function getLegalVaultOriginalFiles(_userId:string):Promise<LegalVa
  if(!response.ok)throw new Error(data?.error||'تعذر استرجاع الملفات الأصلية من Neon.');
  return (Array.isArray(data.files)?data.files:[]).map((row:any)=>({...row,blob:new Blob([])}));
 }
-export async function downloadLegalVaultOriginalFileBlob(id:string,_userId:string):Promise<Blob>{
- const response=await fetch('/api/legal-vault-files?id='+encodeURIComponent(id)+'&download=1',{headers:headers(),cache:'no-store'});
- if(!response.ok)throw new Error('تعذر استرجاع ملف Word الأصلي المرتبط بنموذج الخزنة.');
- const rawName=response.headers.get('x-file-name')||'document';
- const name=decodeURIComponent(rawName);
- if(!/\.docx$/i.test(name))throw new Error('الملف الأصلي المرتبط بالنموذج ليس ملف Word بصيغة DOCX.');
- const blob=await response.blob();
- if(!blob.size)throw new Error('ملف Word الأصلي فارغ أو تعذر تنزيله.');
- return new Blob([blob],{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'});
-}
-
 export async function downloadLegalVaultOriginalFile(id:string,_userId:string):Promise<void>{
  const response=await fetch('/api/legal-vault-files?id='+encodeURIComponent(id)+'&download=1',{headers:headers(),cache:'no-store'});
  if(!response.ok)throw new Error('تعذر تنزيل الملف الأصلي من Vercel Blob.');
