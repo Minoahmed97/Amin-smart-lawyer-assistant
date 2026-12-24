@@ -628,9 +628,15 @@ export default async function handler(req: any, res: any) {
       const templateResult = await generateVaultTemplateDraft({
         vaultContext: selectedVaultContext, draftText: draftDocument, jobId: String(body?._jobId || ''),
         courtType, circuit, workType: finalWorkType || 'نوع العمل يحتاج تحديداً',
-        clientRole, clientName, opponentName, caseNumber, sessionDate, facts: '',
-        // The completed first-stage draft already carries the case facts and decisions.
-        // Do not resend the bulky source dossier/reports with the full template.
+        clientRole, clientName, opponentName, caseNumber, sessionDate,
+        facts: String(facts || ''),
+        defenses: String(defenses || ''),
+        requests: String(requests || ''),
+        customInstructions: String(customInstructions || ''),
+        caseAnalysisContext: String(caseAnalysisContext || ''),
+        caseContext: typeof caseContext === 'string' ? caseContext : JSON.stringify(caseContext || {}),
+        executionReport: String(executionReport || ''),
+        mandatoryRequests: String(mandatoryRequests || ''),
         excludedModels: activeDraftingExcludedModels,
       });
       const safeTemplateResult = isContractDraftBody(body) ? templateResult : redactNationalIdsFromText(templateResult);
@@ -672,7 +678,7 @@ export default async function handler(req: any, res: any) {
     }
 
     // Stage 1 uses the existing free-drafting engine without sending the full vault template.
-    const draftingVaultContext = '';
+    const draftingVaultContext = extractLawyerStyleOnlyContext(selectedVaultContext);
     const workTypeInstruction = finalWorkType
       ? `نوع المستند المطلوب من المحامي: ${finalWorkType}. التزم بهذا النوع.`
       : directExecution
@@ -683,7 +689,7 @@ export default async function handler(req: any, res: any) {
     // The execution stage formats and drafts; it does not repeat that analysis.
     const draftingFactsContext = directExecution ? facts : legalDossier;
     const draftingPriorAnalysisContext = directExecution ? String(executionReport || '') : '';
-    const isStyleOnlyVaultReference = draftingVaultContext.includes('[مرجع أسلوبي فقط');
+    const isStyleOnlyVaultReference = draftingVaultContext.includes('[بصمة أسلوب المحامي — استخدام أسلوبي فقط]') || draftingVaultContext.includes('[مرجع أسلوبي فقط');
     const isFormatOnlyVaultReference = draftingVaultContext.includes('[مرجع التنسيق والشكل فقط');
     const draftingDefensesContext = String(defenses || '');
     const draftingRequestsContext = String(requests || '');
