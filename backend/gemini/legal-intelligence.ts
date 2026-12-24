@@ -46,7 +46,7 @@ export async function prepareLegalIntelligenceReport(
   // as evidence or as facts belonging to the active case.
   const factSources = validSources.filter((source) => {
     if (source.role === 'style' || source.role === 'instructions') return false;
-    return !/(?:خزانة المحامي|بصمة أسلوب|تعليمات المحامي)/u.test(String(source.label || ''));
+    return !/(?:تعليمات المحامي)/u.test(String(source.label || ''));
   }).map((source, index) => ({
     label: source.label || `مصدر الوقائع ${index + 1}`,
     text: source.text,
