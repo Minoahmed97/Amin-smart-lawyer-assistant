@@ -40,7 +40,6 @@ interface DeconstructViewProps {
   userId: string;
   taskMode?: 'deconstruct' | 'reply';
   caseContext?: LegalCaseContext;
-  caseSelectionRevision?: number;
   onSwitchTab?: (tab: 'draft' | 'deconstruct' | 'qualify' | 'defenses' | 'vault') => void;
   onTransferToDrafting?: (transfer: DeconstructionDraftingTransfer) => void;
   onSaveCaseResult?: (result: LegalCaseResult) => void;
@@ -50,7 +49,6 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
   userId,
   taskMode = 'deconstruct',
   caseContext,
-  caseSelectionRevision = 0,
   onSwitchTab,
   onTransferToDrafting,
   onSaveCaseResult,
@@ -102,28 +100,6 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
   const caseResultIdRef = useRef<string | null>(null);
   const resultOperationRef = useRef(0);
   const clearPersistenceRef = useRef(false);
-  // Initialize from the current revision so remounting this view (for example, when switching AI modes) does not overwrite the saved working draft. Only a new explicit case selection changes the revision.
-  const appliedCaseSelectionRef = useRef<number>(caseSelectionRevision);
-
-  // Load only the explicitly selected case into the deconstruction inputs.
-  // Never hydrate these fields from the previously active case on initial mount.
-  useEffect(() => {
-    if (appliedCaseSelectionRef.current === caseSelectionRevision) return;
-    appliedCaseSelectionRef.current = caseSelectionRevision;
-    const materials = caseContext?.materials || [];
-    const latest = (kind: string) => [...materials].reverse().find((item) => item.kind === kind)?.content || '';
-    const opponentSource = latest('opponent_pleading') || latest('supporting_document');
-    const caseFacts = latest('case_facts');
-    setOpponentBriefText(opponentSource);
-    setAdditionalFacts(caseFacts);
-    setCourtType(caseContext?.court || '');
-    setCaseNature(caseContext?.caseNature || '');
-    setMandatoryRequests(caseContext?.requests || '');
-    setOurPosition(caseContext?.defenses || '');
-    setAnalysisResult('');
-    resultCaseIdRef.current = null;
-    caseResultIdRef.current = null;
-  }, [caseSelectionRevision, caseContext?.caseId]);
 
   const statuteVerification = splitStatuteVerificationReport(analysisResult);
   const deconstructOutput = splitLegalStrategyOutput(statuteVerification.document);
@@ -684,13 +660,8 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
                   <span className="text-[11px] text-slate-400">
                     تشخيص القضية وتحديد الإجراء أو المستند الأنسب
                   </span>
-                  {analysisResult && (transferSections.judicialSystem || transferSections.sourceDocumentType || transferSections.documentType) && (
+                  {analysisResult && (transferSections.sourceDocumentType || transferSections.documentType) && (
                     <div className="mt-2 flex flex-wrap gap-2">
-                      {transferSections.judicialSystem && (
-                        <span className="rounded-lg border border-amber-500/40 bg-amber-950/40 px-2 py-1 text-[11px] font-bold text-amber-200">
-                          تصنيف جهة القضاء: {transferSections.judicialSystem.split('\n')[0].slice(0, 100)}
-                        </span>
-                      )}
                       {transferSections.sourceDocumentType && (
                         <span className="rounded-lg border border-sky-500/30 bg-sky-950/40 px-2 py-1 text-[11px] text-sky-200">
                           المستند محل الفحص: {transferSections.sourceDocumentType}
@@ -756,27 +727,16 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
                             '[شرح موضوع النزاع ونتيجة التفنيد والدفوع المقترحة — تُراجع على ضوء المستندات ولا تُنقل كوقائع مستقلة]:',
                             analysisReport,
                           ].filter(Boolean).join('\n\n');
-                          const completeTransferReport = [
-                            legalStrategyRecommendation ? '[التوصية الاستراتيجية]:\n' + legalStrategyRecommendation : '',
-                            transferSections.judicialSystem ? '[تصنيف جهة القضاء]:\n' + transferSections.judicialSystem : '',
-                            '[تقرير التفنيد الكامل]:\n' + analysisReport,
-                            '[الوقائع المنظمة المنقولة للصياغة]:\n' + extractedFacts,
-                            '[الدفوع وتعليمات بناء المستند]:\n' + draftingBrief,
-                            '[نوع المستند المطلوب]:\n' + selectedResponseType,
-                            '[نوع المستند الأصلي محل الفحص]:\n' + (transferSections.sourceDocumentType || sourceDocumentType),
-                            '[الطلبات المنقولة]:\n' + (transferSections.requests || mandatoryRequests),
-                          ].filter(Boolean).join('\n\n');
                           onTransferToDrafting({
                             facts: extractedFacts,
                             defenses: draftingBrief,
                             documentType: selectedResponseType,
                             sourceDocumentType: transferSections.sourceDocumentType || sourceDocumentType,
-                            judicialSystem: transferSections.judicialSystem,
                             mandatoryRequests,
                             draftingRequests: transferSections.requests || mandatoryRequests,
-                            executionReport: completeTransferReport,
+                            executionReport: [legalStrategyRecommendation, analysisReport].filter(Boolean).join('\n\n'),
                             caseNature,
-                            analysisContext: completeTransferReport,
+                            analysisContext: [legalStrategyRecommendation, analysisReport].filter(Boolean).join('\n\n'),
                             sourceDocumentText: opponentBriefText,
                           });
                         }
