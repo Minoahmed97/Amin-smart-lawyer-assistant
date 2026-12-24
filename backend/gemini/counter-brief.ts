@@ -45,7 +45,7 @@ function mergeContinuation(previous: string, next: string): string {
   return next;
 }
 
-export async function generateDeepLegalResponse( prompt: string, onChunk?: (text: string) => void, options: { legalResearch?: boolean; resumeText?: string; resumeGeminiKey?: string; resumeGeminiModel?: string; continuationContext?: string; deadlineAt?: number; onConnection?: (key: string, model: string) => void; excludedModels?: string[] } = {}, ): Promise<string> {
+export async function generateDeepLegalResponse( prompt: string, onChunk?: (text: string) => void, options: { legalResearch?: boolean; resumeText?: string; resumeGeminiKey?: string; resumeGeminiModel?: string; continuationContext?: string; deadlineAt?: number; onConnection?: (key: string, model: string) => void; excludedModels?: string[]; systemInstruction?: string } = {}, ): Promise<string> {
   // Performance-critical path: the previous implementation generated a full
   // hidden audit response and then sent a second full generation request for
   // the final answer. That doubled model latency and was especially noticeable
@@ -109,7 +109,7 @@ export async function generateDeepLegalResponse( prompt: string, onChunk?: (text
               model,
               contents: segmentPrompt,
               config: {
-                systemInstruction: EGYPTIAN_LEGAL_SYSTEM_INSTRUCTION,
+                systemInstruction: options.systemInstruction || EGYPTIAN_LEGAL_SYSTEM_INSTRUCTION,
                 temperature: 0.15,
                 maxOutputTokens: 4096,
                 ...(providerSearchEnabled ? { tools: [{ googleSearch: {} }] } : {}),
@@ -280,7 +280,7 @@ export async function generateDeepLegalResponse( prompt: string, onChunk?: (text
           model,
           contents: segmentPrompt,
           config: {
-            systemInstruction: EGYPTIAN_LEGAL_SYSTEM_INSTRUCTION,
+            systemInstruction: options.systemInstruction || EGYPTIAN_LEGAL_SYSTEM_INSTRUCTION,
             temperature: 0.15,
             maxOutputTokens: 4096,
             ...(providerSearchEnabled ? { tools: [{ googleSearch: {} }] } : {}),
@@ -486,6 +486,7 @@ async function generateVaultTemplateDraft(args: {
     deadlineAt: Date.now() + 215000,
     excludedModels: args.excludedModels,
     legalResearch: false,
+    systemInstruction: 'أنت مساعد قانوني مصري متخصص في مراجعة المستندات ومواءمتها مع أسلوب المحامي. التزم بوقائع القضية الحالية وطلبات المحامي وتقرير التفنيد، ولا تختلق واقعة أو سنداً أو طلباً، ولا تنقل بيانات القضية القديمة من النموذج. النموذج مرجع للمقارنة والأسلوب والبناء وليس نصاً جامداً يجب نسخه حرفياً.',
   });
   let documentText = String(output || '').trim();
   documentText = documentText.replace(/^\\x60\\x60\\x60(?:text|markdown)?\\s*/i, '').replace(/\\s*\\x60\\x60\\x60$/, '').trim();
