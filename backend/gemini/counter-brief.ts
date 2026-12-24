@@ -425,9 +425,9 @@ function extractVaultTemplate(vaultContext: string): { text: string; mode: 'full
   const startIndex = vaultContext.indexOf(begin);
   const endIndex = vaultContext.indexOf(end, startIndex + begin.length);
   if (startIndex < 0 || endIndex < 0 || vaultContext.includes('[AMIN_VAULT_TEMPLATE_TRUNCATED]')) return null;
-  const text = vaultContext.slice(startIndex + begin.length, endIndex).replace(/^\\r?\\n|\\r?\\n$/g, '');
+  const text = vaultContext.slice(startIndex + begin.length, endIndex).replace(/^\r?\n|\r?\n$/g, '');
   if (!text.trim()) return null;
-  const mode = /\\[AMIN_VAULT_REFERENCE_MODE:closest\\]/.test(vaultContext) ? 'closest' : 'full';
+  const mode = /\[AMIN_VAULT_REFERENCE_MODE:closest\]/.test(vaultContext) ? 'closest' : 'full';
   return { text, mode };
 }
 
