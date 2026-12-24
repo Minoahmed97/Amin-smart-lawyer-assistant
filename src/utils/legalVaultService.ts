@@ -96,13 +96,9 @@ async function sendVaultRequest(method:'GET'|'POST'|'DELETE',body?:any,id?:strin
  const response=await fetch('/api/legal-vault'+(id?'?id='+encodeURIComponent(id):''),{method,headers,...(body?{body:JSON.stringify(body)}:{})});
  const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data?.error||'تعذر مزامنة خزينة النماذج مع Neon.');return data;
 }
-const pendingVaultSaves = new Map<string, Promise<void>>();
 function scheduleVaultSave(model:LawModelItem,userId?:string){
  if(!getSessionToken())return;
- const queueKey=`${userId||getActiveLawyerUserId()}:${model.id}`;
- const previous=pendingVaultSaves.get(queueKey)||Promise.resolve();
- const next=previous.catch(()=>undefined).then(async()=>{await sendVaultRequest('POST',{models:[model]});}).catch(error=>console.warn('Neon legal vault sync deferred:',error));
- pendingVaultSaves.set(queueKey,next);
+ void sendVaultRequest('POST',{models:[model]}).catch(error=>console.warn('Neon legal vault sync deferred:',error));
 }
 export async function syncLegalVaultWithNeon(userId?:string):Promise<void>{
  const local=getAllLawModels(userId);
@@ -590,22 +586,12 @@ function stripLeadingOfficeLetterhead(value: string): string {
   return lines.filter((line, index) => index > 14 || !office.test(line)).join('\n').trim();
 }
 
-export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | string, userId?: string, referenceOptions?: { modelId?: string; model?: LawModelItem; mode?: 'full' | 'closest' }): string {
+export function getLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | string, userId?: string, referenceOptions?: { modelId?: string; mode?: 'full' | 'closest' }): string {
   let criteria: LawVaultSearchCriteria = {};
   if (typeof searchCriteria === 'string') criteria = { courtType: searchCriteria };
   else if (searchCriteria) criteria = searchCriteria;
 
   const models = getAllLawModels(userId).filter((model) => String(model.content || '').trim());
-  // The UI passes the exact model snapshot selected by the lawyer. Keep that
-  // snapshot authoritative if the local vault cache changes between selection
-  // and request construction; never silently substitute another model.
-  const suppliedModel = referenceOptions?.model;
-  if (suppliedModel && (!referenceOptions?.modelId || suppliedModel.id === referenceOptions.modelId) &&
-      String(suppliedModel.content || '').trim()) {
-    const existingIndex = models.findIndex((model) => model.id === suppliedModel.id);
-    if (existingIndex >= 0) models[existingIndex] = suppliedModel;
-    else models.push(suppliedModel);
-  }
   const requestedType = criteria.judicialWorkType || criteria.briefType || '';
   const requestedLegalFamily = legalFamily(`${criteria.courtType || ''} ${requestedType} ${criteria.factsOrSubject || ''}`);
   if (!models.length) {
