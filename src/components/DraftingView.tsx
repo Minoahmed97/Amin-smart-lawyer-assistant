@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { DraftingFormData, LegalCaseResult } from '../types.ts';
+import { DraftingFormData, LegalCaseResult, LawModelItem } from '../types.ts';
 import { FileUploadZone } from './FileUploadZone.tsx';
 import { VoiceDictateButton } from './VoiceDictateButton.tsx';
 import {
@@ -158,7 +158,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
   const [originalVaultFiles, setOriginalVaultFiles] = useState<LegalVaultOriginalFile[]>([]);
   const [vaultModelsCount, setVaultModelsCount] = useState<number>(0);
   const [pendingVaultReference, setPendingVaultReference] = useState<LawVaultReferenceRecommendation | null>(null);
-  const [pendingTemplateApproval, setPendingTemplateApproval] = useState<{ modelId: string; mode: 'full' | 'closest'; additions: Array<{ after: string; text: string; reason?: string }> } | null>(null);
+  const [pendingTemplateApproval, setPendingTemplateApproval] = useState<{ modelId: string; model: LawModelItem; mode: 'full' | 'closest'; additions: Array<{ after: string; text: string; reason?: string }> } | null>(null);
   const [vaultReferenceMode, setVaultReferenceMode] = useState<'full' | 'closest'>('full');
 
   const [wordTemplates, setWordTemplates] = useState<LegalDocTemplate[]>([]);
@@ -597,7 +597,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     });
   };
 
-  const startDraftGeneration = async (referenceModelId: string, referenceMode: 'full' | 'closest', approvedTemplateAdditions: Array<{ after: string; text: string; reason?: string }> = []) => {
+  const startDraftGeneration = async (referenceModelId: string, referenceMode: 'full' | 'closest', modelSnapshot: LawModelItem, approvedTemplateAdditions: Array<{ after: string; text: string; reason?: string }> = []) => {
 
     draftRestoreRef.current += 1;
     resultCaseIdRef.current = formData.caseContext?.caseId || null;
@@ -658,6 +658,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
           : formData.briefType,
         userId,
         vaultReferenceModelId: referenceModelId,
+        vaultReferenceModel: modelSnapshot,
         vaultReferenceMode: referenceMode,
         approvedTemplateAdditions,
       }, (chunk) => {
@@ -674,7 +675,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
         const approvalPayload = JSON.parse(aiText.slice(approvalMarkerIndex + '[[AMIN_TEMPLATE_APPROVAL_REQUIRED]]'.length).trim());
         const additions = Array.isArray(approvalPayload?.proposedAdditions) ? approvalPayload.proposedAdditions : [];
         if (!additions.length) throw new Error('تعذر تحديد موضع الإضافة المقترحة. لم يتم تعديل النموذج.');
-        setPendingTemplateApproval({ modelId: referenceModelId, mode: referenceMode, additions });
+        setPendingTemplateApproval({ modelId: referenceModelId, model: modelSnapshot, mode: referenceMode, additions });
         setGeneratedBrief('');
         setDraftError('');
         setRefineNote('توقفت الصياغة لحين مراجعة الفقرة الجديدة واعتمادها منك.');
@@ -1274,7 +1275,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
                 </div>
               ))}
               <div className="flex flex-wrap gap-2">
-                <button type="button" onClick={() => { const pending = pendingTemplateApproval; if (!pending) return; setPendingTemplateApproval(null); void startDraftGeneration(pending.modelId, pending.mode, pending.additions); }} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-600">أوافق على إضافة الفقرة وواصل</button>
+                <button type="button" onClick={() => { const pending = pendingTemplateApproval; if (!pending) return; setPendingTemplateApproval(null); void startDraftGeneration(pending.modelId, pending.mode, pending.model, pending.additions); }} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-600">أوافق على إضافة الفقرة وواصل</button>
                 <button type="button" onClick={() => { setPendingTemplateApproval(null); setDraftError('تم إيقاف الصياغة؛ لم تتم إضافة الفقرة المقترحة.'); }} className="rounded-lg border border-rose-500/50 bg-rose-950/40 px-3 py-2 text-xs font-bold text-rose-200 hover:bg-rose-900/50">رفض الإضافة وإيقاف الصياغة</button>
               </div>
             </div>
@@ -1304,7 +1305,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
               </div>
               <p className="text-[11px] leading-relaxed text-slate-400">لن تبدأ الصياغة قبل اختيارك. لا تستخدم قوالب عامة؛ النموذج المختار من خزنتك هو المرجع، وتُستبدل بيانات القضية القديمة ببيانات القضية الحالية فقط.</p>
               <div className="flex flex-wrap gap-2">
-                <button type="button" onClick={() => { const id = pendingVaultReference.model.id; setPendingVaultReference(null); void startDraftGeneration(id, vaultReferenceMode); }} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-600">اعتماد الاختيار وبدء الصياغة</button>
+                <button type="button" onClick={() => { const id = pendingVaultReference.model.id; setPendingVaultReference(null); void startDraftGeneration(id, vaultReferenceMode, pendingVaultReference.model); }} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-600">اعتماد الاختيار وبدء الصياغة</button>
                 <button type="button" onClick={() => setPendingVaultReference(null)} className="rounded-lg border border-slate-600 px-3 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800">العودة لاختيار نموذج آخر</button>
               </div>
             </div>
