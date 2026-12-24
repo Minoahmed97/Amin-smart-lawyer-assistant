@@ -4,6 +4,7 @@ import { enforceAiCooldown, consumeOperation } from '../auth.ts';
 import { rateLimit, limitBodyString } from '../security.ts';
 import { prepareLegalStrategy } from './legal-strategy.ts';
 import { prepareLegalIntelligenceReport } from './legal-intelligence.ts';
+import { extractLawyerStyleOnlyContext } from './vault-style-context.ts';
 export default async function handler(req: any, res: any) {
   const deadlineAt = Date.now() + 270_000;
   if (req.method !== 'POST') {
@@ -61,12 +62,10 @@ export default async function handler(req: any, res: any) {
     if (typeof taskInputText !== 'string' || !taskInputText.trim()) {
       return res.status(400).json({ error: isDrafting ? 'يرجى كتابة وقائع العمل القانوني المطلوب صياغته.' : 'يرجى تقديم المستند أو النص المراد فحصه.' });
     }
-    const hasActualLawyerReference = typeof vaultContext === 'string'
-      && vaultContext.includes('[النموذج المرجعي المختار')
-      && vaultContext.includes('[بصمة أسلوب المحامي — مرجع فعلي');
-    const hasLawyerStyleProfile = typeof vaultContext === 'string'
-      && (vaultContext.includes('[بصمة أسلوب المحامي — استخدام أسلوبي فقط]') || vaultContext.includes('[مرجع أسلوبي فقط'));
-    // Deconstruction and drafting use the selected real vault reference when available; source-verification remains authoritative.
+    // Deconstruction uses the same isolated lawyer-style profile as drafting.
+    // The full template is withheld for the final reconciliation stage only.
+    const lawyerStyleContext = extractLawyerStyleOnlyContext(vaultContext);
+    const hasLawyerStyleProfile = Boolean(lawyerStyleContext);
 
     const isDurableWorkerContinuation = String(req?.headers?.['x-amin-internal-job-stage'] || '') === '1'
       && Boolean(String(body?._jobId || '').trim())
@@ -115,7 +114,7 @@ export default async function handler(req: any, res: any) {
         ...(typeof defenses === 'string' && defenses.trim() ? [{ label: 'دفوع المحامي', text: defenses }] : []),
         ...(typeof requests === 'string' && requests.trim() ? [{ label: 'طلبات المحامي', text: requests }] : []),
         ...(typeof customInstructions === 'string' && customInstructions.trim() ? [{ label: 'تعليمات المحامي', text: customInstructions }] : []),
-        ...(isDrafting && typeof vaultContext === 'string' && vaultContext.trim() ? [{ label: 'خزانة المحامي — بصمة أسلوب فقط', text: vaultContext }] : []),
+        ...(isDrafting && lawyerStyleContext ? [{ label: 'خزانة المحامي — بصمة أسلوب فقط', text: lawyerStyleContext }] : []),
       ],
     );
 
@@ -180,21 +179,12 @@ export default async function handler(req: any, res: any) {
     // One centralized source-verification gate for drafting, deconstruction, and reply.
     // It adds no Gemini request and does not alter connection, key rotation, or continuation behavior.
     const sourceVerificationGate = `[بوابة التحقق الواحدة من مصدر الوقائع — إلزامية قبل إخراج النتيجة] هذه البوابة تحكم كل فقرة واقعية في التفنيد والرد والصياغة: 1) المصدر الوحيد لإثبات الوقائع هو النصوص الأصلية الخاصة بالقضية الحالية والمعلومات الصريحة التي أدخلها المحامي في الطلب. التحليل السابق ناتج مساعد للمراجعة وليس دليلاً مستقلاً، وخزانة المحامي مرجع للأسلوب والبنية فقط. 2) قبل إخراج كل جملة تتضمن اسماً أو صفة أو تاريخاً أو مبلغاً أو رقماً أو مكاناً أو تسليماً أو سداداً أو توقيعاً أو مسؤولية أو سبباً أو إجراءً، طابقها مع موضع محدد في مصدر أصلي. إذا لم تجد سنداً مباشراً، احذف التفصيل أو انسبه بوضوح إلى صاحبه أو صنفه «مسألة تحتاج إلى تحقق»؛ لا تستكمله بالاستنتاج. 3) لا تحوّل القرينة إلى واقعة قطعية: وجود إذن توريد لا يثبت وحده التسليم النهائي أو المطابقة أو التركيب أو التشغيل؛ التوقيع لا يثبت التفويض دون سند؛ الشيك لا يثبت صرفه؛ الفاتورة لا تثبت اعتمادها أو سدادها؛ وعدم وجود محضر أو مستند في الملف لا يثبت عدم وقوع الواقعة. 4) لا تنسب التأخير أو عدم الجاهزية أو عدم التنفيذ إلى طرف بعينه، ولا تقرر الإخلال أو الفسخ أو استحقاق التعويض أو الشرط الجزائي أو بقاء المعدات في حيازة طرف، إلا إذا كان النص التعاقدي والمستند المحدد يثبتان عناصر هذا الاستنتاج. وإلا اذكر ما ثبت فقط وما يلزم للتحقق. 5) افصل دائماً بين: (ثابت بنص مصدر)، (ادعاء منسوب لقائله)، (استنتاج تؤيده قرائن محددة مع بيان حدوده)، و(مسألة غير محسومة تحتاج تحققاً). لا ترفع درجة اليقين عما تسمح به الأوراق. 6) حافظ على الوقائع الجوهرية والتسلسل الزمني والأرقام ذات الأثر، لكن لا تحوّل قائمة المؤشرات الآلية إلى وقائع ولا تكرر التفاصيل غير المؤثرة. لا تسقط واقعة جوهرية لمجرد أنها لا تخدم موقف الموكل. 7) أجرِ مراجعة مصدرية نهائية لكل فقرة: هل يمكن تحديد المستند أو النص الذي يسند كل تفصيل واقعي؟ هل تجاوزت دلالة المستند؟ هل أضفت اسماً أو تاريخاً أو مكاناً أو علاقة سببية أو نتيجة قانونية غير ثابتة؟ صحح ذلك قبل الإخراج. لا تعرض سلسلة التفكير الداخلية؛ أخرج النتيجة القانونية المطلوبة فقط.`;
-    const vaultEnforcementInstruction = isDrafting
-      ? (hasActualLawyerReference
-        ? `[تطبيق النموذج المرجعي عند توافره]\nطبّق النموذج المرجعي الفعلي من خزنة الحساب في بنية المستند وأسلوبه فقط، دون نقل أي وقائع أو أسماء أو تواريخ أو أرقام أو دفوع أو طلبات تخص النموذج.`
-        : `[عدم توافر نموذج مرجعي]\nواصل إعداد المستند وفق الأصول المهنية للصياغة القانونية المصرية. لا تدّعِ تطبيق نموذج من الخزانة ولا تتوقف عن الصياغة.`)
-      : hasActualLawyerReference
-        ? `[تطبيق النموذج المرجعي الفعلي في التفنيد والرد]
-النص التالي نموذج فعلي اختير من خزنة المحامي، وليس مجرد وصف آلي لأسلوبه. استخدمه مرجعاً مباشراً لمحاكاة طريقته في الكتابة: بناء الفقرات، تسلسل العرض والحجج، الانتقالات، المصطلحات، الإيقاع، والعناوين حيث تلائم نوع التقرير الحالي. لا تستنسخ وقائع النموذج ولا تنقل أسماء أو تواريخ أو أرقام أو مبالغ أو مستندات أو دفوعاً أو طلبات أو مواد قانونية تخص قضية أخرى. الوقائع والتصنيف والطلبات في النتيجة الحالية يجب أن تستند حصراً إلى مصادر القضية الحالية وتعليمات المحامي. إذا تعارض شكل النموذج مع طبيعة التفنيد الحالي، فحاكِ أسلوب الكتابة دون فرض نوع مستند مختلف.
-${vaultContext}`
-        : hasLawyerStyleProfile
-          ? `[تطبيق أسلوب المحامي المستخلص من الخزنة في التفنيد والرد]
-استخدم السمات الأسلوبية المستخلصة التالية في لغة التقرير وبناء الفقرات وترتيب العناوين والانتقالات، مع إبقاء نوع المستند والتصنيف القضائي محكومين بمستندات القضية الحالية. هذه بيانات أسلوب فقط وليست مصدراً للوقائع أو الأحكام أو الطلبات:
-${vaultContext}
-لا تنقل أي واقعة أو اسم أو تاريخ أو رقم أو دفع أو طلب من أي نموذج. لا تفرض نوع النموذج على الدعوى الحالية.`
-          : `[عدم توافر بصمة أسلوب من الخزنة]
-استخدم أسلوباً قانونياً مهنياً واضحاً، ولا تدّعِ محاكاة نموذج غير متاح.`;
+    const vaultEnforcementInstruction = lawyerStyleContext
+      ? `[تطبيق أسلوب المحامي في التفنيد والرد والصياغة]
+التزم ببصمة المحامي المستخلصة من خزنة الحساب في المفردات والتراكيب وطول الجمل وطريقة بناء الفقرات والانتقالات والنبرة المهنية. هذا مرجع أسلوبي فقط؛ لا تستخرج منه وقائع أو أسماء أو تواريخ أو أرقام أو دفوعاً أو طلبات أو مواد قانونية، ولا تفرض نوع مستند مختلفاً عن المطلوب أو الذي تثبته أوراق القضية.
+${lawyerStyleContext}`
+      : `[عدم توافر بصمة أسلوب من الخزنة]
+استخدم أسلوباً قانونياً مهنياً واضحاً، ولا تدّعِ محاكاة أسلوب محامٍ غير متاح.`;
     const verifiedFinalPrompt = `${finalPrompt}\n\n${sourceVerificationGate}\n\n${vaultEnforcementInstruction}`;
 
     // Durable sequential deconstruction pipeline: one bounded Gemini request per
@@ -335,7 +325,7 @@ ${String(legalStrategy.context || '').slice(0, 8000)}`;
       }
 
       if (pipelineState.stage === 'compose') {
-        const selectedReference = String(vaultContext || '').slice(0, 12000);
+        const selectedReference = lawyerStyleContext;
         const finalSequentialPrompt = `[المرحلة النهائية — إعداد تقرير التفنيد القانوني]
 أعد تقرير التفنيد النهائي الكامل بناءً على التحليل المرحلي أدناه. حافظ على الوقائع الجوهرية، ولا تكرر أو تتعارض مع النتائج. ابدأ بخلاصة الرأي القانوني ثم نوع العمل القضائي المقابل المقترح، ثم التحليل والدفوع والاستراتيجية والنواقص. لا تكتب متن المستند القضائي النهائي في مرحلة التفنيد. أخرج التوصية داخل [[AMIN_STRATEGY]] ثم التقرير داخل [[AMIN_DOCUMENT]]، وأدرج حقول النقل المنظمة المطلوبة حرفياً. لا تعرض التفكير الداخلي.
 [التحليل المرحلي المحفوظ]
