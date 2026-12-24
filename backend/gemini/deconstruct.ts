@@ -65,7 +65,6 @@ export default async function handler(req: any, res: any) {
     // Deconstruction uses the same isolated lawyer-style profile as drafting.
     // The full template is withheld for the final reconciliation stage only.
     const lawyerStyleContext = extractLawyerStyleOnlyContext(vaultContext);
-    const hasLawyerStyleProfile = Boolean(lawyerStyleContext);
 
     const isDurableWorkerContinuation = String(req?.headers?.['x-amin-internal-job-stage'] || '') === '1'
       && Boolean(String(body?._jobId || '').trim())
