@@ -438,11 +438,53 @@ function extractVaultTemplate(vaultContext: string): { text: string; mode: 'full
 
 function parseVaultPatchJson(raw: string): any {
   const cleaned = String(raw || '').replace(/^\uFEFF/, '').trim();
-  const start = cleaned.indexOf('{');
-  const end = cleaned.lastIndexOf('}');
-  if (start < 0 || end <= start) throw new Error('لم يُرجع محرك إحلال النموذج بيانات منظمة صالحة؛ لم يتم إنشاء مستند بديل.');
-  try { return JSON.parse(cleaned.slice(start, end + 1)); }
-  catch { throw new Error('تعذر قراءة تغييرات النموذج المقترحة؛ لم يتم تعديل النص الأصلي.'); }
+  const candidates: string[] = [];
+  const fenced = cleaned.match(/\x60\x60\x60(?:json)?\s*([\s\S]*?)\x60\x60\x60/i);
+  if (fenced?.[1]) candidates.push(fenced[1].trim());
+  candidates.push(cleaned);
+
+  // Gemini may wrap JSON in prose or emit harmless trailing commas.
+  // Extract complete balanced objects; never modify the source model here.
+  for (const source of [...candidates]) {
+    for (let start = source.indexOf('{'); start >= 0; start = source.indexOf('{', start + 1)) {
+      let depth = 0;
+      let inString = false;
+      let escaped = false;
+      for (let index = start; index < source.length; index += 1) {
+        const char = source[index];
+        if (inString) {
+          if (escaped) escaped = false;
+          else if (char === '\\') escaped = true;
+          else if (char === '"') inString = false;
+          continue;
+        }
+        if (char === '"') inString = true;
+        else if (char === '{') depth += 1;
+        else if (char === '}') {
+          depth -= 1;
+          if (depth === 0) {
+            candidates.push(source.slice(start, index + 1));
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  for (const candidate of [...new Set(candidates)]) {
+    const variants = [candidate, candidate.replace(/,\s*([}\]])/g, '$1')];
+    for (const variant of variants) {
+      try {
+        const parsed = JSON.parse(variant);
+        if (parsed && typeof parsed === 'object' &&
+            (Array.isArray(parsed.replacements) || typeof parsed.blockedReason === 'string' ||
+             Array.isArray(parsed.proposedAdditions))) return parsed;
+      } catch {
+        // Try the next balanced/normalized candidate.
+      }
+    }
+  }
+  throw new Error('تعذر قراءة تغييرات النموذج المقترحة بصيغة منظمة سليمة؛ لم يتم تعديل النص الأصلي. أعد المحاولة، وإذا تكرر الخطأ افحص استجابة Gemini.');
 }
 
 async function generateVaultTemplateDraft(args: {
