@@ -496,54 +496,5 @@ function documentFamily(value: string): string {
   return text;
 }
 
-export function getCachedLawyerStyleContext(searchCriteria?: LawVaultSearchCriteria | string, userId?: string): string {
-  let criteria: LawVaultSearchCriteria = {};
-  if (typeof searchCriteria === 'string') criteria = { courtType: searchCriteria };
-  else if (searchCriteria) criteria = searchCriteria;
 
-  const sourceModels = getAllLawModels(userId).filter((model) => String(model.content || '').trim());
-  if (!sourceModels.length) {
-    return `[بصمة أسلوب المحامي — سياق للمهمة الحالية]
-[لا توجد نماذج شخصية محفوظة في خزنة هذا الحساب. لا تدّعِ استخدام أسلوب مرجعي؛ اكتب وفق المعلومات الحالية فقط.]`;
-  }
-
-  const cachedAnalysis = getCachedVaultAnalysis(sourceModels, userId);
-  const analysisById = new Map(cachedAnalysis.models.map((item) => [item.id, item]));
-  const rankingModels = sourceModels.map((model) => ({
-    ...model,
-    content: analysisById.get(model.id)?.searchableText || '',
-  }));
-  const bestRanked = rankVaultModels(rankingModels, criteria)[0];
-  const bestModel = bestRanked
-    ? sourceModels.find((model) => model.id === bestRanked.model.id)
-    : undefined;
-  if (!bestModel) {
-    return `[بصمة أسلوب المحامي — سياق للمهمة الحالية]
-[لا يوجد نموذج يحتوي على نص قابل للاستخدام في خزنة هذا الحساب. اكتب وفق المعلومات الحالية فقط.]`;
-  }
-
-  const requestedType = criteria.judicialWorkType || criteria.briefType || '';
-  const requestedLegalFamily = legalFamily(`${criteria.courtType || ''} ${requestedType} ${criteria.factsOrSubject || ''}`);
-  const metadata = [bestModel.title, bestModel.judicialWorkType, bestModel.category].filter(Boolean).join(' — ');
-  const styleProfile = analysisById.get(bestModel.id)?.styleProfile || 'استخدم صياغة قانونية عربية مصرية متماسكة، مع الحفاظ على تسلسل منطقي واضح.';
-  const typeLine = requestedType ? `نوع المستند المطلوب: ${requestedType}.` : 'يُحدد نوع المستند من طلب المستخدم ووقائعه.';
-  const familyLine = requestedLegalFamily ? `الفرع القانوني الأقرب: ${requestedLegalFamily}.` : 'يراعى الفرع القانوني الثابت من وقائع المهمة.';
-  const courtLine = criteria.courtType ? `المحكمة أو الجهة: ${criteria.courtType}.` : 'تراعى جهة القضاء المحددة في المهمة.';
-
-  return `[بصمة أسلوب المحامي — ملف محلي مستخلص مسبقاً من خزنة هذا الحساب]
-${typeLine}
-${familyLine}
-${courtLine}
-النموذج الأقرب المختار من جميع نماذج الخزانة: ${metadata || 'نموذج شخصي محفوظ'}.
-تم اختيار النموذج وفق نوع العمل والفرع القضائي والمحكمة وموضوع القضية، مع اعتبار الوزن المحفوظ عامل ترجيح ثانوياً فقط.
-
-[ملامح الأسلوب المستخلصة والمحفوظة محلياً]
-- ${styleProfile}
-
-[قواعد تطبيق البصمة]
-- طبّق طريقة المحامي في الترويسة وتسلسل الأقسام وطول الفقرات والجمل والروابط التعبيرية والخاتمة بقدر ملاءمتها لنوع المستند الحالي.
-- النموذج المختار مرجع أسلوبي فقط؛ لا تنقل منه أي وقائع أو أسماء أو تواريخ أو أرقام أو مستندات أو دفوع أو طلبات تخص قضية أخرى.
-- لا تجعل النموذج المرجعي يغيّر نوع المستند الذي طلبه المحامي أو يضيف طلبات لم يحددها.
-- صحة القضية الحالية وطلبات المحامي تتقدم على التشابه الأسلوبي؛ لا تختلق واقعة أو سنداً قانونياً.`;
-}
 
