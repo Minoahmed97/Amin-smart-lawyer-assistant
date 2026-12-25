@@ -104,7 +104,7 @@ export const ClaudeLegalReviewView: React.FC<Props> = ({ userId, caseContext, in
           <span className="rounded-full border border-violet-300/40 bg-violet-900/60 px-3 py-1 text-xs font-bold text-violet-100">مسار مستقل عن Gemini</span>
         </div>
         <div className="mt-4 rounded-xl border border-amber-400/30 bg-amber-950/30 p-3 text-xs leading-6 text-amber-100">
-          ضابط التحقق: لن يُدرج Claude مادة أو حكمًا جديدًا في النسخة المنقحة ما لم يكن نص مصدره الموثوق متاحًا ضمن مواد المراجعة ويمكن مطابقة المرجع به. المرجع الذي لا يمكن إثباته سيُذكر باعتباره غير متحقق منه، ولن يُضاف إلى النسخة.
+          ضابط التحقق: لن يُدرج Claude مادة أو حكمًا جديدًا في النسخة المنقحة ما لم يكن نص المصدر المقدم متاحًا ويمكن مطابقة المرجع به. سيذكر اسم المصدر ومقتطف المطابقة. هذه المطابقة لا تثبت وحدها أصالة المصدر أو سريانه الحالي. المرجع الذي لا يمكن مطابقته سيُذكر باعتباره غير متحقق منه، ولن يُضاف إلى النسخة.
         </div>
       </div>
 
@@ -135,7 +135,7 @@ export const ClaudeLegalReviewView: React.FC<Props> = ({ userId, caseContext, in
         <section className="space-y-3 rounded-2xl border border-white/10 bg-slate-900/80 p-4">
           <h2 className="text-base font-extrabold text-amber-300">المستند والمراجع القانونية</h2>
           <div><label className={labelClass}>نص المستند المراد مراجعته *</label><textarea className={fieldClass + ' min-h-[300px] leading-7'} value={documentText} onChange={(e) => setDocumentText(e.target.value)} placeholder="الصق هنا المستند الكامل، أو اختر نتيجة صياغة محفوظة من ملف القضية ثم انسخها هنا..." /></div>
-          <div><label className={labelClass}>نصوص المواد والأحكام ومصادرها للتحقق (اختياري)</label><textarea className={fieldClass + ' min-h-28 leading-6'} value={legalSources} onChange={(e) => setLegalSources(e.target.value)} placeholder="ألصق نص المادة أو الحكم ومقتطف المصدر الرسمي. إدخال رابط فقط لا يكفي لإثبات التحقق." /></div>
+          <div><label className={labelClass}>نصوص المواد والأحكام ومصادرها للتحقق (اختياري)</label><textarea className={fieldClass + ' min-h-28 leading-6'} value={legalSources} onChange={(e) => setLegalSources(e.target.value)} placeholder="ألصق نص المادة أو الحكم، واسم كل مصدر ومقتطفه. رابط فقط لا يكفي؛ والمطابقة لا تثبت وحدها أصالة المصدر أو سريانه الحالي." /></div>
           <div><label className={labelClass}>تعليمات خاصة للمراجعة</label><textarea className={fieldClass + ' min-h-20'} value={instructions} onChange={(e) => setInstructions(e.target.value)} placeholder="أي ضوابط أو نقاط تريد التركيز عليها..." /></div>
           <button type="button" disabled={busy || !documentText.trim()} onClick={handleReview} className="w-full rounded-xl border border-violet-300/40 bg-violet-700 px-4 py-3 text-sm font-black text-white shadow-lg transition hover:bg-violet-600 disabled:cursor-not-allowed disabled:opacity-50">
             {busy ? 'جارٍ إجراء المراجعة الشاملة عبر Claude...' : 'ابدأ المراجعة القانونية الشاملة'}
