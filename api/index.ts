@@ -53,7 +53,6 @@ const ROUTES: Record<string, Handler> = {
   '/gemini/chat': lazy(() => import('../backend/gemini/chat.ts')),
   '/gemini/ocr': lazy(() => import('../backend/gemini/ocr.ts')),
   '/ocr': lazy(() => import('../backend/ocr.ts')),
-  '/claude/legal-review': lazy(() => import('../backend/claude/legal-review.ts')),
 };
 
 // مسار تشخيص مؤقت: يستورد كل وحدة منفردة ويحدد أول وحدة تفشل دون كشف تفاصيل أو أسرار.
