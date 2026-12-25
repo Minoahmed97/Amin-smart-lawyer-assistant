@@ -541,19 +541,38 @@ function replaceDocxBodyXml(documentXml: string, content: string, _templateId: s
     sidebarValues.forEach(([token, value]) => replaceToken(paragraph, token, value));
   });
 
-  // Text boxes are independent template regions. Preserve their labels and
-  // update only the corresponding value paragraph when the caller supplied it.
+  // Text boxes are independent template regions. Keep the "الموضوع" label
+  // and the following "وكيل ..." / "المحامي" labels fixed; replace only the
+  // value paragraphs between them, regardless of how many lines the old value used.
   const subject = options.sidebarSubject || options.caseTitle || options.workType || '';
-  const session = options.sidebarSession || options.sessionDate || '';
-  const role = options.sidebarRole || options.clientRole || '';
   Array.from(xmlDoc.getElementsByTagNameNS(ns, 'txbxContent')).forEach((box) => {
     const boxParagraphs = Array.from(box.children).filter((node) => (node as Element).localName === 'p') as Element[];
-    const firstText = boxParagraphs[0]
-      ? Array.from(boxParagraphs[0].getElementsByTagNameNS(ns, 't')).map((node) => node.textContent || '').join('').trim()
-      : '';
-    if (normalize(firstText) !== normalize('الموضوع') || boxParagraphs.length < 4) return;
-    [[1, subject], [2, session], [3, role]].forEach(([index, value]) => {
-      if (value) replaceParagraphTextPreservingRuns(boxParagraphs[Number(index)], String(value), true);
+    const textOfBoxParagraph = (paragraph: Element) =>
+      Array.from(paragraph.getElementsByTagNameNS(ns, 't')).map((node) => node.textContent || '').join('').trim();
+    const subjectLabelIndex = boxParagraphs.findIndex((paragraph) =>
+      normalize(textOfBoxParagraph(paragraph)) === normalize('الموضوع')
+    );
+    if (subjectLabelIndex < 0 || !subject) return;
+    let valueEnd = boxParagraphs.findIndex((paragraph, index) =>
+      index > subjectLabelIndex && /^(وكيل|المحام)/.test(normalize(textOfBoxParagraph(paragraph)))
+    );
+    if (valueEnd < 0) valueEnd = boxParagraphs.length;
+    const valueParagraphs = boxParagraphs.slice(subjectLabelIndex + 1, valueEnd)
+      .filter((paragraph) => textOfBoxParagraph(paragraph).length > 0);
+    if (!valueParagraphs.length) return;
+
+    const words = subject.trim().split(/\\s+/).filter(Boolean);
+    const chunks: string[] = [];
+    let wordCursor = 0;
+    for (let index = 0; index < valueParagraphs.length; index += 1) {
+      const remainingSlots = valueParagraphs.length - index;
+      const remainingWords = words.length - wordCursor;
+      const targetWords = Math.ceil(remainingWords / remainingSlots);
+      chunks.push(words.slice(wordCursor, wordCursor + targetWords).join(' '));
+      wordCursor += targetWords;
+    }
+    valueParagraphs.forEach((paragraph, index) => {
+      replaceParagraphTextPreservingRuns(paragraph, chunks[index] || '', true);
     });
   });
 
