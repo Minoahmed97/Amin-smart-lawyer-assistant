@@ -704,6 +704,13 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
                 <CommunityWallView theme={theme} />
               </div>
             </div>
+
+            <div style={{ display: activeTab === 'claude-review' ? 'block' : 'none' }}>
+              <ClaudeLegalReviewView
+                userId={userId}
+                caseContext={draftingData.caseContext}
+              />
+            </div>
           </>
         )}
       </main>
