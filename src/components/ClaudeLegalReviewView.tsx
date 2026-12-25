@@ -23,6 +23,10 @@ export const ClaudeLegalReviewView: React.FC<Props> = ({ userId, caseContext, in
   const [clientName, setClientName] = useState(caseContext?.clientName || '');
   const [clientRole, setClientRole] = useState(caseContext?.clientRole || '');
   const [opponentName, setOpponentName] = useState(caseContext?.opponentName || '');
+  const [clientAddress, setClientAddress] = useState('');
+  const [clientPhone, setClientPhone] = useState('');
+  const [nationalId, setNationalId] = useState('');
+  const [email, setEmail] = useState('');
   const [facts, setFacts] = useState('');
   const [defenses, setDefenses] = useState(caseContext?.defenses || '');
   const [requests, setRequests] = useState(caseContext?.requests || '');
@@ -50,12 +54,15 @@ export const ClaudeLegalReviewView: React.FC<Props> = ({ userId, caseContext, in
     try {
       const result = await runClaudeLegalReview({
         documentText,
-        caseDetails: [documentType && 'نوع المستند: ' + documentType, court && 'المحكمة: ' + court, caseNumber && 'رقم القضية: ' + caseNumber].filter(Boolean).join('\n'),
-        parties: [
-          clientName && 'اسم الموكل: ' + clientName,
-          clientRole && 'صفة الموكل: ' + clientRole,
-          opponentName && 'اسم الخصم: ' + opponentName,
-        ].filter(Boolean).join('\n'),
+        caseDetails: [documentType && 'نوع المستند: ' + documentType, court && 'المحكمة: ' + court].filter(Boolean).join('\n'),
+        caseNumber,
+        clientName,
+        clientRole,
+        opponentName,
+        clientAddress,
+        clientPhone,
+        nationalId,
+        email,
         facts,
         defenses,
         requests,
@@ -101,6 +108,12 @@ export const ClaudeLegalReviewView: React.FC<Props> = ({ userId, caseContext, in
             <div><label className={labelClass}>صفة الموكل</label><input className={fieldClass} value={clientRole} onChange={(e) => setClientRole(e.target.value)} placeholder="مدعٍ / مدعى عليه..." /></div>
           </div>
           <div><label className={labelClass}>اسم الخصم</label><input className={fieldClass} value={opponentName} onChange={(e) => setOpponentName(e.target.value)} placeholder="اسم الخصم" /></div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div><label className={labelClass}>عنوان الموكل (اختياري)</label><input className={fieldClass} value={clientAddress} onChange={(e) => setClientAddress(e.target.value)} placeholder="العنوان" /></div>
+            <div><label className={labelClass}>هاتف الموكل (اختياري)</label><input className={fieldClass} value={clientPhone} onChange={(e) => setClientPhone(e.target.value)} placeholder="رقم الهاتف" /></div>
+            <div><label className={labelClass}>الرقم القومي (اختياري)</label><input className={fieldClass} value={nationalId} onChange={(e) => setNationalId(e.target.value)} placeholder="الرقم القومي" /></div>
+            <div><label className={labelClass}>البريد الإلكتروني (اختياري)</label><input className={fieldClass} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="البريد الإلكتروني" /></div>
+          </div>
           <div><label className={labelClass}>الوقائع الإضافية أو بيانات الملف</label><textarea className={fieldClass + ' min-h-24'} value={facts} onChange={(e) => setFacts(e.target.value)} placeholder="أدخل الوقائع أو البيانات التي تريد أن يراعيها في المراجعة..." /></div>
           <div><label className={labelClass}>الدفوع</label><textarea className={fieldClass + ' min-h-24'} value={defenses} onChange={(e) => setDefenses(e.target.value)} placeholder="الدفوع المقدمة أو المعتمدة..." /></div>
           <div><label className={labelClass}>الطلبات</label><textarea className={fieldClass + ' min-h-20'} value={requests} onChange={(e) => setRequests(e.target.value)} placeholder="طلبات المحامي..." /></div>
