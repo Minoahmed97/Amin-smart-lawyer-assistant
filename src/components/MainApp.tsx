@@ -6,6 +6,7 @@ import { SmartDocumentEditor } from './SmartDocumentEditor.tsx';
 import { DefensesCodexView } from './DefensesCodexView.tsx';
 import { LegalVaultView } from './LegalVaultView.tsx';
 import { CommunityWallView } from './CommunityWallView.tsx';
+import { ClaudeLegalReviewView } from './ClaudeLegalReviewView.tsx';
 import { BroadcastBanner } from './BroadcastBanner.tsx';
 import { AdminApiModal } from './AdminApiModal.tsx';
 import { DraftingFormData, LegalCaseContext, LegalCaseResult, DeconstructionDraftingTransfer } from '../types.ts';
@@ -51,10 +52,10 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
   };
 
   // Tab State Persistence
-  const [activeTab, setActiveTab] = useState<'draft' | 'deconstruct' | 'qualify' | 'editor' | 'defenses' | 'vault' | 'community'>(() => {
+  const [activeTab, setActiveTab] = useState<'draft' | 'deconstruct' | 'qualify' | 'editor' | 'defenses' | 'vault' | 'community' | 'claude-review'>(() => {
     try {
       const savedTab = persistentStorage.getItem('judicial_active_tab', '');
-      if (savedTab && ['draft', 'deconstruct', 'qualify', 'editor', 'defenses', 'vault', 'community'].includes(savedTab)) {
+      if (savedTab && ['draft', 'deconstruct', 'qualify', 'editor', 'defenses', 'vault', 'community', 'claude-review'].includes(savedTab)) {
         return savedTab === 'draft' ? 'deconstruct' : savedTab === 'qualify' ? 'editor' : savedTab as any;
       }
     } catch {}
@@ -168,7 +169,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
     setActiveTab('deconstruct');
   };
 
-  const handleTabChange = (targetTab: 'draft' | 'deconstruct' | 'qualify' | 'editor' | 'defenses' | 'vault' | 'community') => {
+  const handleTabChange = (targetTab: 'draft' | 'deconstruct' | 'qualify' | 'editor' | 'defenses' | 'vault' | 'community' | 'claude-review') => {
     if (targetTab === 'qualify') { setActiveTab('editor'); return; }
     if (targetTab === 'draft') {
       setAiWorkMode('drafting');
@@ -505,6 +506,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
   };
 
   const selectedLegalCase = legalCases.find((row) => row.case_id === activeCaseId) || null;
+  const latestDraftForReview = (draftingData.caseContext?.results || []).filter((item) => item.kind === 'drafting' && item.content?.trim()).sort((a, b) => String(b.updatedAt || b.createdAt).localeCompare(String(a.updatedAt || a.createdAt)))[0]?.content || '';
   const casePreviewMaterial = selectedLegalCase?.case_data?.materials
     ?.slice()
     .reverse()
@@ -674,6 +676,10 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
                     onSwitchTab={handleTabChange}
                 onOpenInEditor={handleOpenDraftInEditor}
               />
+            </div>
+
+            <div style={{ display: activeTab === 'claude-review' ? 'block' : 'none' }}>
+              <ClaudeLegalReviewView userId={userId} caseContext={draftingData.caseContext} initialDraftText={latestDraftForReview} />
             </div>
 
             <div style={{ display: activeTab === 'editor' ? 'block' : 'none' }}>
