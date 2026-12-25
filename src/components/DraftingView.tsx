@@ -52,7 +52,6 @@ interface DraftingViewProps {
   userId: string;
   onSwitchTab?: (tab: 'draft' | 'deconstruct' | 'qualify' | 'editor' | 'defenses' | 'vault' | 'community') => void;
   onOpenInEditor?: (content: string, title?: string) => void;
-  onOpenInClaudeReview?: (content: string) => void;
   onCaseContextChange?: (context: DraftingFormData['caseContext']) => void;
   onSaveCaseResult?: (result: LegalCaseResult) => void;
   caseSelectionRevision?: number;
@@ -64,7 +63,6 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
   userId,
   onSwitchTab,
   onOpenInEditor,
-  onOpenInClaudeReview,
   onCaseContextChange,
   onSaveCaseResult,
   caseSelectionRevision = 0,
@@ -1310,9 +1308,6 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
                   </button>
                   <button type="button" onClick={() => onOpenInEditor?.(generatedDocument, formData.briefType || 'مستند قضائي')} className="px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-600 text-white text-xs font-bold flex items-center gap-1.5 shadow-md transition-colors cursor-pointer" title="فتح المستند الحالي داخل محرر المستندات الذكي">
                     <FileText className="w-3.5 h-3.5" /><span>فتح في المحرر</span>
-                  </button>
-                  <button type="button" onClick={() => onOpenInClaudeReview?.(generatedDocument)} className="px-3 py-1.5 rounded-lg bg-violet-700 hover:bg-violet-600 text-white text-xs font-bold flex items-center gap-1.5 shadow-md transition-colors cursor-pointer" title="إرسال نسخة إلى المراجعة القانونية الشاملة باستخدام Claude">
-                    <Sparkles className="w-3.5 h-3.5" /><span>مراجعة عبر Claude</span>
                   </button>
                   <button
                     onClick={handlePrintPdfDirectly}
