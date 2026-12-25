@@ -1,7 +1,7 @@
 import { getSessionToken } from './authService.ts';
 import { upload } from '@vercel/blob/client';
 import type { LegalCaseContext, SmartDocumentEditorRequest } from '../types.ts';
-import { findSimilarModels } from '../utils/legalVaultService.ts';
+import { findBestDraftingModel } from '../utils/legalVaultService.ts';
 
 // Throttling control to prevent burst requests
 let lastRequestTimestamp = 0;
@@ -851,15 +851,17 @@ export async function draftCounterBrief(params: { courtType?: string; circuit?: 
 
   // Select an actual saved pleading as the drafting foundation. Do not derive
   // or send a generic profile of the lawyer's writing style.
-  const matchingVaultModels = effectiveWorkType
-    ? findSimilarModels({
+  const selectedVaultModel = effectiveWorkType
+    ? findBestDraftingModel({
         courtType: params.courtType,
         briefType: params.briefType,
         judicialWorkType: effectiveWorkType,
         factsOrSubject: params.facts,
       }, params.userId)
-    : [];
-  const selectedVaultModel = matchingVaultModels.find((model) => String(model.content || '').trim());
+    : null;
+  if (!selectedVaultModel) {
+    throw new Error('لم يتم العثور على نموذج محفوظ ومتوافق مع نوع المستند المطلوب في الخزينة. أضف نموذجاً من النوع نفسه ثم أعد الصياغة.');
+  }
   try {
     const { userId: _userId, caseAnalysisContext: _caseAnalysisContext, ...requestParams } = params;
     const requestPayload = {
