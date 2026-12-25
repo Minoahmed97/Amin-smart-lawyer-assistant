@@ -305,15 +305,46 @@ function createTemplatePageBreak(xmlDoc: XMLDocument, ns: string): Element {
   return paragraph;
 }
 const serializedMarkerKinds = () => ['TITLE','RECIPIENT','PARTY','SEPARATOR','CASE_META','GREET','DATE','HEADING','BODY','LIST','REQUEST','CLOSING','SIGNATURE','INTRO'];
-function replaceDocxBodyXml(documentXml: string, content: string, templateId: string, options: LegalWordExportOptions): string {
+function setTemplateParagraphTextInPlace(paragraph: Element, value: string, xmlDoc: XMLDocument, ns: string): void {
+  const isInsideFixedShape = (node: Element): boolean => {
+    let owner: Element | null = node.parentElement;
+    while (owner && owner !== paragraph) {
+      if (['txbxContent', 'drawing', 'pict'].includes(owner.localName)) return true;
+      owner = owner.parentElement;
+    }
+    return false;
+  };
+  const textNodes = Array.from(paragraph.getElementsByTagNameNS(ns, 't')).filter((node) => !isInsideFixedShape(node));
+  if (!textNodes.length) throw new Error('تعذر العثور على نص قابل للاستبدال داخل إحدى فقرات المتن الأصلية.');
+  const lines = value.split('\n');
+  const first = textNodes[0];
+  first.textContent = lines[0] || '';
+  if ((lines[0] || '').startsWith(' ') || (lines[0] || '').endsWith(' ')) {
+    first.setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve');
+  }
+  textNodes.slice(1).forEach((node) => { node.textContent = ''; });
+  if (lines.length <= 1) return;
+  let run = first.parentElement;
+  while (run && run.localName !== 'r' && run !== paragraph) run = run.parentElement;
+  if (!run || run === paragraph) throw new Error('تعذر الحفاظ على تنسيق فقرة Word أثناء استبدال النص.');
+  let insertionPoint: Node | null = first.nextSibling;
+  lines.slice(1).forEach((line) => {
+    const br = xmlDoc.createElementNS(ns, 'w:br');
+    const text = xmlDoc.createElementNS(ns, 'w:t');
+    text.setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve');
+    text.textContent = line;
+    run!.insertBefore(br, insertionPoint);
+    run!.insertBefore(text, insertionPoint);
+  });
+}
+
+function replaceDocxBodyXml(documentXml: string, content: string, _templateId: string, options: LegalWordExportOptions): string {
   const parser = new DOMParser();
   const xmlDoc = parser.parseFromString(documentXml, 'application/xml');
   if (xmlDoc.getElementsByTagName('parsererror').length) throw new Error('ملف وورد القالب يحتوي على XML غير صالح.');
   const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
   const body = xmlDoc.getElementsByTagNameNS(ns, 'body')[0];
   if (!body) throw new Error('لم يتم العثور على متن المستند داخل قالب وورد.');
-  const direct = Array.from(body.children) as Element[];
-  const sectPr = direct.find((element) => element.localName === 'sectPr') || null;
   const getText = (element: Element) => Array.from(element.getElementsByTagNameNS(ns, 't'))
     .filter((textNode) => {
       let owner: Element | null = textNode.parentElement;
@@ -324,50 +355,49 @@ function replaceDocxBodyXml(documentXml: string, content: string, templateId: st
       return true;
     })
     .map((node) => node.textContent || '').join('').trim();
-  const isInsideTextBox = (paragraph: Element): boolean => {
+  const paragraphs = Array.from(body.getElementsByTagNameNS(ns, 'p')).filter((paragraph) => {
     let ancestor = paragraph.parentElement;
     while (ancestor && ancestor !== body) {
-      if (ancestor.localName === 'txbxContent') return true;
+      if (ancestor.localName === 'txbxContent') return false;
       ancestor = ancestor.parentElement;
     }
-    return false;
-  };
-  const paragraphs = Array.from(body.getElementsByTagNameNS(ns, 'p')).filter((paragraph) => !isInsideTextBox(paragraph));
-  const anchor = paragraphs.find((paragraph) => getText(paragraph) === '[[AMIN_BODY_START]]');
-  if (!anchor) return replaceLegacyDocxBodyXml(documentXml, content, xmlDoc, body, direct, sectPr, ns);
-  const parentNode = anchor.parentNode;
-  if (!parentNode) throw new Error('موضع متن القالب غير صالح.');
-  const localParagraphs = Array.from(parentNode.childNodes).filter((node): node is Element =>
-    node.nodeType === Node.ELEMENT_NODE && (node as Element).localName === 'p'
-  );
-  const styleSources: Record<string, Element> = {};
-  localParagraphs.forEach((paragraph) => {
-    const marker = getText(paragraph).match(/^\[\[AMIN_STYLE_([A-Z_]+)\]\]$/);
-    if (marker && !styleSources[marker[1]]) styleSources[marker[1]] = paragraph;
+    return true;
   });
-  let lines = content.replace(/\r\n?/g, '\n').split('\n');
+  const startMarker = paragraphs.find((paragraph) => getText(paragraph) === '[[AMIN_BODY_START]]');
+  const endMarker = paragraphs.find((paragraph) => getText(paragraph) === '[[AMIN_BODY_END]]');
+  if (!startMarker || !endMarker || !startMarker.parentNode || startMarker.parentNode !== endMarker.parentNode) {
+    throw new Error('لم يتم تحديد حدود المتن داخل القالب الأصلي بأمان. لم يتم إنشاء مستند بديل أو تغيير مواضع عناصر القالب.');
+  }
+  const parentNode = startMarker.parentNode;
+  const siblings = Array.from(parentNode.childNodes);
+  const startIndex = siblings.indexOf(startMarker);
+  const endIndex = siblings.indexOf(endMarker);
+  if (startIndex < 0 || endIndex <= startIndex) throw new Error('حدود المتن في قالب Word غير صحيحة.');
+  const markerPattern = /^\[\[AMIN_(?:BODY_START|BODY_END|STYLE_[A-Z_]+)\]\]$/;
+  const originalParagraphs = siblings.slice(startIndex + 1, endIndex).filter((node): node is Element => {
+    if (node.nodeType !== Node.ELEMENT_NODE || (node as Element).localName !== 'p') return false;
+    const paragraph = node as Element;
+    const value = getText(paragraph);
+    if (!value || markerPattern.test(value)) return false;
+    if (paragraph.getElementsByTagNameNS(ns, 'drawing').length ||
+        paragraph.getElementsByTagNameNS(ns, 'pict').length ||
+        paragraph.getElementsByTagNameNS(ns, 'txbxContent').length) return false;
+    return Array.from(paragraph.getElementsByTagNameNS(ns, 't')).length > 0;
+  });
+  const lines = content.replace(/\r\n?/g, '\n').split('\n');
   while (lines.length && !lines[0].trim()) lines.shift();
-  const getStyleSource = (line: string): Element => {
-    const kind = classifyTemplateLine(line);
-    if (kind === 'TITLE') return styleSources.TITLE || (templateId === 'amin_builtin_memo_v1' ? anchor : styleSources.HEADING || anchor);
-    if (kind === 'RECIPIENT') return templateId === 'amin_builtin_petition_v1' ? anchor : styleSources.RECIPIENT || styleSources.PARTY || styleSources.BODY || anchor;
-    if (kind === 'PARTY') return styleSources.PARTY || styleSources.BODY || anchor;
-    if (kind === 'SEPARATOR') return styleSources.SEPARATOR || styleSources.HEADING || anchor;
-    if (kind === 'CASE_META') return styleSources.CASE_META || styleSources.BODY || anchor;
-    if (kind === 'GREET') return styleSources.GREET || styleSources.BODY || anchor;
-    if (kind === 'DATE') return styleSources.DATE || styleSources.BODY || anchor;
-    if (kind === 'HEADING') return styleSources.HEADING || anchor;
-    if (kind === 'LIST') return styleSources.LIST || styleSources.BODY || anchor;
-    if (kind === 'REQUEST') return styleSources.REQUEST || styleSources.LIST || styleSources.BODY || anchor;
-    if (kind === 'CLOSING') return styleSources.CLOSING || styleSources.BODY || anchor;
-    if (kind === 'SIGNATURE') return styleSources.SIGNATURE || styleSources.BODY || anchor;
-    if (kind === 'INTRO') return styleSources.INTRO || styleSources.BODY || anchor;
-    return styleSources.BODY || anchor;
-  };
-  const newParagraphs = lines.map((line) => line === '[[AMIN_PAGE_BREAK]]'
-    ? createTemplatePageBreak(xmlDoc, ns)
-    : createTemplateParagraph(getStyleSource(line), line, xmlDoc, ns));
-  newParagraphs.forEach((paragraph) => parentNode.insertBefore(paragraph, anchor));
+  if (!lines.some((line) => line.trim())) throw new Error('المحتوى الجديد فارغ.');
+  if (!originalParagraphs.length) throw new Error('لم يتم العثور على فقرات متن أصلية قابلة للإحلال. أوقفنا التصدير حفاظًا على القالب.');
+  // Reuse the template's own paragraph slots in their existing order. When the
+  // generated text contains more lines than the template, the overflow stays
+  // inside the last existing paragraph as Word line breaks; no new paragraphs
+  // are created and no original paragraph, table, drawing, or anchor is moved.
+  const slots: string[][] = originalParagraphs.map(() => []);
+  lines.forEach((line, index) => slots[Math.min(index, slots.length - 1)].push(line));
+  originalParagraphs.forEach((paragraph, index) => {
+    setTemplateParagraphTextInPlace(paragraph, slots[index].join('\n'), xmlDoc, ns);
+  });
+
   const sidebarValues: Record<string, string> = {
     '[[AMIN_SIDEBAR_SUBJECT]]': [options.sidebarSubject || options.caseTitle || options.workType || 'إجراء قضائي', options.caseNumber ? 'رقم ' + options.caseNumber : ''].filter(Boolean).join(' — ').slice(0, 90),
     '[[AMIN_SIDEBAR_SESSION]]': options.sidebarSession ? (/جلسة/.test(options.sidebarSession) ? options.sidebarSession : 'جلسة ' + options.sidebarSession) : options.sessionDate ? 'جلسة ' + options.sessionDate : '',
@@ -375,64 +405,6 @@ function replaceDocxBodyXml(documentXml: string, content: string, templateId: st
   };
   const allParagraphs = Array.from(xmlDoc.getElementsByTagNameNS(ns, 'p'));
   Object.entries(sidebarValues).forEach(([token, value]) => allParagraphs.forEach((paragraph) => replaceTokenInParagraph(paragraph, token, value, ns)));
-  const endAnchor = paragraphs.find((paragraph) => getText(paragraph) === '[[AMIN_BODY_END]]' && paragraph.parentNode === parentNode);
-  if (!endAnchor) throw new Error('القالب لا يحتوي على علامة نهاية موثوقة للمتن؛ أوقفنا التصدير حتى لا يبقى النص القديم بعد النص الجديد.');
-  const startMarker = localParagraphs.find((paragraph) => getText(paragraph) === '[[AMIN_BODY_START]]');
-  if (!startMarker) throw new Error('علامة بداية متن القالب غير موجودة.');
-  // Resolve the complete range BEFORE removing either marker. The start marker
-  // is the same node as "anchor"; removing it first makes indexOf(anchor) return -1.
-  const siblings = Array.from(parentNode.childNodes);
-  const startIndex = siblings.indexOf(startMarker);
-  const endIndex = siblings.indexOf(endAnchor);
-  if (startIndex < 0 || endIndex <= startIndex) throw new Error('موضع نهاية المتن غير صالح في القالب.');
-  const bodyRange = siblings.slice(startIndex, endIndex + 1);
-  const clearOrdinaryTextBesideFloatingLayout = (element: Element) => {
-    Array.from(element.getElementsByTagNameNS(ns, 't')).forEach((textNode) => {
-      let owner: Element | null = textNode.parentElement;
-      let insideFloatingShape = false;
-      while (owner && owner !== element) {
-        if (['drawing', 'pict', 'txbxContent'].includes(owner.localName)) {
-          insideFloatingShape = true;
-          break;
-        }
-        owner = owner.parentElement;
-      }
-      if (!insideFloatingShape) textNode.textContent = '';
-    });
-  };
-  // Remove every old body node in the verified range. If a paragraph also
-  // carries a floating Word shape, retain that shape and its textbox content,
-  // but clear the paragraph's ordinary sample text. This prevents the original
-  // pleading from reappearing after the replacement while preserving the
-  // template's sidebar, office panel and page furniture.
-  bodyRange.forEach((node) => {
-    if (node.parentNode !== parentNode) return;
-    if (node === startMarker || node === endAnchor) {
-      parentNode.removeChild(node);
-      return;
-    }
-    if (node.nodeType === Node.ELEMENT_NODE) {
-      const element = node as Element;
-      const hasFloatingLayout = element.getElementsByTagNameNS(ns, 'drawing').length > 0 ||
-        element.getElementsByTagNameNS(ns, 'pict').length > 0 ||
-        element.getElementsByTagNameNS(ns, 'txbxContent').length > 0;
-      if (hasFloatingLayout) {
-        clearOrdinaryTextBesideFloatingLayout(element);
-        return;
-      }
-    }
-    parentNode.removeChild(node);
-  });
-  // Clean up any style donors that were placed outside the body range.
-  localParagraphs.filter((paragraph) => /^\[\[AMIN_STYLE_[A-Z_]+\]\]$/.test(getText(paragraph))).forEach((paragraph) => {
-    if (paragraph.parentNode === parentNode) paragraph.remove();
-  });
-  // Remove leftover template tokens even when Word split a marker across several runs.
-  const markerParagraphs = Array.from(xmlDoc.getElementsByTagNameNS(ns, 'p'));
-  const markerTokens = ['[[AMIN_BODY_START]]', '[[AMIN_BODY_END]]', ...serializedMarkerKinds().map((kind) => '[[AMIN_STYLE_' + kind + ']]'), '[[AMIN_SIDEBAR_SUBJECT]]', '[[AMIN_SIDEBAR_SESSION]]', '[[AMIN_SIDEBAR_ROLE]]'];
-  markerParagraphs.forEach((paragraph) => markerTokens.forEach((token) => replaceTokenInParagraph(paragraph, token, '', ns)));
-  // Replace the sample values inside the original floating sidebar text box.
-  // Keep its border, position, dimensions, paragraph styles and office furniture.
   const floatingSidebarValues = [
     options.sidebarSubject || options.caseTitle || options.workType || 'إجراء قضائي',
     options.sidebarSession || options.sessionDate || 'ــــــــــــــــ',
@@ -446,9 +418,14 @@ function replaceDocxBodyXml(documentXml: string, content: string, templateId: st
     if (normalizeTemplateText(firstText) !== normalizeTemplateText('الموضوع') || boxParagraphs.length < 4) return;
     floatingSidebarValues.forEach((value, index) => setTemplateTextboxParagraph(boxParagraphs[index + 1], value, xmlDoc, ns));
   });
+
+  // Remove only our invisible workflow markers. Every original Word paragraph,
+  // run, table, floating shape, section property, relationship and anchor remains.
+  [startMarker, endMarker].forEach((marker) => marker.parentNode?.removeChild(marker));
+  Array.from(parentNode.children).filter((node) => markerPattern.test(getText(node))).forEach((marker) => marker.parentNode?.removeChild(marker));
   const serialized = new XMLSerializer().serializeToString(xmlDoc);
   if (!serialized || !serialized.includes('document')) throw new Error('تعذر إعادة إنشاء محتوى مستند وورد.');
-  if (/\[\[AMIN_(BODY_START|BODY_END|STYLE_|SIDEBAR_)/.test(serialized)) throw new Error('تعذر استبدال جميع علامات بناء قالب وورد.');
+  if (/\[\[AMIN_(?:BODY_START|BODY_END|STYLE_|SIDEBAR_)/.test(serialized)) throw new Error('تعذر إزالة علامات المعالجة من قالب Word.');
   return serialized;
 }
 
@@ -561,7 +538,7 @@ async function prepareDocxTemplateBlob(templateBlob: Blob): Promise<Blob> {
   if (xmlDoc.getElementsByTagName('parsererror').length) throw new Error('تعذر قراءة بنية قالب Word الأصلي.');
   const body = xmlDoc.getElementsByTagNameNS(ns, 'body')[0];
   if (!body) throw new Error('لم يتم العثور على متن داخل قالب Word.');
-  moveFirstPageSidebarBesideBody(xmlDoc, ns);
+  // Preserve every floating object at its exact original anchor; do not reposition the sidebar.
   const getText = (element: Element) => Array.from(element.getElementsByTagNameNS(ns, 't')).map((node) => node.textContent || '').join('').trim();
   // Paragraphs inside floating text boxes are fixed template furniture, not body text.
   const isInsideTextBox = (paragraph: Element): boolean => {
@@ -813,10 +790,7 @@ async function makeTemplateDocxBlob(content: string, templateBlob: Blob, templat
   // Template mode intentionally preserves the DOCX's own section/page margins.
   const updatedXml = replaceDocxBodyXml(new XMLSerializer().serializeToString(xmlDoc), content, templateId, options);
   zip.file('word/document.xml', updatedXml);
-  // Repeat only the floating sidebar in the page header. Its page-relative
-  // anchor and square wrapping keep it beside the body on every page without
-  // moving the office letterhead or letting the drawing follow the final paragraph.
-  await promoteTemplateSidebarToRepeatingHeader(zip);
+  // Keep the original sidebar drawing in its original paragraph and anchor.
   return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
 }
 function xmlEscape(value: string): string {
