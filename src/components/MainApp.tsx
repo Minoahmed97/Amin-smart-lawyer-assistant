@@ -96,9 +96,14 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
   // Shared form data for cross-tab workflows
   const [draftingData, setDraftingData] = useState<Partial<DraftingFormData>>({});
   const [editorInitialDocument, setEditorInitialDocument] = useState<{ content: string; title: string; revision: number }>({ content: '', title: '', revision: 0 });
+  const [claudeReviewInitialText, setClaudeReviewInitialText] = useState('');
   const handleOpenDraftInEditor = (content: string, title = 'مستند قضائي') => {
     setEditorInitialDocument({ content, title, revision: Date.now() });
     setActiveTab('editor');
+  };
+  const handleOpenDraftInClaudeReview = (content: string) => {
+    setClaudeReviewInitialText(content);
+    setActiveTab('claude-review');
   };
 
   const [legalCases, setLegalCases] = useState<LegalCaseRecord[]>([]);
@@ -675,11 +680,12 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
                 caseSelectionRevision={caseSelectionRevision}
                     onSwitchTab={handleTabChange}
                 onOpenInEditor={handleOpenDraftInEditor}
+                onOpenInClaudeReview={handleOpenDraftInClaudeReview}
               />
             </div>
 
             <div style={{ display: activeTab === 'claude-review' ? 'block' : 'none' }}>
-              <ClaudeLegalReviewView userId={userId} caseContext={draftingData.caseContext} initialDraftText={latestDraftForReview} />
+              <ClaudeLegalReviewView userId={userId} caseContext={draftingData.caseContext} initialDraftText={claudeReviewInitialText || latestDraftForReview} />
             </div>
 
             <div style={{ display: activeTab === 'editor' ? 'block' : 'none' }}>
