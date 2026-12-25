@@ -23,8 +23,8 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 interface HeaderProps {
-  activeTab: 'draft' | 'deconstruct' | 'qualify' | 'editor' | 'defenses' | 'vault' | 'community' | 'claude-review';
-  setActiveTab: (tab: 'draft' | 'deconstruct' | 'qualify' | 'editor' | 'defenses' | 'vault' | 'community' | 'claude-review') => void;
+  activeTab: 'draft' | 'deconstruct' | 'qualify' | 'editor' | 'defenses' | 'vault' | 'community';
+  setActiveTab: (tab: 'draft' | 'deconstruct' | 'qualify' | 'editor' | 'defenses' | 'vault' | 'community') => void;
   onOpenAdmin?: () => void;
   userName?: string;
   vaultModelsCount?: number;
@@ -224,9 +224,6 @@ export const Header: React.FC<HeaderProps> = ({
                     <>
                       <button onClick={() => { setActiveTab('deconstruct'); closeMenu(); }} className="header-menu-item" role="menuitem">
                         <Crosshair className="w-4 h-4 text-amber-300" /><span>التفنيد والرد على المستندات</span>
-                      </button>
-                      <button onClick={() => { setActiveTab('claude-review'); closeMenu(); }} className="header-menu-item" role="menuitem">
-                        <Sparkles className="w-4 h-4 text-violet-300" /><span>المراجعة القانونية الشاملة — Claude</span>
                       </button>
                       <button onClick={() => { setActiveTab('vault'); closeMenu(); }} className="header-menu-item" role="menuitem">
                         <FolderArchive className="w-4 h-4 text-amber-300" /><span>خزينة النماذج</span>
