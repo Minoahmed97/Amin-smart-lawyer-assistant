@@ -70,22 +70,22 @@ function sanitizeStoragePart(value: string): string {
 }
 
 type PrivacyEntry = { token: string; original: string };
-type PrivacyResult = { payload: Record<string, any>; entries: PrivacyEntry[]; status: 'masked' | 'none' | 'unavailable' };
+type PrivacyResult = { payload: Record<string, any>; entries: PrivacyEntry[]; status: 'masked' | 'none' | 'unavailable'; counts: Record<string, number> };
 
 function privacyMapStorageKey(userId: string | undefined, jobId: string): string {
   return `amin_privacy_map_${sanitizeStoragePart(userId || 'default')}_${sanitizeStoragePart(jobId)}`;
 }
 
-function publishPrivacyStatus(jobId: string, status: PrivacyResult['status']): void {
+function publishPrivacyStatus(jobId: string, status: PrivacyResult['status'], counts: Record<string, number> = {}): void {
   const messages = {
-    masked: 'تم إخفاء البيانات الشخصية التي أمكن التعرف عليها قبل الإرسال. قد تبقى بيانات أخرى لم يتمكن النظام من اكتشافها.',
-    none: 'لم يتم التعرف على بيانات شخصية قابلة للإخفاء في المدخلات؛ قد تبقى بيانات غير مكتشفة.',
-    unavailable: 'تعذر حفظ خريطة الإخفاء محلياً؛ ستستمر المهمة بالبيانات الأصلية دون تعطيل.',
+    masked: 'تم حجب البيانات المحددة أدناه محلياً قبل إرسال الطلب إلى Gemini. قد تبقى بيانات شخصية داخل النص الحر لم يتمكن النظام من اكتشافها.',
+    none: 'لم يتم اكتشاف بيانات قابلة للحجب في هذه المهمة. لا تعتبر ذلك ضماناً لخلو النص من البيانات الشخصية.',
+    unavailable: 'تعذر حفظ خريطة الحجب محلياً؛ لم يتم حجب البيانات وستستمر المهمة بالمسار الحالي.',
   };
   try {
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('amin-privacy-status', {
-        detail: { jobId, status, message: messages[status] },
+        detail: { jobId, status, message: messages[status], counts, total: Object.values(counts).reduce((sum, count) => sum + count, 0), phase: 'before-send' },
       }));
     }
   } catch {}
@@ -115,7 +115,7 @@ function maskLegalJobPayload(payload: Record<string, any>, userId: string | unde
       }
     }
   } catch {
-    return { payload, entries: [], status: 'unavailable' };
+    return { payload, entries: [], status: 'unavailable', counts: {} };
   }
 
   const candidates: Array<{ original: string; category: string }> = [];
@@ -202,10 +202,16 @@ function maskLegalJobPayload(payload: Record<string, any>, userId: string | unde
     }
     return value;
   };
+  const counts = entries.reduce<Record<string, number>>((result, entry) => {
+    const category = entry.token.match(/^\[([A-Z_]+)_\d+\]$/)?.[1] || 'OTHER';
+    result[category] = (result[category] || 0) + 1;
+    return result;
+  }, {});
   return {
     payload: transform(payload),
     entries,
     status: entries.length ? 'masked' : 'none',
+    counts,
   };
 }
 
@@ -496,9 +502,9 @@ async function requestSavedJob<T extends Record<string, any>>(
   const privacyEnabled = ['counter-brief', 'deconstruct', 'reply'].includes(type);
   const privacyResult = privacyEnabled
     ? maskLegalJobPayload(jobPayload, userId, jobId)
-    : { payload: jobPayload, entries: [] as PrivacyEntry[], status: 'none' as const };
+    : { payload: jobPayload, entries: [] as PrivacyEntry[], status: 'none' as const, counts: {} as Record<string, number> };
   jobPayload = privacyResult.payload as T;
-  if (privacyEnabled) publishPrivacyStatus(jobId, privacyResult.status);
+  if (privacyEnabled) publishPrivacyStatus(jobId, privacyResult.status, privacyResult.counts);
   const privacyEntries = privacyResult.entries;
   if (Object.values(jobPayload).some((value) => value !== undefined && value !== null && String(value).length > 0)) {
     saveTaskPayload(type, userId, jobPayload, recoveryScopeKey);
