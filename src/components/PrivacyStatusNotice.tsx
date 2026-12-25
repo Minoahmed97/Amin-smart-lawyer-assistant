@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 
-type PrivacyNotice = { jobId: string; status: 'masked' | 'none' | 'unavailable'; message: string; counts?: Record<string, number>; total?: number; phase?: 'before-send' };
+type PrivacyNotice = { jobId: string; provider?: 'Gemini' | 'Claude'; status: 'masked' | 'none' | 'unavailable'; message: string; counts?: Record<string, number>; total?: number; phase?: 'before-send'; chars?: number; bytes?: number };
 
 export const PrivacyStatusNotice: React.FC = () => {
   const [notice, setNotice] = useState<PrivacyNotice | null>(null);
@@ -27,11 +27,12 @@ export const PrivacyStatusNotice: React.FC = () => {
     >
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1 space-y-1">
-          <div className="text-xs font-extrabold tracking-wide">فحص الخصوصية قبل الإرسال إلى Gemini</div>
+          <div className="text-xs font-extrabold tracking-wide">فحص الخصوصية قبل الإرسال إلى {notice.provider || 'Gemini'}</div>
           <div className="text-sm leading-7">{notice.message}</div>
           {notice.status === 'masked' && <div className="text-xs font-bold">عدد العناصر المحجوبة: {notice.total || 0}</div>}
+          {notice.provider === 'Claude' && <div className="text-xs font-bold">حجم البيانات بعد الحجب: {(notice.chars || 0).toLocaleString('en-US')} حرفًا — {((notice.bytes || 0) / 1024).toFixed(2)} KB</div>}
           {notice.counts && Object.keys(notice.counts).length > 0 && <div className="flex flex-wrap gap-2 text-xs">{Object.entries(notice.counts).map(([key, count]) => <span key={key} className="rounded-md bg-black/20 px-2 py-1">{labels[key] || key}: {count}</span>)}</div>}
-          <div className="text-xs opacity-90">سيستمر التنفيذ أو الصياغة دون تعطيل. ظهور الأسماء في النتيجة النهائية طبيعي بعد استعادتها محلياً، ولا يثبت وحده ما أُرسل.</div>
+          <div className="text-xs opacity-90">سيستمر التنفيذ أو المراجعة دون تعطيل. تُستعاد البيانات الأصلية محليًا بعد وصول النتيجة. خريطة الاستعادة محفوظة في تخزين المتصفح المحلي وليست مشفرة؛ وقد تبقى بيانات داخل النص الحر لم يتم اكتشافها.</div>
         </div>
         <button type="button" onClick={() => setNotice(null)} className="shrink-0 rounded-md px-2 py-1 text-xs font-bold hover:bg-white/10" aria-label="إغلاق التنبيه">إغلاق</button>
       </div>
