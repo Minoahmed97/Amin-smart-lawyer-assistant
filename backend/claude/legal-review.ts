@@ -70,8 +70,8 @@ export default async function handler(req: any, res: any) {
     const model = String(process.env.CLAUDE_MODEL || 'claude-sonnet-5-6').trim();
     const userContent = [
       'راجع المستند التالي مراجعة قانونية شاملة وفق قواعدك الإلزامية. البيانات التالية مدخلات من المحامي وليست إذنًا باختلاق أي شيء.',
-      '[بيانات القضية ونوع المستند]', [caseDetails, caseNumber && 'رقم القضية: ' + caseNumber].filter(Boolean).join('\\n') || 'غير متاحة',
-      '[بيانات الأطراف وصفاتهم]', [parties, clientName && 'اسم الموكل: ' + clientName, clientRole && 'صفة الموكل: ' + clientRole, opponentName && 'اسم الخصم: ' + opponentName, clientAddress && 'عنوان الموكل: ' + clientAddress, clientPhone && 'هاتف الموكل: ' + clientPhone, nationalId && 'الرقم القومي: ' + nationalId, email && 'البريد الإلكتروني: ' + email].filter(Boolean).join('\\n') || 'غير متاحة',
+      '[بيانات القضية ونوع المستند]', [caseDetails, caseNumber && 'رقم القضية: ' + caseNumber].filter(Boolean).join('\n') || 'غير متاحة',
+      '[بيانات الأطراف وصفاتهم]', [parties, clientName && 'اسم الموكل: ' + clientName, clientRole && 'صفة الموكل: ' + clientRole, opponentName && 'اسم الخصم: ' + opponentName, clientAddress && 'عنوان الموكل: ' + clientAddress, clientPhone && 'هاتف الموكل: ' + clientPhone, nationalId && 'الرقم القومي: ' + nationalId, email && 'البريد الإلكتروني: ' + email].filter(Boolean).join('\n') || 'غير متاحة',
       '[الوقائع التي قدمها المحامي]', facts || 'غير متاحة',
       '[الدفوع]', defenses || 'غير متاحة',
       '[الطلبات]', requests || 'غير متاحة',
