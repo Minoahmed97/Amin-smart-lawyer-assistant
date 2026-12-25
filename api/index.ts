@@ -92,7 +92,7 @@ function normalizeRoute(value: unknown): string {
   if (!route.startsWith('/')) route = `/${route}`;
   if (route.startsWith('/api/')) route = route.slice(4);
   else if (route === '/api') route = '/';
-  return route.replace(/\\/+$/, '') || '/';
+  return route.replace(/\/+$/, '') || '/';
 }
 
 function getRoute(req: any): string {
