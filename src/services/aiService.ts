@@ -1,6 +1,7 @@
 import { getSessionToken } from './authService.ts';
 import { upload } from '@vercel/blob/client';
 import type { LegalCaseContext, SmartDocumentEditorRequest } from '../types.ts';
+import { findSimilarModels } from '../utils/legalVaultService.ts';
 
 // Throttling control to prevent burst requests
 let lastRequestTimestamp = 0;
@@ -848,12 +849,17 @@ export async function draftCounterBrief(params: { courtType?: string; circuit?: 
           ? params.briefType.trim()
           : String(params.caseContext?.selectedDocumentType || '').trim();
 
-  const lawyerVaultContext = getLawyerStyleContext({
-    courtType: params.courtType,
-    briefType: params.briefType,
-    judicialWorkType: effectiveWorkType,
-    factsOrSubject: params.facts,
-  }, params.userId);
+  // Select an actual saved pleading as the drafting foundation. Do not derive
+  // or send a generic profile of the lawyer's writing style.
+  const matchingVaultModels = effectiveWorkType
+    ? findSimilarModels({
+        courtType: params.courtType,
+        briefType: params.briefType,
+        judicialWorkType: effectiveWorkType,
+        factsOrSubject: params.facts,
+      }, params.userId)
+    : [];
+  const selectedVaultModel = matchingVaultModels.find((model) => String(model.content || '').trim());
   try {
     const { userId: _userId, caseAnalysisContext: _caseAnalysisContext, ...requestParams } = params;
     const requestPayload = {
@@ -862,7 +868,10 @@ export async function draftCounterBrief(params: { courtType?: string; circuit?: 
       caseContext: params.caseContext ? JSON.stringify(params.caseContext) : '',
       effectiveWorkType,
       taskMode: 'drafting',
-      vaultContext: lawyerVaultContext,
+      vaultModelId: selectedVaultModel?.id || '',
+      vaultModelTitle: selectedVaultModel?.title || '',
+      vaultModelType: selectedVaultModel?.judicialWorkType || selectedVaultModel?.category || '',
+      vaultModelContent: selectedVaultModel?.content || '',
       caseAnalysisContext: '',
     };
     const existingPayloadLength = Object.entries(requestPayload).reduce(
@@ -888,13 +897,10 @@ export async function refineDraftText(
   caseContext?: string,
 ): Promise<string> {
   await throttleRequests();
-  const lawyerVaultContext = getLawyerStyleContext({ factsOrSubject: draftText }, userId);
-
   try {
     const requestPayload = {
       draftText,
       enhancementType,
-      vaultContext: lawyerVaultContext,
       caseContext: '',
     };
     const existingPayloadLength = Object.entries(requestPayload).reduce(
