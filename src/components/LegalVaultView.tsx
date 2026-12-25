@@ -194,6 +194,21 @@ export const LegalVaultView: React.FC<LegalVaultViewProps> = ({
     setCopiedId(id);
     setTimeout(() => setCopiedId(null), 2000);
   };
+  const downloadWordTemplateOriginal = (template: LegalDocTemplate) => {
+    if (!template.blob || template.blob.size === 0) {
+      alert('النسخة الأصلية غير متاحة محلياً. أعد رفع ملف Word الأصلي إلى الخزينة.');
+      return;
+    }
+    const url = URL.createObjectURL(template.blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = template.fileName || (template.title + '.docx');
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  };
+
 
   const exportModelDoc = (model: LawModelItem) => {
     const header = `<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'><head><meta charset='utf-8'><title>${model.title}</title><style>body{font-family:'Traditional Arabic',Arial;font-size:16pt;direction:rtl;text-align:justify;line-height:1.8;color:#000000;}</style></head><body>`;
@@ -305,11 +320,14 @@ export const LegalVaultView: React.FC<LegalVaultViewProps> = ({
                     <div className="text-xs font-bold text-slate-100 truncate">{template.title}</div>
                     <div className="text-[10px] text-slate-400">{template.courtType} · {template.workType}</div>
                   </div>
-                  <button type="button" onClick={() => {
-                    if (confirm('هل تريد حذف ملف القالب الأصلي؟ سيظل النص المستخرج محفوظًا في الخزينة.')) {
-                      void deleteLegalDocTemplate(template.id, userId).then(refreshWordTemplates).catch(() => alert('تعذر حذف القالب.'));
-                    }
-                  }} className="shrink-0 rounded-lg border border-rose-800 px-2 py-1 text-[10px] font-bold text-rose-300 hover:bg-rose-950">حذف القالب</button>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button type="button" onClick={() => downloadWordTemplateOriginal(template)} className="rounded-lg border border-emerald-800 px-2 py-1 text-[10px] font-bold text-emerald-300 hover:bg-emerald-950">تحميل الأصل</button>
+                    <button type="button" onClick={() => {
+                      if (confirm('هل تريد حذف ملف القالب الأصلي؟ سيظل النص المستخرج محفوظًا في الخزينة.')) {
+                        void deleteLegalDocTemplate(template.id, userId).then(refreshWordTemplates).catch(() => alert('تعذر حذف القالب.'));
+                      }
+                    }} className="rounded-lg border border-rose-800 px-2 py-1 text-[10px] font-bold text-rose-300 hover:bg-rose-950">حذف القالب</button>
+                  </div>
                 </div>
               ))}
             </div>
