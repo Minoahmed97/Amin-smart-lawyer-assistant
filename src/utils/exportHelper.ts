@@ -448,9 +448,9 @@ function replaceDocxBodyXml(documentXml: string, content: string, _templateId: s
     return true;
   };
 
-  // Align in document order. A paragraph is changed only when its wording has
-  // a clear lexical counterpart in the new text; unmatched content is never
-  // inserted into an arbitrary paragraph or used to erase fixed template text.
+  // Align in document order. Confident matches update the original paragraph
+  // in place; unmatched new paragraphs are inserted later with an original
+  // paragraph style, rather than being silently discarded.
   let cursor = 0;
   let matched = 0;
   const unmatched: Array<{ line: string; lineIndex: number }> = [];
@@ -480,7 +480,7 @@ function replaceDocxBodyXml(documentXml: string, content: string, _templateId: s
       unmatched.push({ line, lineIndex });
     }
   }
-  if (!matched && !unmatched.length) throw new Error('المحتوى الجديد فارغ أو تعذر تحليله.');
+  if (!matched) throw new Error('لم نعثر على موضع أصلي واحد على الأقل يمكن مطابقته بأمان؛ أوقفنا التصدير حتى لا يتحول القالب إلى مستند جديد ملصق داخله.');
 
   // Remove unused sample paragraphs from the replaceable body range so facts
   // from the previous case cannot remain in the exported document.
