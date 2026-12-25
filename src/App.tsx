@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 import { MainApp } from './components/MainApp.tsx';
+import { PrivacyStatusNotice } from './components/PrivacyStatusNotice.tsx';
 import { AuthGate } from './components/AuthGate.tsx';
 import { clearSession, PlatformUser } from './services/authService.ts';
 
@@ -19,5 +20,8 @@ export default function App() {
     return <AuthGate onAuthenticated={handleAuthenticated} />;
   }
 
-  return <MainApp user={currentUser} onLogout={handleLogout} />;
+  return <>
+    <PrivacyStatusNotice />
+    <MainApp user={currentUser} onLogout={handleLogout} />
+  </>;
 }
