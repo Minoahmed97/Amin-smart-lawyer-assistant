@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { DraftingFormData, LegalCaseResult } from '../types.ts';
+import { DraftingFormData, LegalCaseResult, LawModelItem } from '../types.ts';
 import { FileUploadZone } from './FileUploadZone.tsx';
 import { VoiceDictateButton } from './VoiceDictateButton.tsx';
 import {
@@ -10,7 +10,7 @@ import {
   getSavedDraftJobReference,
   clearSavedDraftJobReference,
 } from '../services/aiService.ts';
-import { getAllLawModels } from '../utils/legalVaultService.ts';
+import { findSimilarModels, getAllLawModels } from '../utils/legalVaultService.ts';
 import {
   FileText,
   Sparkles,
@@ -135,6 +135,11 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
   const [fontFamily, setFontFamily] = useState<'traditional' | 'amiri'>('traditional');
   const [isLiveEditing, setIsLiveEditing] = useState<boolean>(false);
   const [vaultModelsCount, setVaultModelsCount] = useState<number>(0);
+  const [vaultModelChoices, setVaultModelChoices] = useState<LawModelItem[]>([]);
+  const [recommendedVaultModelId, setRecommendedVaultModelId] = useState('');
+  const [selectedVaultModelId, setSelectedVaultModelId] = useState('');
+  const [vaultUseMode, setVaultUseMode] = useState<'exact' | 'structure' | 'style'>('structure');
+  const [showVaultModelDialog, setShowVaultModelDialog] = useState(false);
   const [wordTemplates, setWordTemplates] = useState<LegalDocTemplate[]>([]);
   const [templateMode, setTemplateMode] = useState<'auto' | 'manual'>('auto');
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
@@ -496,10 +501,46 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
   }, [userId, draftCaseFingerprint, caseSelectionRevision]);
 
 
-  const generateDraft = async () => {
+  const generateDraft = async (confirmedVaultModelId?: string, confirmedVaultUseMode?: 'exact' | 'structure' | 'style') => {
     if (isUploadingDoc) return;
     if (!formData.facts.trim()) {
       setDraftError('يرجى كتابة وقائع الدعوى أو رفع ملف المستندات أولاً.');
+      return;
+    }
+
+    // Before any Gemini request, show the closest saved models and require
+    // the lawyer to confirm both the model and how it should be used.
+    if (!confirmedVaultModelId || !confirmedVaultUseMode) {
+      const workType = formData.customJudicialWorkType?.trim()
+        || (formData.judicialWorkType === '__custom__' ? '' : formData.judicialWorkType?.trim())
+        || formData.briefType?.trim()
+        || String(formData.caseContext?.selectedDocumentType || '').trim();
+      const choices = getAllLawModels(userId)
+        .filter((model) => String(model.content || '').trim())
+        .length
+        ? findSimilarModels({
+            courtType: formData.courtType,
+            briefType: formData.briefType,
+            judicialWorkType: workType,
+            factsOrSubject: formData.facts,
+          }, userId).slice(0, 10)
+        : [];
+      if (!choices.length) {
+        setDraftError('لا توجد نماذج محفوظة في الخزينة. أضف نموذجاً أولاً ثم ابدأ الصياغة.');
+        return;
+      }
+      setVaultModelChoices(choices);
+      setRecommendedVaultModelId(choices[0].id);
+      setSelectedVaultModelId(choices[0].id);
+      setVaultUseMode('structure');
+      setShowVaultModelDialog(true);
+      return;
+    }
+
+    const confirmedModel = getAllLawModels(userId).find((model) => model.id === confirmedVaultModelId && String(model.content || '').trim());
+    if (!confirmedModel) {
+      setDraftError('النموذج الذي اخترته لم يعد متاحاً في الخزينة. أعد اختيار النموذج.');
+      setShowVaultModelDialog(false);
       return;
     }
 
@@ -559,6 +600,8 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
           ? (formData.customJudicialWorkType || '').trim()
           : formData.briefType,
         userId,
+        vaultModelId: confirmedModel.id,
+        vaultUseMode: confirmedVaultUseMode,
       }, (chunk) => {
         if (operationId === resultOperationRef.current) {
           const savedPartial = persistentStorage.getItem(draftResultStorageKey, '');
@@ -694,6 +737,58 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
 
   return (
     <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-3 sm:py-5 space-y-4 sm:space-y-5" style={{ fontFamily: 'Cairo, sans-serif' }}>
+      {showVaultModelDialog && (
+        <div className="fixed inset-0 z-[100] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3" role="dialog" aria-modal="true" aria-labelledby="vault-model-confirm-title">
+          <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-amber-500/50 bg-[#0f172a] p-4 sm:p-6 text-white shadow-2xl space-y-4" dir="rtl">
+            <div className="flex items-center gap-2 text-amber-300">
+              <FolderArchive className="w-5 h-5" />
+              <h3 id="vault-model-confirm-title" className="font-bold text-lg">تأكيد نموذج الخزينة قبل الصياغة</h3>
+            </div>
+            <p className="text-sm leading-7 text-slate-300">رشّح أمين النموذج الأقرب لموضوعك. راجع الاختيار، ويمكنك اختيار نموذج آخر. لن يُرسل أي طلب إلى Gemini قبل تأكيدك.</p>
+            <div className="space-y-2">
+              {vaultModelChoices.map((model) => (
+                <label key={model.id} className={`block rounded-xl border p-3 cursor-pointer transition-colors ${selectedVaultModelId === model.id ? 'border-amber-400 bg-amber-950/40' : 'border-slate-700 bg-slate-900/70'}`}>
+                  <div className="flex items-start gap-3">
+                    <input type="radio" name="vault-drafting-model" value={model.id} checked={selectedVaultModelId === model.id} onChange={() => setSelectedVaultModelId(model.id)} className="mt-1 accent-amber-500" />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold text-sm">{model.title}</span>
+                        {model.id === recommendedVaultModelId && <span className="rounded-md border border-emerald-500/40 bg-emerald-950/40 px-2 py-0.5 text-[10px] text-emerald-300">ترشيح أمين الأقرب</span>}
+                      </div>
+                      <div className="mt-1 text-xs text-slate-400">{model.judicialWorkType || model.category}{model.notes ? ` — ${model.notes}` : ''}</div>
+                      <div className="mt-2 text-xs text-slate-300 line-clamp-2 whitespace-pre-wrap">{model.content.slice(0, 260)}</div>
+                    </div>
+                  </div>
+                </label>
+              ))}
+            </div>
+            <div className="border-t border-slate-700 pt-4 space-y-3">
+              <div className="font-bold text-sm text-amber-200">كيف تريد استخدام النموذج؟</div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <label className={`rounded-xl border p-3 cursor-pointer ${vaultUseMode === 'exact' ? 'border-amber-400 bg-amber-950/40' : 'border-slate-700 bg-slate-900'}`}>
+                  <input type="radio" name="vault-use-mode" checked={vaultUseMode === 'exact'} onChange={() => setVaultUseMode('exact')} className="ml-2 accent-amber-500" />
+                  <span className="font-bold text-sm">استخدام حرفي</span>
+                  <p className="mt-2 text-xs leading-6 text-slate-300">الحفاظ على النص وترتيبه قدر الإمكان، مع استبدال بيانات القضية القديمة فقط. لا حذف أو إضافة موضوعية دون تنبيه.</p>
+                </label>
+                <label className={`rounded-xl border p-3 cursor-pointer ${vaultUseMode === 'structure' ? 'border-amber-400 bg-amber-950/40' : 'border-slate-700 bg-slate-900'}`}>
+                  <input type="radio" name="vault-use-mode" checked={vaultUseMode === 'structure'} onChange={() => setVaultUseMode('structure')} className="ml-2 accent-amber-500" />
+                  <span className="font-bold text-sm">بنائي وأسلوبي</span>
+                  <p className="mt-2 text-xs leading-6 text-slate-300">الحفاظ على الأقسام والترتيب والحجج والبناء القانوني، مع تكييف الصياغة لتناسب القضية الحالية.</p>
+                </label>
+                <label className={`rounded-xl border p-3 cursor-pointer ${vaultUseMode === 'style' ? 'border-amber-400 bg-amber-950/40' : 'border-slate-700 bg-slate-900'}`}>
+                  <input type="radio" name="vault-use-mode" checked={vaultUseMode === 'style'} onChange={() => setVaultUseMode('style')} className="ml-2 accent-amber-500" />
+                  <span className="font-bold text-sm">بصمة الأسلوب</span>
+                  <p className="mt-2 text-xs leading-6 text-slate-300">استخدام طريقة الكتابة واللغة والإيقاع فقط، دون نقل أقسام أو حجج أو وقائع النموذج.</p>
+                </label>
+              </div>
+            </div>
+            <div className="flex flex-wrap justify-end gap-2 pt-1">
+              <button type="button" onClick={() => setShowVaultModelDialog(false)} className="rounded-xl border border-slate-600 px-4 py-2.5 text-sm font-bold text-slate-300 hover:bg-slate-800">إلغاء</button>
+              <button type="button" disabled={!selectedVaultModelId} onClick={() => { const id = selectedVaultModelId; const mode = vaultUseMode; setShowVaultModelDialog(false); void generateDraft(id, mode); }} className="rounded-xl bg-amber-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-amber-500 disabled:opacity-50">تأكيد النموذج وبدء الصياغة</button>
+            </div>
+          </div>
+        </div>
+      )}
       {/* Top Judicial Action Bar */}
       <div className="bg-[#0f172a] border-2 border-[#b45309] rounded-2xl p-4 shadow-xl flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
@@ -1121,7 +1216,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
 
           <button
             type="button"
-            onClick={generateDraft}
+            onClick={() => { void generateDraft(); }}
             disabled={isLoading || isUploadingDoc}
             className="w-full py-3.5 px-4 rounded-xl bg-gradient-to-r from-[#b45309] via-amber-600 to-[#b45309] hover:from-amber-600 hover:to-amber-700 text-white font-bold text-sm sm:text-base shadow-xl shadow-[#b45309]/30 border border-amber-400/50 flex items-center justify-center gap-2 transition-all disabled:opacity-50 cursor-pointer active:scale-[0.98]"
           >
