@@ -1,7 +1,7 @@
 import { getSessionToken } from './authService.ts';
 import { upload } from '@vercel/blob/client';
 import type { LegalCaseContext, SmartDocumentEditorRequest } from '../types.ts';
-import { findBestDraftingModel } from '../utils/legalVaultService.ts';
+import { getAllLawModels } from '../utils/legalVaultService.ts';
 
 // Throttling control to prevent burst requests
 let lastRequestTimestamp = 0;
@@ -813,7 +813,7 @@ async function callDirectGeminiApi(_prompt: string, _systemInstruction = EGYPTIA
   throw new Error('تعذر الاتصال بالخادم المركزي للذكاء الاصطناعي.');
 }
 
-export async function deconstructBrief( params: { taskMode?: 'deconstruct' | 'reply'; opponentBriefText: string; courtType?: string; caseNature?: string; judicialWorkType?: string; sourceDocumentType?: string; mandatoryRequests?: string; ourPosition?: string; additionalFacts?: string; caseContext?: LegalCaseContext; userId?: string; }, onChunk?: (text: string) => void, onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void ): Promise<string> {
+export async function deconstructBrief( params: { taskMode?: 'deconstruct' | 'reply'; opponentBriefText: string; courtType?: string; caseNature?: string; judicialWorkType?: string; sourceDocumentType?: string; mandatoryRequests?: string; ourPosition?: string; additionalFacts?: string; caseContext?: LegalCaseContext; userId?: string; vaultModelId?: string; vaultUseMode?: 'exact' | 'structure' | 'style'; }, onChunk?: (text: string) => void, onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void ): Promise<string> {
   await throttleRequests();
   const payload = {
     taskMode: params.taskMode || 'deconstruct',
@@ -849,19 +849,14 @@ export async function draftCounterBrief(params: { courtType?: string; circuit?: 
           ? params.briefType.trim()
           : String(params.caseContext?.selectedDocumentType || '').trim();
 
-  // Select an actual saved pleading as the drafting foundation. Do not derive
-  // or send a generic profile of the lawyer's writing style.
-  const selectedVaultModel = effectiveWorkType
-    ? findBestDraftingModel({
-        courtType: params.courtType,
-        briefType: params.briefType,
-        judicialWorkType: effectiveWorkType,
-        factsOrSubject: params.facts,
-      }, params.userId)
+  // The UI requires the lawyer to confirm the exact vault model and usage mode.
+  const selectedVaultModel = params.vaultModelId
+    ? getAllLawModels(params.userId).find((model) => model.id === params.vaultModelId && String(model.content || '').trim())
     : null;
   if (!selectedVaultModel) {
-    throw new Error('لم يتم العثور على نموذج محفوظ ومتوافق مع نوع المستند المطلوب في الخزينة. أضف نموذجاً من النوع نفسه ثم أعد الصياغة.');
+    throw new Error('يجب اختيار نموذج من الخزينة وتأكيده قبل بدء الصياغة.');
   }
+  const vaultUseMode = params.vaultUseMode || 'structure';
   try {
     const { userId: _userId, caseAnalysisContext: _caseAnalysisContext, ...requestParams } = params;
     const requestPayload = {
@@ -872,8 +867,9 @@ export async function draftCounterBrief(params: { courtType?: string; circuit?: 
       taskMode: 'drafting',
       vaultModelId: selectedVaultModel?.id || '',
       vaultModelTitle: selectedVaultModel?.title || '',
-      vaultModelType: selectedVaultModel?.judicialWorkType || selectedVaultModel?.category || '',
-      vaultModelContent: selectedVaultModel?.content || '',
+      vaultModelType: selectedVaultModel.judicialWorkType || selectedVaultModel.category || '',
+      vaultModelContent: selectedVaultModel.content,
+      vaultUseMode,
       caseAnalysisContext: '',
     };
     const existingPayloadLength = Object.entries(requestPayload).reduce(
