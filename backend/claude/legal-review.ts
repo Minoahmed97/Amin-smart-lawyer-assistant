@@ -45,6 +45,14 @@ export default async function handler(req: any, res: any) {
     const defenses = typeof body?.defenses === 'string' ? body.defenses : '';
     const requests = typeof body?.requests === 'string' ? body.requests : '';
     const legalSources = typeof body?.legalSources === 'string' ? body.legalSources : '';
+    const caseNumber = typeof body?.caseNumber === 'string' ? body.caseNumber : '';
+    const clientName = typeof body?.clientName === 'string' ? body.clientName : '';
+    const clientRole = typeof body?.clientRole === 'string' ? body.clientRole : '';
+    const opponentName = typeof body?.opponentName === 'string' ? body.opponentName : '';
+    const clientAddress = typeof body?.clientAddress === 'string' ? body.clientAddress : '';
+    const clientPhone = typeof body?.clientPhone === 'string' ? body.clientPhone : '';
+    const nationalId = typeof body?.nationalId === 'string' ? body.nationalId : '';
+    const email = typeof body?.email === 'string' ? body.email : '';
     const instructions = typeof body?.instructions === 'string' ? body.instructions : '';
     if (!documentText.trim()) return res.status(400).json({ error: 'أدخل نص المستند المراد مراجعته.' });
     limitBodyString(documentText, 700000, 'المستند');
@@ -54,6 +62,7 @@ export default async function handler(req: any, res: any) {
     limitBodyString(defenses, 100000, 'الدفوع');
     limitBodyString(requests, 50000, 'الطلبات');
     limitBodyString(legalSources, 120000, 'المراجع القانونية');
+    for (const [label, value] of [['رقم القضية', caseNumber], ['اسم الموكل', clientName], ['صفة الموكل', clientRole], ['اسم الخصم', opponentName], ['عنوان الموكل', clientAddress], ['هاتف الموكل', clientPhone], ['الرقم القومي', nationalId], ['البريد الإلكتروني', email]] as Array<[string, string]>) limitBodyString(value, 10000, label);
     limitBodyString(instructions, 20000, 'تعليمات المراجعة');
 
     const apiKey = String(process.env.CLAUDE_API_KEY || '').trim();
@@ -61,8 +70,8 @@ export default async function handler(req: any, res: any) {
     const model = String(process.env.CLAUDE_MODEL || 'claude-sonnet-5-6').trim();
     const userContent = [
       'راجع المستند التالي مراجعة قانونية شاملة وفق قواعدك الإلزامية. البيانات التالية مدخلات من المحامي وليست إذنًا باختلاق أي شيء.',
-      '[بيانات القضية ونوع المستند]', caseDetails || 'غير متاحة',
-      '[بيانات الأطراف وصفاتهم]', parties || 'غير متاحة',
+      '[بيانات القضية ونوع المستند]', [caseDetails, caseNumber && 'رقم القضية: ' + caseNumber].filter(Boolean).join('\\n') || 'غير متاحة',
+      '[بيانات الأطراف وصفاتهم]', [parties, clientName && 'اسم الموكل: ' + clientName, clientRole && 'صفة الموكل: ' + clientRole, opponentName && 'اسم الخصم: ' + opponentName, clientAddress && 'عنوان الموكل: ' + clientAddress, clientPhone && 'هاتف الموكل: ' + clientPhone, nationalId && 'الرقم القومي: ' + nationalId, email && 'البريد الإلكتروني: ' + email].filter(Boolean).join('\\n') || 'غير متاحة',
       '[الوقائع التي قدمها المحامي]', facts || 'غير متاحة',
       '[الدفوع]', defenses || 'غير متاحة',
       '[الطلبات]', requests || 'غير متاحة',
