@@ -413,7 +413,16 @@ function replaceDocxBodyXml(documentXml: string, content: string, _templateId: s
   // inside the last existing paragraph as Word line breaks; no new paragraphs
   // are created and no original paragraph, table, drawing, or anchor is moved.
   const slots: string[][] = originalParagraphs.map(() => []);
-  lines.forEach((line, index) => slots[Math.min(index, slots.length - 1)].push(line));
+  if (lines.length <= slots.length) {
+    lines.forEach((line, index) => slots[index].push(line));
+  } else {
+    // Spread additional generated lines across the existing paragraph slots
+    // in document order, instead of dumping all overflow into the final line.
+    lines.forEach((line, index) => {
+      const slotIndex = Math.min(slots.length - 1, Math.floor(index * slots.length / lines.length));
+      slots[slotIndex].push(line);
+    });
+  }
   originalParagraphs.forEach((paragraph, index) => {
     setTemplateParagraphTextInPlace(paragraph, slots[index].join('\n'), xmlDoc, ns);
   });
