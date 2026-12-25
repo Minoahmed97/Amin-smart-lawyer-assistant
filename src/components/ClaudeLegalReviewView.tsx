@@ -38,7 +38,8 @@ export const ClaudeLegalReviewView: React.FC<Props> = ({ userId, caseContext, in
   const [savedReviews, setSavedReviews] = useState(() => getSavedClaudeReviews(userId));
 
   useEffect(() => {
-    if (!documentText.trim() && (initialDraftText || latestDraft)) setDocumentText(initialDraftText || latestDraft);
+    const transferredText = initialDraftText || latestDraft;
+    if (transferredText) setDocumentText(transferredText);
   }, [initialDraftText, latestDraft]);
 
   const report = output ? section(output.result, 'REVIEW_REPORT') : '';
