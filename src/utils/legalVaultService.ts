@@ -394,9 +394,9 @@ export function findSimilarModels(criteria: LawVaultSearchCriteria, userId?: str
 /** Return a drafting exemplar only when its document type is compatible. */
 export function findBestDraftingModel(criteria: LawVaultSearchCriteria, userId?: string): LawModelItem | null {
   const models = getAllLawModels(userId).filter((model) => String(model.content || '').trim());
-  const best = rankVaultModels(models, criteria)[0];
-  if (!best || (!best.exactTypeMatch && !best.sameDocumentFamily)) return null;
-  return best.model;
+  const best = rankVaultModels(models, criteria)
+    .find((item) => item.exactTypeMatch || item.sameDocumentFamily);
+  return best?.model || null;
 }
 
 function countPhrase(text: string, phrase: string): number {
