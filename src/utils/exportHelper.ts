@@ -452,9 +452,11 @@ function replaceDocxBodyXml(documentXml: string, content: string, _templateId: s
   // inserted into an arbitrary paragraph or used to erase fixed template text.
   let cursor = 0;
   let matched = 0;
-  const unmatched: string[] = [];
+  const unmatched: Array<{ line: string; lineIndex: number }> = [];
+  const matchedLines: Array<{ lineIndex: number; paragraph: Element }> = [];
   const used = new Set<number>();
-  for (const line of lines) {
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+    const line = lines[lineIndex];
     let bestIndex = -1;
     let bestScore = 0;
     let secondScore = 0;
@@ -465,18 +467,42 @@ function replaceDocxBodyXml(documentXml: string, content: string, _templateId: s
       else if (score > secondScore) secondScore = score;
     }
     if (bestIndex < 0 || bestScore < 0.38 || (bestScore - secondScore < 0.035 && bestScore < 0.62)) {
-      unmatched.push(line);
+      unmatched.push({ line, lineIndex });
       continue;
     }
     if (replaceParagraphTextPreservingRuns(originals[bestIndex], line)) {
       used.add(bestIndex);
       cursor = bestIndex + 1;
+      matchedLines.push({ lineIndex, paragraph: originals[bestIndex] });
       matched += 1;
     } else {
-      unmatched.push(line);
+      unmatched.push({ line, lineIndex });
     }
   }
-  if (!matched) throw new Error('لم نعثر على فقرات يمكن مطابقتها بأمان بين القالب والنص الجديد؛ لم يتم تغيير المستند.');
+  if (!matched && !unmatched.length) throw new Error('المحتوى الجديد فارغ أو تعذر تحليله.');
+
+  // Remove unused sample paragraphs from the replaceable body range so facts
+  // from the previous case cannot remain in the exported document.
+  originals.forEach((paragraph, index) => {
+    if (!used.has(index)) paragraph.parentNode?.removeChild(paragraph);
+  });
+
+  // Every unmatched new paragraph is retained. Insert it before the next
+  // confidently matched paragraph (or before the body end marker), using the
+  // matching Word style sample captured by prepareDocxTemplateBlob.
+  const styleSources = new Map<string, Element>();
+  Array.from(parent.children).forEach((child) => {
+    const marker = paragraphText(child).match(/^\\[\\[AMIN_STYLE_([A-Z_]+)\\]\\]$/);
+    if (marker) styleSources.set(marker[1], child);
+  });
+  unmatched.forEach(({ line, lineIndex }) => {
+    const kind = classifyTemplateLine(line);
+    const styleSource = styleSources.get(kind) || styleSources.get('BODY') || originals[0];
+    if (!styleSource) throw new Error('تعذر العثور على نمط Word أصلي لإدراج فقرة جديدة بأمان.');
+    const paragraph = createTemplateParagraph(styleSource, line, xmlDoc, ns);
+    const nextMatched = matchedLines.find((item) => item.lineIndex > lineIndex)?.paragraph;
+    parent.insertBefore(paragraph, nextMatched || endMarker);
+  });
 
   const sidebarValues: Array<[string, string]> = [
     ['[[AMIN_SIDEBAR_SUBJECT]]', [options.sidebarSubject || options.caseTitle || options.workType || '', options.caseNumber ? 'رقم ' + options.caseNumber : ''].filter(Boolean).join(' — ').slice(0, 90)],
@@ -537,8 +563,10 @@ function replaceDocxBodyXml(documentXml: string, content: string, _templateId: s
   if (!serialized || !serialized.includes('document')) throw new Error('تعذر إعادة إنشاء محتوى مستند وورد.');
   if (/\[\[AMIN_(?:BODY_START|BODY_END|STYLE_|SIDEBAR_)/.test(serialized)) throw new Error('تعذر إزالة علامات المعالجة من قالب Word.');
   if (unmatched.length) {
-    console.warn('Amin Word template review required: unmatched new paragraphs were not inserted to protect original layout.', unmatched);
-    window.alert('تم تحديث ' + matched + ' موضعًا مطابقًا داخل القالب. توجد ' + unmatched.length + ' فقرة جديدة لم يُعثر لها على موضع مقابل موثوق؛ لم نضعها عشوائيًا ولم نمس مواضعها القديمة. راجع هذه الفقرات قبل تقديم المستند للمحكمة.');
+    console.info('Amin Word template: retained unmatched paragraphs using original Word paragraph styles.', {
+      matched,
+      inserted: unmatched.length,
+    });
   }
   return serialized;
 }
