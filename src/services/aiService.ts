@@ -73,7 +73,7 @@ type PrivacyEntry = { token: string; original: string };
 type PrivacyResult = { payload: Record<string, any>; entries: PrivacyEntry[]; status: 'masked' | 'none' | 'unavailable' };
 
 function privacyMapStorageKey(userId: string | undefined, jobId: string): string {
-  return \`amin_privacy_map_\${sanitizeStoragePart(userId || 'default')}_\${sanitizeStoragePart(jobId)}\`;
+  return `amin_privacy_map_${sanitizeStoragePart(userId || 'default')}_${sanitizeStoragePart(jobId)}`;
 }
 
 function readPrivacyEntries(userId: string | undefined, jobId: string): PrivacyEntry[] {
@@ -177,7 +177,7 @@ function maskLegalJobPayload(payload: Record<string, any>, userId: string | unde
     const counters: Record<string, number> = {};
     for (const candidate of candidates.sort((a, b) => b.original.length - a.original.length)) {
       counters[candidate.category] = (counters[candidate.category] || 0) + 1;
-      entries.push({ original: candidate.original, token: \`[\${candidate.category}_\${String(counters[candidate.category]).padStart(2, '0')}]\` });
+      entries.push({ original: candidate.original, token: `[${candidate.category}_${String(counters[candidate.category]).padStart(2, '0')}]` });
     }
     try {
       localStorage.setItem(key, JSON.stringify(entries));
