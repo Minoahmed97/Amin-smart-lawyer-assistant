@@ -316,23 +316,38 @@ function setTemplateParagraphTextInPlace(paragraph: Element, value: string, xmlD
   };
   const textNodes = Array.from(paragraph.getElementsByTagNameNS(ns, 't')).filter((node) => !isInsideFixedShape(node));
   if (!textNodes.length) throw new Error('تعذر العثور على نص قابل للاستبدال داخل إحدى فقرات المتن الأصلية.');
-  const lines = value.split('\n');
+  const lines = value.split('\n').map((line) => {
+    if (line.trim() === '[[AMIN_PAGE_BREAK]]') return line.trim();
+    const parsed = new DOMParser().parseFromString('<div>' + line + '</div>', 'text/html');
+    return (parsed.body.textContent || '').replace(/^#{1,3}\s*/, '');
+  });
   const first = textNodes[0];
-  first.textContent = lines[0] || '';
+  first.textContent = lines[0] === '[[AMIN_PAGE_BREAK]]' ? '' : (lines[0] || '');
   if ((lines[0] || '').startsWith(' ') || (lines[0] || '').endsWith(' ')) {
     first.setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve');
   }
   textNodes.slice(1).forEach((node) => { node.textContent = ''; });
-  if (lines.length <= 1) return;
+  if (lines.length <= 1) {
+    if (lines[0] === '[[AMIN_PAGE_BREAK]]') {
+      let pageRun = first.parentElement;
+      while (pageRun && pageRun.localName !== 'r' && pageRun !== paragraph) pageRun = pageRun.parentElement;
+      if (!pageRun || pageRun === paragraph) throw new Error('تعذر الحفاظ على تنسيق فقرة Word أثناء إدراج فاصل الصفحة.');
+      const pageBreak = xmlDoc.createElementNS(ns, 'w:br');
+      pageBreak.setAttribute('w:type', 'page');
+      pageRun.insertBefore(pageBreak, first);
+    }
+    return;
+  }
   let run = first.parentElement;
   while (run && run.localName !== 'r' && run !== paragraph) run = run.parentElement;
   if (!run || run === paragraph) throw new Error('تعذر الحفاظ على تنسيق فقرة Word أثناء استبدال النص.');
   let insertionPoint: Node | null = first.nextSibling;
   lines.slice(1).forEach((line) => {
     const br = xmlDoc.createElementNS(ns, 'w:br');
+    if (line === '[[AMIN_PAGE_BREAK]]') br.setAttribute('w:type', 'page');
     const text = xmlDoc.createElementNS(ns, 'w:t');
     text.setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve');
-    text.textContent = line;
+    text.textContent = line === '[[AMIN_PAGE_BREAK]]' ? '' : line;
     run!.insertBefore(br, insertionPoint);
     run!.insertBefore(text, insertionPoint);
   });
