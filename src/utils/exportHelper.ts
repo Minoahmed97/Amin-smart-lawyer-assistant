@@ -379,10 +379,15 @@ function replaceDocxBodyXml(documentXml: string, content: string, _templateId: s
     const paragraph = node as Element;
     const value = getText(paragraph);
     if (!value || markerPattern.test(value)) return false;
-    if (paragraph.getElementsByTagNameNS(ns, 'drawing').length ||
-        paragraph.getElementsByTagNameNS(ns, 'pict').length ||
-        paragraph.getElementsByTagNameNS(ns, 'txbxContent').length) return false;
-    return Array.from(paragraph.getElementsByTagNameNS(ns, 't')).length > 0;
+    const ordinaryTextNodes = Array.from(paragraph.getElementsByTagNameNS(ns, 't')).filter((textNode) => {
+      let owner: Element | null = textNode.parentElement;
+      while (owner && owner !== paragraph) {
+        if (['txbxContent', 'drawing', 'pict'].includes(owner.localName)) return false;
+        owner = owner.parentElement;
+      }
+      return true;
+    });
+    return ordinaryTextNodes.length > 0;
   });
   const lines = content.replace(/\r\n?/g, '\n').split('\n');
   while (lines.length && !lines[0].trim()) lines.shift();
