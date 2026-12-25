@@ -401,12 +401,13 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
 
   const handleFormatPainter = () => { if (formatPainterActive && formatPainterStyle) applyFormatPainter(); else copyFormatToPainter(); };
   const applyTemplatePreview = () => {
-    if (!templatePreview || !selectedTemplateId || isLoadingTemplate) return;
-    // Explicitly approve this exact template for export. Keep the user's live
-    // editor text untouched; the old sample text is replaced in the DOCX body.
+    if (!selectedTemplateId || isLoadingTemplate) return;
+    // Approval authorizes export of this exact stored DOCX. The HTML preview is
+    // informational only and is never treated as the source of the Word file.
     setApprovedTemplateId(selectedTemplateId);
     try { localStorage.setItem(storageKey + '_template_approved', selectedTemplateId); } catch {}
-    setNotice('تم اعتماد قالب «' + templatePreview.title + '» للتصدير. سيبقى نصك الحالي كما هو في المحرر، وعند تنزيل Word سيحل محله داخل القالب الأصلي مع الحفاظ على الترويسة والهوامش والإطارات والجداول.');
+    const selectedTitle = templatePreview?.title || wordTemplates.find((item) => item.id === selectedTemplateId)?.title || 'القالب المختار';
+    setNotice('تم اعتماد قالب «' + selectedTitle + '» للتصدير. سيُستخدم ملف DOCX الأصلي نفسه؛ المعاينة المرئية تقريبية ولا تُغيّر ملف Word.');
   };
 
   const insertPageBreak = () => {
@@ -693,21 +694,24 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
           {selectedTemplateId && templatePreview && <span className="w-full text-[11px] leading-5 text-emerald-600">القالب المختار: {templatePreview.title}. سيُحفظ تصميمه الأصلي وترويسته وهوامشه كما هي في ملف Word النهائي.</span>}
           {!wordTemplates.length && <div className="flex w-full flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500"><span>لا توجد قوالب Word محفوظة في خزينة هذا المتصفح بعد.</span>{onOpenVault && <button type="button" onClick={onOpenVault} className="rounded-lg border border-amber-500/50 px-3 py-1.5 font-bold text-amber-600">فتح خزينة القوالب</button>}</div>}
         </div>
-        {templatePreview?.bodyHtml && (
+        {selectedTemplateId && (
           <section className={`mt-3 rounded-xl border p-3 ${theme === 'warm-light' ? 'border-slate-300 bg-slate-50' : 'border-slate-600 bg-slate-900'}`}>
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <div>
-                <div className="text-sm font-black">معاينة القالب المختار: {templatePreview.title}</div>
+                <div className="text-sm font-black">معاينة القالب المختار: {templatePreview?.title || wordTemplates.find((item) => item.id === selectedTemplateId)?.title || 'القالب المختار'}</div>
                 <p className="mt-1 text-[11px] text-slate-500">معاينة تقريبية لمحتوى القالب. ملف Word النهائي سيستخدم ملف DOCX الأصلي نفسه، بما فيه الترويسة والهوامش والإطارات والجداول والرأس والتذييل.</p>
               </div>
-              <button type="button" disabled={isLoadingTemplate || !templatePreview} onClick={applyTemplatePreview} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">{approvedTemplateId === selectedTemplateId && selectedTemplateId ? "تم اعتماد القالب ✓" : "اعتماد القالب للتصدير"}</button>
+              <button type="button" disabled={isLoadingTemplate || !selectedTemplateId} onClick={applyTemplatePreview} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">{approvedTemplateId === selectedTemplateId && selectedTemplateId ? "تم اعتماد القالب ✓" : "اعتماد القالب للتصدير"}</button>
             </div>
-            <div className="max-h-[440px] overflow-auto rounded-lg bg-[#e9edf2] p-3" dir="rtl">
-              <div className="mx-auto min-h-[520px] w-full max-w-[794px] border border-slate-300 bg-white p-8 text-right text-black shadow-xl" style={{ fontFamily, fontSize, lineHeight: lineSpacing }}>
-                
-                <div contentEditable={false} aria-label="معاينة القالب بعد استبدال المتن" data-preview-revision={editorContentRevision} dangerouslySetInnerHTML={{ __html: approvedTemplateId === selectedTemplateId ? buildAppliedTemplatePreview(templatePreview.bodyHtml, editorRef.current?.innerHTML || '') : templatePreview.bodyHtml }} className="min-h-[460px] outline-none"/>
+            {templatePreview?.bodyHtml ? (
+              <div className="max-h-[560px] overflow-auto rounded-lg bg-[#e9edf2] p-3" dir="rtl">
+                <div className="mx-auto min-h-[1123px] w-full max-w-[794px] border border-slate-400 bg-white p-8 text-right text-black shadow-xl" style={{ fontFamily, fontSize, lineHeight: lineSpacing }}>
+                  <div contentEditable={false} aria-label="معاينة تقريبية للقالب" data-preview-revision={editorContentRevision} dangerouslySetInnerHTML={{ __html: approvedTemplateId === selectedTemplateId ? buildAppliedTemplatePreview(templatePreview.bodyHtml, editorRef.current?.innerHTML || '') : templatePreview.bodyHtml }} className="min-h-[1040px] outline-none"/>
+                </div>
               </div>
-            </div>
+            ) : (
+              <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs leading-6 text-amber-900">تعذر إنشاء معاينة مرئية أمينة لهذا القالب. لن نمنع تحميل ملف Word الأصلي بسبب فشل المعاينة؛ بعد الاعتماد سيُجرى الإحلال داخل DOCX مباشرة.</p>
+            )}
           </section>
         )}
         <div className={`mt-3 flex flex-wrap items-center gap-2 rounded-xl border p-2 ${theme === 'warm-light' ? 'border-amber-300 bg-amber-50' : 'border-amber-700 bg-slate-900'}`}>
@@ -823,7 +827,7 @@ export const SmartDocumentEditor: React.FC<SmartDocumentEditorProps> = ({ userId
           </div>
           <button
             type="button"
-            disabled={isLoadingTemplate || (Boolean(selectedTemplateId) && (!templatePreview || approvedTemplateId !== selectedTemplateId))}
+            disabled={isLoadingTemplate || (Boolean(selectedTemplateId) && approvedTemplateId !== selectedTemplateId)}
             onClick={() => {
               void exportEditorSnapshotToWord({
                 html: editorRef.current?.innerHTML || '',
