@@ -76,16 +76,6 @@ function privacyMapStorageKey(userId: string | undefined, jobId: string): string
   return `amin_privacy_map_${sanitizeStoragePart(userId || 'default')}_${sanitizeStoragePart(jobId)}`;
 }
 
-function readPrivacyEntries(userId: string | undefined, jobId: string): PrivacyEntry[] {
-  try {
-    const raw = localStorage.getItem(privacyMapStorageKey(userId, jobId));
-    const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed.filter((entry) =>
-      entry && typeof entry.token === 'string' && typeof entry.original === 'string'
-    ) : [];
-  } catch { return []; }
-}
-
 function publishPrivacyStatus(jobId: string, status: PrivacyResult['status']): void {
   const messages = {
     masked: 'تم إخفاء البيانات الشخصية التي أمكن التعرف عليها قبل الإرسال. قد تبقى بيانات أخرى لم يتمكن النظام من اكتشافها.',
@@ -158,7 +148,7 @@ function maskLegalJobPayload(payload: Record<string, any>, userId: string | unde
       if (typeof value === 'string') {
         const patterns: Array<[RegExp, string]> = [
           [/(?:^|[^\p{L}\p{N}])([0-9٠-٩۰-۹]{14})(?=$|[^\p{L}\p{N}])/gu, 'NATIONAL_ID'],
-          [/(?:^|[^\p{L}\p{N}])(01[0125][0-9٠-٩۰-۹]{8})(?=$|[^\p{L}\p{N}])/gu, 'PHONE'],
+          [/(?:^|[^\p{L}\p{N}])((?:01|٠١|۰۱)[0125٠١٢٥۰۱۲۵][0-9٠-٩۰-۹]{8})(?=$|[^\p{L}\p{N}])/gu, 'PHONE'],
           [/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, 'EMAIL'],
         ];
         for (const [pattern, category] of patterns) {
@@ -179,11 +169,13 @@ function maskLegalJobPayload(payload: Record<string, any>, userId: string | unde
       counters[candidate.category] = (counters[candidate.category] || 0) + 1;
       entries.push({ original: candidate.original, token: `[${candidate.category}_${String(counters[candidate.category]).padStart(2, '0')}]` });
     }
-    try {
-      localStorage.setItem(key, JSON.stringify(entries));
-      if (localStorage.getItem(key) !== JSON.stringify(entries)) throw new Error('privacy map persistence failed');
-    } catch {
-      return { payload, entries: [], status: 'unavailable' };
+    if (entries.length) {
+      try {
+        localStorage.setItem(key, JSON.stringify(entries));
+        if (localStorage.getItem(key) !== JSON.stringify(entries)) throw new Error('privacy map persistence failed');
+      } catch {
+        return { payload, entries: [], status: 'unavailable' };
+      }
     }
   }
 
