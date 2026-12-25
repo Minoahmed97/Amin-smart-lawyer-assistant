@@ -536,7 +536,10 @@ function replaceDocxBodyXml(documentXml: string, content: string, _templateId: s
   const serialized = new XMLSerializer().serializeToString(xmlDoc);
   if (!serialized || !serialized.includes('document')) throw new Error('تعذر إعادة إنشاء محتوى مستند وورد.');
   if (/\[\[AMIN_(?:BODY_START|BODY_END|STYLE_|SIDEBAR_)/.test(serialized)) throw new Error('تعذر إزالة علامات المعالجة من قالب Word.');
-  if (unmatched.length) console.warn('Amin Word template review required: unmatched new paragraphs were not inserted to protect original layout.', unmatched);
+  if (unmatched.length) {
+    console.warn('Amin Word template review required: unmatched new paragraphs were not inserted to protect original layout.', unmatched);
+    window.alert('تم تحديث ' + matched + ' موضعًا مطابقًا داخل القالب. توجد ' + unmatched.length + ' فقرة جديدة لم يُعثر لها على موضع مقابل موثوق؛ لم نضعها عشوائيًا ولم نمس مواضعها القديمة. راجع هذه الفقرات قبل تقديم المستند للمحكمة.');
+  }
   return serialized;
 }
 function setTemplateMarkerText(paragraph: Element, marker: string, xmlDoc: XMLDocument, ns: string): void {
