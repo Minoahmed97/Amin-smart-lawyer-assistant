@@ -354,110 +354,191 @@ function setTemplateParagraphTextInPlace(paragraph: Element, value: string, xmlD
 }
 
 function replaceDocxBodyXml(documentXml: string, content: string, _templateId: string, options: LegalWordExportOptions): string {
-  const parser = new DOMParser();
-  const xmlDoc = parser.parseFromString(documentXml, 'application/xml');
+  const xmlDoc = new DOMParser().parseFromString(documentXml, 'application/xml');
   if (xmlDoc.getElementsByTagName('parsererror').length) throw new Error('ملف وورد القالب يحتوي على XML غير صالح.');
   const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
   const body = xmlDoc.getElementsByTagNameNS(ns, 'body')[0];
   if (!body) throw new Error('لم يتم العثور على متن المستند داخل قالب وورد.');
-  const getText = (element: Element) => Array.from(element.getElementsByTagNameNS(ns, 't'))
-    .filter((textNode) => {
-      let owner: Element | null = textNode.parentElement;
-      while (owner && owner !== element) {
-        if (owner.localName === 'txbxContent') return false;
+
+  const isOutsideTextBox = (element: Element, boundary: Element) => {
+    let owner: Element | null = element.parentElement;
+    while (owner && owner !== boundary) {
+      if (owner.localName === 'txbxContent') return false;
+      owner = owner.parentElement;
+    }
+    return true;
+  };
+  const paragraphText = (paragraph: Element) => Array.from(paragraph.getElementsByTagNameNS(ns, 't'))
+    .filter((node) => {
+      let owner: Element | null = node.parentElement;
+      while (owner && owner !== paragraph) {
+        if (['txbxContent', 'drawing', 'pict'].includes(owner.localName)) return false;
         owner = owner.parentElement;
       }
       return true;
-    })
-    .map((node) => node.textContent || '').join('').trim();
-  const paragraphs = Array.from(body.getElementsByTagNameNS(ns, 'p')).filter((paragraph) => {
-    let ancestor = paragraph.parentElement;
-    while (ancestor && ancestor !== body) {
-      if (ancestor.localName === 'txbxContent') return false;
-      ancestor = ancestor.parentElement;
-    }
-    return true;
-  });
-  const startMarker = paragraphs.find((paragraph) => getText(paragraph) === '[[AMIN_BODY_START]]');
-  const endMarker = paragraphs.find((paragraph) => getText(paragraph) === '[[AMIN_BODY_END]]');
+    }).map((node) => node.textContent || '').join('').trim();
+
+  const paragraphs = Array.from(body.getElementsByTagNameNS(ns, 'p')).filter((paragraph) => isOutsideTextBox(paragraph, body));
+  const startMarker = paragraphs.find((paragraph) => paragraphText(paragraph) === '[[AMIN_BODY_START]]');
+  const endMarker = paragraphs.find((paragraph) => paragraphText(paragraph) === '[[AMIN_BODY_END]]');
   if (!startMarker || !endMarker || !startMarker.parentNode || startMarker.parentNode !== endMarker.parentNode) {
-    throw new Error('لم يتم تحديد حدود المتن داخل القالب الأصلي بأمان. لم يتم إنشاء مستند بديل أو تغيير مواضع عناصر القالب.');
+    throw new Error('لم يتم تحديد حدود المتن داخل القالب الأصلي بأمان. لم يتم تغيير المستند.');
   }
-  const parentNode = startMarker.parentNode;
-  const siblings = Array.from(parentNode.childNodes);
+  const parent = startMarker.parentNode;
+  const siblings = Array.from(parent.childNodes);
   const startIndex = siblings.indexOf(startMarker);
   const endIndex = siblings.indexOf(endMarker);
   if (startIndex < 0 || endIndex <= startIndex) throw new Error('حدود المتن في قالب Word غير صحيحة.');
+
   const markerPattern = /^\[\[AMIN_(?:BODY_START|BODY_END|STYLE_[A-Z_]+)\]\]$/;
-  const originalParagraphs = siblings.slice(startIndex + 1, endIndex).filter((node): node is Element => {
+  const originals = siblings.slice(startIndex + 1, endIndex).filter((node): node is Element => {
     if (node.nodeType !== Node.ELEMENT_NODE || (node as Element).localName !== 'p') return false;
-    const paragraph = node as Element;
-    const value = getText(paragraph);
-    if (!value || markerPattern.test(value)) return false;
-    const ordinaryTextNodes = Array.from(paragraph.getElementsByTagNameNS(ns, 't')).filter((textNode) => {
-      let owner: Element | null = textNode.parentElement;
+    const value = paragraphText(node as Element);
+    return Boolean(value) && !markerPattern.test(value);
+  });
+  const lines = content.replace(/\r\n?/g, '\n').split('\n').map((line) => {
+    const parsed = new DOMParser().parseFromString('<div>' + line + '</div>', 'text/html');
+    return (parsed.body.textContent || '').replace(/^#{1,3}\s*/, '').trim();
+  }).filter(Boolean);
+  if (!lines.length) throw new Error('المحتوى الجديد فارغ.');
+  if (!originals.length) throw new Error('لا توجد فقرات أصلية يمكن مطابقتها؛ أوقفنا التصدير حفاظًا على القالب.');
+
+  const normalize = (value: string) => value
+    .replace(/[ًٌٍَُِّْـٰ]/g, '')
+    .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().toLowerCase();
+  const similarity = (left: string, right: string) => {
+    const a = normalize(left).split(/\s+/).filter(Boolean);
+    const b = normalize(right).split(/\s+/).filter(Boolean);
+    if (!a.length || !b.length) return 0;
+    const counts = new Map<string, number>();
+    a.forEach((word) => counts.set(word, (counts.get(word) || 0) + 1));
+    let overlap = 0;
+    b.forEach((word) => {
+      const count = counts.get(word) || 0;
+      if (count > 0) { overlap += 1; counts.set(word, count - 1); }
+    });
+    return (2 * overlap) / (a.length + b.length);
+  };
+  const replaceParagraphTextPreservingRuns = (paragraph: Element, value: string) => {
+    const textNodes = Array.from(paragraph.getElementsByTagNameNS(ns, 't')).filter((node) => {
+      let owner: Element | null = node.parentElement;
       while (owner && owner !== paragraph) {
         if (['txbxContent', 'drawing', 'pict'].includes(owner.localName)) return false;
         owner = owner.parentElement;
       }
       return true;
     });
-    return ordinaryTextNodes.length > 0;
-  });
-  const lines = content.replace(/\r\n?/g, '\n').split('\n');
-  while (lines.length && !lines[0].trim()) lines.shift();
-  if (!lines.some((line) => line.trim())) throw new Error('المحتوى الجديد فارغ.');
-  if (!originalParagraphs.length) throw new Error('لم يتم العثور على فقرات متن أصلية قابلة للإحلال. أوقفنا التصدير حفاظًا على القالب.');
-  // Reuse the template's own paragraph slots in their existing order. When the
-  // generated text contains more lines than the template, the overflow stays
-  // inside the last existing paragraph as Word line breaks; no new paragraphs
-  // are created and no original paragraph, table, drawing, or anchor is moved.
-  const slots: string[][] = originalParagraphs.map(() => []);
-  if (lines.length <= slots.length) {
-    lines.forEach((line, index) => slots[index].push(line));
-  } else {
-    // Spread additional generated lines across the existing paragraph slots
-    // in document order, instead of dumping all overflow into the final line.
-    lines.forEach((line, index) => {
-      const slotIndex = Math.min(slots.length - 1, Math.floor(index * slots.length / lines.length));
-      slots[slotIndex].push(line);
+    if (!textNodes.length) return false;
+    const weights = textNodes.map((node) => Math.max(1, (node.textContent || '').length));
+    const total = weights.reduce((sum, weight) => sum + weight, 0);
+    let offset = 0;
+    textNodes.forEach((node, index) => {
+      const remaining = value.length - offset;
+      const chars = index === textNodes.length - 1
+        ? remaining
+        : Math.min(remaining, Math.round(value.length * weights[index] / total));
+      node.textContent = value.slice(offset, offset + Math.max(0, chars));
+      if (node.textContent?.startsWith(' ') || node.textContent?.endsWith(' ')) {
+        node.setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve');
+      }
+      offset += Math.max(0, chars);
     });
+    return true;
+  };
+
+  // Align in document order. A paragraph is changed only when its wording has
+  // a clear lexical counterpart in the new text; unmatched content is never
+  // inserted into an arbitrary paragraph or used to erase fixed template text.
+  let cursor = 0;
+  let matched = 0;
+  const unmatched: string[] = [];
+  const used = new Set<number>();
+  for (const line of lines) {
+    let bestIndex = -1;
+    let bestScore = 0;
+    let secondScore = 0;
+    for (let index = cursor; index < originals.length; index += 1) {
+      if (used.has(index)) continue;
+      const score = similarity(paragraphText(originals[index]), line);
+      if (score > bestScore) { secondScore = bestScore; bestScore = score; bestIndex = index; }
+      else if (score > secondScore) secondScore = score;
+    }
+    if (bestIndex < 0 || bestScore < 0.38 || (bestScore - secondScore < 0.035 && bestScore < 0.62)) {
+      unmatched.push(line);
+      continue;
+    }
+    if (replaceParagraphTextPreservingRuns(originals[bestIndex], line)) {
+      used.add(bestIndex);
+      cursor = bestIndex + 1;
+      matched += 1;
+    } else {
+      unmatched.push(line);
+    }
   }
-  originalParagraphs.forEach((paragraph, index) => {
-    setTemplateParagraphTextInPlace(paragraph, slots[index].join('\n'), xmlDoc, ns);
+  if (!matched) throw new Error('لم نعثر على فقرات يمكن مطابقتها بأمان بين القالب والنص الجديد؛ لم يتم تغيير المستند.');
+
+  const sidebarValues: Array<[string, string]> = [
+    ['[[AMIN_SIDEBAR_SUBJECT]]', [options.sidebarSubject || options.caseTitle || options.workType || '', options.caseNumber ? 'رقم ' + options.caseNumber : ''].filter(Boolean).join(' — ').slice(0, 90)],
+    ['[[AMIN_SIDEBAR_SESSION]]', options.sidebarSession ? (/جلسة/.test(options.sidebarSession) ? options.sidebarSession : 'جلسة ' + options.sidebarSession) : options.sessionDate ? 'جلسة ' + options.sessionDate : ''],
+    ['[[AMIN_SIDEBAR_ROLE]]', options.sidebarRole ? (/وكيل/.test(options.sidebarRole) ? options.sidebarRole : 'وكيل ' + options.sidebarRole) : options.clientRole ? 'وكيل ' + options.clientRole : ''],
+  ];
+  const replaceToken = (paragraph: Element, token: string, value: string) => {
+    if (!value) return;
+    const nodes = Array.from(paragraph.getElementsByTagNameNS(ns, 't'));
+    const full = nodes.map((node) => node.textContent || '').join('');
+    const at = full.indexOf(token);
+    if (at < 0) return;
+    let offset = 0;
+    let first = -1;
+    let last = -1;
+    let firstOffset = 0;
+    let lastOffset = 0;
+    for (let index = 0; index < nodes.length; index += 1) {
+      const length = (nodes[index].textContent || '').length;
+      if (first < 0 && at >= offset && at < offset + length) { first = index; firstOffset = at - offset; }
+      if (at + token.length > offset && at + token.length <= offset + length) { last = index; lastOffset = at + token.length - offset; break; }
+      offset += length;
+    }
+    if (first < 0 || last < 0) return;
+    const firstText = nodes[first].textContent || '';
+    const lastText = nodes[last].textContent || '';
+    if (first === last) nodes[first].textContent = firstText.slice(0, firstOffset) + value + firstText.slice(lastOffset);
+    else {
+      nodes[first].textContent = firstText.slice(0, firstOffset) + value;
+      for (let index = first + 1; index < last; index += 1) nodes[index].textContent = '';
+      nodes[last].textContent = lastText.slice(lastOffset);
+    }
+  };
+  Array.from(xmlDoc.getElementsByTagNameNS(ns, 'p')).forEach((paragraph) => {
+    sidebarValues.forEach(([token, value]) => replaceToken(paragraph, token, value));
   });
 
-  const sidebarValues: Record<string, string> = {
-    '[[AMIN_SIDEBAR_SUBJECT]]': [options.sidebarSubject || options.caseTitle || options.workType || 'إجراء قضائي', options.caseNumber ? 'رقم ' + options.caseNumber : ''].filter(Boolean).join(' — ').slice(0, 90),
-    '[[AMIN_SIDEBAR_SESSION]]': options.sidebarSession ? (/جلسة/.test(options.sidebarSession) ? options.sidebarSession : 'جلسة ' + options.sidebarSession) : options.sessionDate ? 'جلسة ' + options.sessionDate : '',
-    '[[AMIN_SIDEBAR_ROLE]]': options.sidebarRole ? (/وكيل/.test(options.sidebarRole) ? options.sidebarRole : 'وكيل ' + options.sidebarRole) : options.clientRole ? 'وكيل ' + options.clientRole : 'وكيل الطالب/ة',
-  };
-  const allParagraphs = Array.from(xmlDoc.getElementsByTagNameNS(ns, 'p'));
-  Object.entries(sidebarValues).forEach(([token, value]) => allParagraphs.forEach((paragraph) => replaceTokenInParagraph(paragraph, token, value, ns)));
-  const floatingSidebarValues = [
-    options.sidebarSubject || options.caseTitle || options.workType || 'إجراء قضائي',
-    options.sidebarSession || options.sessionDate || 'ــــــــــــــــ',
-    options.sidebarRole || options.clientRole || 'وكيل الطالب/ة',
-  ];
+  // Text boxes are independent template regions. Preserve their labels and
+  // update only the corresponding value paragraph when the caller supplied it.
+  const subject = options.sidebarSubject || options.caseTitle || options.workType || '';
+  const session = options.sidebarSession || options.sessionDate || '';
+  const role = options.sidebarRole || options.clientRole || '';
   Array.from(xmlDoc.getElementsByTagNameNS(ns, 'txbxContent')).forEach((box) => {
     const boxParagraphs = Array.from(box.children).filter((node) => (node as Element).localName === 'p') as Element[];
-    const firstText = boxParagraphs[0]
-      ? Array.from(boxParagraphs[0].getElementsByTagNameNS(ns, 't')).map((node) => node.textContent || '').join('').trim()
-      : '';
-    if (normalizeTemplateText(firstText) !== normalizeTemplateText('الموضوع') || boxParagraphs.length < 4) return;
-    floatingSidebarValues.forEach((value, index) => setTemplateTextboxParagraph(boxParagraphs[index + 1], value, xmlDoc, ns));
+    const firstText = boxParagraphs[0] ? paragraphText(boxParagraphs[0]) : '';
+    if (normalize(firstText) !== normalize('الموضوع') || boxParagraphs.length < 4) return;
+    [[1, subject], [2, session], [3, role]].forEach(([index, value]) => {
+      if (value) replaceParagraphTextPreservingRuns(boxParagraphs[Number(index)], String(value));
+    });
   });
 
-  // Remove only our invisible workflow markers. Every original Word paragraph,
-  // run, table, floating shape, section property, relationship and anchor remains.
+  // Remove only workflow markers; all original paragraphs, runs, drawings,
+  // text boxes, tables, section properties and package relationships remain.
   [startMarker, endMarker].forEach((marker) => marker.parentNode?.removeChild(marker));
-  Array.from(parentNode.children).filter((node) => markerPattern.test(getText(node))).forEach((marker) => marker.parentNode?.removeChild(marker));
+  Array.from(parent.children).filter((node) => markerPattern.test(paragraphText(node))).forEach((marker) => marker.parentNode?.removeChild(marker));
+
   const serialized = new XMLSerializer().serializeToString(xmlDoc);
   if (!serialized || !serialized.includes('document')) throw new Error('تعذر إعادة إنشاء محتوى مستند وورد.');
   if (/\[\[AMIN_(?:BODY_START|BODY_END|STYLE_|SIDEBAR_)/.test(serialized)) throw new Error('تعذر إزالة علامات المعالجة من قالب Word.');
+  if (unmatched.length) console.warn('Amin Word template review required: unmatched new paragraphs were not inserted to protect original layout.', unmatched);
   return serialized;
 }
-
 function setTemplateMarkerText(paragraph: Element, marker: string, xmlDoc: XMLDocument, ns: string): void {
   const textNodes = Array.from(paragraph.getElementsByTagNameNS(ns, 't'));
   if (!textNodes.length) {
