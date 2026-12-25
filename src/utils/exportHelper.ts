@@ -420,11 +420,12 @@ function replaceDocxBodyXml(documentXml: string, content: string, _templateId: s
     });
     return (2 * overlap) / (a.length + b.length);
   };
-  const replaceParagraphTextPreservingRuns = (paragraph: Element, value: string) => {
+  const replaceParagraphTextPreservingRuns = (paragraph: Element, value: string, includeTextBox = false) => {
     const textNodes = Array.from(paragraph.getElementsByTagNameNS(ns, 't')).filter((node) => {
       let owner: Element | null = node.parentElement;
       while (owner && owner !== paragraph) {
-        if (['txbxContent', 'drawing', 'pict'].includes(owner.localName)) return false;
+        if (['drawing', 'pict'].includes(owner.localName)) return false;
+        if (owner.localName === 'txbxContent' && !includeTextBox) return false;
         owner = owner.parentElement;
       }
       return true;
@@ -492,7 +493,7 @@ function replaceDocxBodyXml(documentXml: string, content: string, _templateId: s
   // matching Word style sample captured by prepareDocxTemplateBlob.
   const styleSources = new Map<string, Element>();
   Array.from(parent.children).forEach((child) => {
-    const marker = paragraphText(child).match(/^\\[\\[AMIN_STYLE_([A-Z_]+)\\]\\]$/);
+    const marker = paragraphText(child).match(/^\[\[AMIN_STYLE_([A-Z_]+)\]\]$/);
     if (marker) styleSources.set(marker[1], child);
   });
   unmatched.forEach(({ line, lineIndex }) => {
@@ -547,10 +548,12 @@ function replaceDocxBodyXml(documentXml: string, content: string, _templateId: s
   const role = options.sidebarRole || options.clientRole || '';
   Array.from(xmlDoc.getElementsByTagNameNS(ns, 'txbxContent')).forEach((box) => {
     const boxParagraphs = Array.from(box.children).filter((node) => (node as Element).localName === 'p') as Element[];
-    const firstText = boxParagraphs[0] ? paragraphText(boxParagraphs[0]) : '';
+    const firstText = boxParagraphs[0]
+      ? Array.from(boxParagraphs[0].getElementsByTagNameNS(ns, 't')).map((node) => node.textContent || '').join('').trim()
+      : '';
     if (normalize(firstText) !== normalize('الموضوع') || boxParagraphs.length < 4) return;
     [[1, subject], [2, session], [3, role]].forEach(([index, value]) => {
-      if (value) replaceParagraphTextPreservingRuns(boxParagraphs[Number(index)], String(value));
+      if (value) replaceParagraphTextPreservingRuns(boxParagraphs[Number(index)], String(value), true);
     });
   });
 
