@@ -561,7 +561,7 @@ function replaceDocxBodyXml(documentXml: string, content: string, _templateId: s
       .filter((paragraph) => textOfBoxParagraph(paragraph).length > 0);
     if (!valueParagraphs.length) return;
 
-    const words = subject.trim().split(/\\s+/).filter(Boolean);
+    const words = subject.trim().split(/\s+/).filter(Boolean);
     const chunks: string[] = [];
     let wordCursor = 0;
     for (let index = 0; index < valueParagraphs.length; index += 1) {
