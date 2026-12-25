@@ -69,6 +69,162 @@ function sanitizeStoragePart(value: string): string {
   return String(value || 'default').replace(/[^a-zA-Z0-9_-]/g, '_');
 }
 
+type PrivacyEntry = { token: string; original: string };
+type PrivacyResult = { payload: Record<string, any>; entries: PrivacyEntry[]; status: 'masked' | 'none' | 'unavailable' };
+
+function privacyMapStorageKey(userId: string | undefined, jobId: string): string {
+  return \`amin_privacy_map_\${sanitizeStoragePart(userId || 'default')}_\${sanitizeStoragePart(jobId)}\`;
+}
+
+function readPrivacyEntries(userId: string | undefined, jobId: string): PrivacyEntry[] {
+  try {
+    const raw = localStorage.getItem(privacyMapStorageKey(userId, jobId));
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((entry) =>
+      entry && typeof entry.token === 'string' && typeof entry.original === 'string'
+    ) : [];
+  } catch { return []; }
+}
+
+function publishPrivacyStatus(jobId: string, status: PrivacyResult['status']): void {
+  const messages = {
+    masked: 'تم إخفاء البيانات الشخصية التي أمكن التعرف عليها قبل الإرسال. قد تبقى بيانات أخرى لم يتمكن النظام من اكتشافها.',
+    none: 'لم يتم التعرف على بيانات شخصية قابلة للإخفاء في المدخلات؛ قد تبقى بيانات غير مكتشفة.',
+    unavailable: 'تعذر حفظ خريطة الإخفاء محلياً؛ ستستمر المهمة بالبيانات الأصلية دون تعطيل.',
+  };
+  try {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('amin-privacy-status', {
+        detail: { jobId, status, message: messages[status] },
+      }));
+    }
+  } catch {}
+}
+
+function privacyCategoryForKey(key: string): string | null {
+  if (/(?:national.?id|national.?number|identity.?number|رقم.?قومي|بطاقة.?رقم)/i.test(key)) return 'NATIONAL_ID';
+  if (/(?:phone|mobile|telephone|هاتف|موبايل|تليفون)/i.test(key)) return 'PHONE';
+  if (/(?:address|العنوان|عنوان)/i.test(key)) return 'ADDRESS';
+  if (/(?:case.?number|رقم.?الدعوى|رقم.?القضية|رقم.?الجنحة|رقم.?الاستئناف)/i.test(key)) return 'CASE_NUMBER';
+  if (/(?:email|البريد.?الإلكتروني)/i.test(key)) return 'EMAIL';
+  if (/(?:client.?name|opponent.?name|party.?name|plaintiff.?name|defendant.?name|applicant.?name|owner.?name|clientName|opponentName|اسم.?الموكل|اسم.?الخصم|اسم.?المدعي|اسم.?المدعى.?عليه|اسم.?الطالب|اسم.?صاحب)/i.test(key)) return 'PARTY';
+  return null;
+}
+
+function maskLegalJobPayload(payload: Record<string, any>, userId: string | undefined, jobId: string): PrivacyResult {
+  const key = privacyMapStorageKey(userId, jobId);
+  let entries: PrivacyEntry[] = [];
+  let hadStoredMap = false;
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        entries = parsed.filter((entry) => entry && typeof entry.token === 'string' && typeof entry.original === 'string');
+        hadStoredMap = true;
+      }
+    }
+  } catch {
+    return { payload, entries: [], status: 'unavailable' };
+  }
+
+  const candidates: Array<{ original: string; category: string }> = [];
+  const addCandidate = (value: unknown, category: string) => {
+    if (typeof value !== 'string') return;
+    const original = value.trim();
+    if (original.length < 3 || /^\[[A-Z_]+_\d+\]$/.test(original)) return;
+    if (!candidates.some((item) => item.original === original)) candidates.push({ original, category });
+  };
+  const inspect = (value: any, field = '') => {
+    if (typeof value === 'string') {
+      const category = privacyCategoryForKey(field);
+      if (category) addCandidate(value, category);
+      if (/^[\[{]/.test(value.trim())) {
+        try {
+          const parsed = JSON.parse(value);
+          if (parsed && typeof parsed === 'object') inspect(parsed, field);
+        } catch {}
+      }
+      return;
+    }
+    if (Array.isArray(value)) { value.forEach((item) => inspect(item, field)); return; }
+    if (value && typeof value === 'object') {
+      Object.entries(value).forEach(([childKey, child]) => inspect(child, childKey));
+    }
+  };
+  if (!hadStoredMap) {
+    inspect(payload);
+    const scanText = (value: any) => {
+      if (typeof value === 'string') {
+        const patterns: Array<[RegExp, string]> = [
+          [/(?:^|[^\p{L}\p{N}])([0-9٠-٩۰-۹]{14})(?=$|[^\p{L}\p{N}])/gu, 'NATIONAL_ID'],
+          [/(?:^|[^\p{L}\p{N}])(01[0125][0-9٠-٩۰-۹]{8})(?=$|[^\p{L}\p{N}])/gu, 'PHONE'],
+          [/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, 'EMAIL'],
+        ];
+        for (const [pattern, category] of patterns) {
+          for (const match of value.matchAll(pattern)) {
+            const found = match[1] || match[0];
+            addCandidate(found, category);
+          }
+        }
+        if (/^[\[{]/.test(value.trim())) {
+          try { const parsed = JSON.parse(value); if (parsed && typeof parsed === 'object') scanText(parsed); } catch {}
+        }
+      } else if (Array.isArray(value)) value.forEach(scanText);
+      else if (value && typeof value === 'object') Object.values(value).forEach(scanText);
+    };
+    scanText(payload);
+    const counters: Record<string, number> = {};
+    for (const candidate of candidates.sort((a, b) => b.original.length - a.original.length)) {
+      counters[candidate.category] = (counters[candidate.category] || 0) + 1;
+      entries.push({ original: candidate.original, token: \`[\${candidate.category}_\${String(counters[candidate.category]).padStart(2, '0')}]\` });
+    }
+    try {
+      localStorage.setItem(key, JSON.stringify(entries));
+      if (localStorage.getItem(key) !== JSON.stringify(entries)) throw new Error('privacy map persistence failed');
+    } catch {
+      return { payload, entries: [], status: 'unavailable' };
+    }
+  }
+
+  const replaceText = (value: string): string => {
+    let result = value;
+    for (const entry of entries) {
+      if (entry.original) result = result.split(entry.original).join(entry.token);
+    }
+    return result;
+  };
+  const transform = (value: any): any => {
+    if (typeof value === 'string') {
+      if (/^[\[{]/.test(value.trim())) {
+        try {
+          const parsed = JSON.parse(value);
+          if (parsed && typeof parsed === 'object') return JSON.stringify(transform(parsed));
+        } catch {}
+      }
+      return replaceText(value);
+    }
+    if (Array.isArray(value)) return value.map(transform);
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(Object.entries(value).map(([childKey, child]) => [childKey, transform(child)]));
+    }
+    return value;
+  };
+  return {
+    payload: transform(payload),
+    entries,
+    status: entries.length ? 'masked' : 'none',
+  };
+}
+
+function restorePrivacyText(value: string, entries: PrivacyEntry[]): string {
+  let result = value;
+  for (const entry of entries) {
+    if (entry.token) result = result.split(entry.token).join(entry.original);
+  }
+  return result;
+}
+
 /** Stable local identity for a drafting snapshot; ignores volatile updatedAt fields. */
 export function getDraftCaseFingerprint(input: any): string {
   let context: any = input?.caseContext || null;
@@ -345,6 +501,13 @@ async function requestSavedJob<T extends Record<string, any>>(
   const hasProvidedPayload = Object.values(jobPayload).some((value) => value !== undefined && value !== null && String(value).length > 0);
   const savedPayload = type === 'counter-brief' && recoveryScopeKey ? readDraftJobPayload(userId, initialDraftFingerprint, jobId) : readTaskPayload(type, userId);
   if (!hasProvidedPayload && savedPayload) jobPayload = savedPayload as T;
+  const privacyEnabled = ['counter-brief', 'deconstruct', 'reply'].includes(type);
+  const privacyResult = privacyEnabled
+    ? maskLegalJobPayload(jobPayload, userId, jobId)
+    : { payload: jobPayload, entries: [] as PrivacyEntry[], status: 'none' as const };
+  jobPayload = privacyResult.payload as T;
+  if (privacyEnabled) publishPrivacyStatus(jobId, privacyResult.status);
+  const privacyEntries = privacyResult.entries;
   if (Object.values(jobPayload).some((value) => value !== undefined && value !== null && String(value).length > 0)) {
     saveTaskPayload(type, userId, jobPayload, recoveryScopeKey);
     if (type === 'counter-brief' && recoveryScopeKey) saveDraftJobPayload(userId, initialDraftFingerprint, jobId, jobPayload);
@@ -458,6 +621,7 @@ async function requestSavedJob<T extends Record<string, any>>(
   // Batch image uploads first create all server-side job records, then start the ordered queue.
   if (type === 'ocr' && lifecycle?.enqueueOnly) return '';
   let lastText = '';
+  let lastDisplayedText = '';
   let lastReportedOcrStatus = '';
   let transientFailures = 0;
   let consecutiveNotFound = 0;
@@ -498,21 +662,25 @@ async function requestSavedJob<T extends Record<string, any>>(
         }
       }
       const currentText = String(data?.partialResult || data?.result || '');
-      // Worker heartbeat updates updatedAt even when the model emits no text.
-      // Only newly generated text counts as actual generation progress.
+      // Keep checkpoints masked on-device/server; only restore values for the visible UI.
+      const restoredCurrentText = restorePrivacyText(currentText, privacyEntries);
       if (currentText.length > lastText.length && currentText.startsWith(lastText)) {
-        const delta = currentText.slice(lastText.length);
+        const delta = restoredCurrentText.startsWith(lastDisplayedText)
+          ? restoredCurrentText.slice(lastDisplayedText.length)
+          : restoredCurrentText;
         if (delta && onChunk) onChunk(delta);
         lastText = currentText;
+        lastDisplayedText = restoredCurrentText;
         saveTaskPartial(type, userId, lastText, recoveryScopeKey);
       } else if (currentText && !lastText) {
-        if (onChunk) onChunk(currentText);
+        if (onChunk) onChunk(restoredCurrentText);
         lastText = currentText;
+        lastDisplayedText = restoredCurrentText;
         saveTaskPartial(type, userId, lastText, recoveryScopeKey);
       }
 
       if (data.status === 'completed') {
-        const result = String(data.result || lastText);
+        const result = restorePrivacyText(String(data.result || lastText), privacyEntries);
         if (type === 'ocr' && storageScope) updateSavedOcrJob(storageScope, userId, jobId, 'completed');
         else if (hasLocalJobReference()) storage?.removeItem(key);
         clearTaskRecovery(type, userId, recoveryScopeKey);
