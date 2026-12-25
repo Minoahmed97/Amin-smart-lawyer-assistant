@@ -6,7 +6,6 @@ import { SmartDocumentEditor } from './SmartDocumentEditor.tsx';
 import { DefensesCodexView } from './DefensesCodexView.tsx';
 import { LegalVaultView } from './LegalVaultView.tsx';
 import { CommunityWallView } from './CommunityWallView.tsx';
-import { ClaudeLegalReviewView } from './ClaudeLegalReviewView.tsx';
 import { BroadcastBanner } from './BroadcastBanner.tsx';
 import { AdminApiModal } from './AdminApiModal.tsx';
 import { DraftingFormData, LegalCaseContext, LegalCaseResult, DeconstructionDraftingTransfer } from '../types.ts';
@@ -52,10 +51,10 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
   };
 
   // Tab State Persistence
-  const [activeTab, setActiveTab] = useState<'draft' | 'deconstruct' | 'qualify' | 'editor' | 'defenses' | 'vault' | 'community' | 'claude-review'>(() => {
+  const [activeTab, setActiveTab] = useState<'draft' | 'deconstruct' | 'qualify' | 'editor' | 'defenses' | 'vault' | 'community'>(() => {
     try {
       const savedTab = persistentStorage.getItem('judicial_active_tab', '');
-      if (savedTab && ['draft', 'deconstruct', 'qualify', 'editor', 'defenses', 'vault', 'community', 'claude-review'].includes(savedTab)) {
+      if (savedTab && ['draft', 'deconstruct', 'qualify', 'editor', 'defenses', 'vault', 'community'].includes(savedTab)) {
         return savedTab === 'draft' ? 'deconstruct' : savedTab === 'qualify' ? 'editor' : savedTab as any;
       }
     } catch {}
@@ -96,14 +95,9 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
   // Shared form data for cross-tab workflows
   const [draftingData, setDraftingData] = useState<Partial<DraftingFormData>>({});
   const [editorInitialDocument, setEditorInitialDocument] = useState<{ content: string; title: string; revision: number }>({ content: '', title: '', revision: 0 });
-  const [claudeReviewInitialText, setClaudeReviewInitialText] = useState('');
   const handleOpenDraftInEditor = (content: string, title = 'مستند قضائي') => {
     setEditorInitialDocument({ content, title, revision: Date.now() });
     setActiveTab('editor');
-  };
-  const handleOpenDraftInClaudeReview = (content: string) => {
-    setClaudeReviewInitialText(content);
-    setActiveTab('claude-review');
   };
 
   const [legalCases, setLegalCases] = useState<LegalCaseRecord[]>([]);
@@ -174,7 +168,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
     setActiveTab('deconstruct');
   };
 
-  const handleTabChange = (targetTab: 'draft' | 'deconstruct' | 'qualify' | 'editor' | 'defenses' | 'vault' | 'community' | 'claude-review') => {
+  const handleTabChange = (targetTab: 'draft' | 'deconstruct' | 'qualify' | 'editor' | 'defenses' | 'vault' | 'community') => {
     if (targetTab === 'qualify') { setActiveTab('editor'); return; }
     if (targetTab === 'draft') {
       setAiWorkMode('drafting');
@@ -511,7 +505,6 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
   };
 
   const selectedLegalCase = legalCases.find((row) => row.case_id === activeCaseId) || null;
-  const latestDraftForReview = (draftingData.caseContext?.results || []).filter((item) => item.kind === 'drafting' && item.content?.trim()).sort((a, b) => String(b.updatedAt || b.createdAt).localeCompare(String(a.updatedAt || a.createdAt)))[0]?.content || '';
   const casePreviewMaterial = selectedLegalCase?.case_data?.materials
     ?.slice()
     .reverse()
@@ -680,15 +673,8 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
                 caseSelectionRevision={caseSelectionRevision}
                     onSwitchTab={handleTabChange}
                 onOpenInEditor={handleOpenDraftInEditor}
-                onOpenInClaudeReview={handleOpenDraftInClaudeReview}
               />
-            </div>
-
-            <div style={{ display: activeTab === 'claude-review' ? 'block' : 'none' }}>
-              <ClaudeLegalReviewView userId={userId} caseContext={draftingData.caseContext} initialDraftText={claudeReviewInitialText || latestDraftForReview} />
-            </div>
-
-            <div style={{ display: activeTab === 'editor' ? 'block' : 'none' }}>
+            </div><div style={{ display: activeTab === 'editor' ? 'block' : 'none' }}>
               <SmartDocumentEditor
                 officeName={userName}
                 userId={userId}
