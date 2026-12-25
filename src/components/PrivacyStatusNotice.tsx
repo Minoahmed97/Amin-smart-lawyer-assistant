@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 
-type PrivacyNotice = { jobId: string; status: 'masked' | 'none' | 'unavailable'; message: string };
+type PrivacyNotice = { jobId: string; status: 'masked' | 'none' | 'unavailable'; message: string; counts?: Record<string, number>; total?: number; phase?: 'before-send' };
 
 export const PrivacyStatusNotice: React.FC = () => {
   const [notice, setNotice] = useState<PrivacyNotice | null>(null);
@@ -17,6 +17,7 @@ export const PrivacyStatusNotice: React.FC = () => {
 
   if (!notice) return null;
   const warning = notice.status !== 'masked';
+  const labels: Record<string, string> = { PARTY: 'أسماء الأطراف', NATIONAL_ID: 'أرقام قومية', PHONE: 'أرقام هواتف', ADDRESS: 'عناوين', CASE_NUMBER: 'أرقام قضايا', EMAIL: 'بريد إلكتروني' };
   return (
     <div
       role="status"
@@ -25,7 +26,13 @@ export const PrivacyStatusNotice: React.FC = () => {
       dir="rtl"
     >
       <div className="flex items-start gap-3">
-        <span className="text-sm leading-7 flex-1">{notice.message} سيستمر التنفيذ أو الصياغة دون تعطيل.</span>
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="text-xs font-extrabold tracking-wide">فحص الخصوصية قبل الإرسال إلى Gemini</div>
+          <div className="text-sm leading-7">{notice.message}</div>
+          {notice.status === 'masked' && <div className="text-xs font-bold">عدد العناصر المحجوبة: {notice.total || 0}</div>}
+          {notice.counts && Object.keys(notice.counts).length > 0 && <div className="flex flex-wrap gap-2 text-xs">{Object.entries(notice.counts).map(([key, count]) => <span key={key} className="rounded-md bg-black/20 px-2 py-1">{labels[key] || key}: {count}</span>)}</div>}
+          <div className="text-xs opacity-90">سيستمر التنفيذ أو الصياغة دون تعطيل. ظهور الأسماء في النتيجة النهائية طبيعي بعد استعادتها محلياً، ولا يثبت وحده ما أُرسل.</div>
+        </div>
         <button type="button" onClick={() => setNotice(null)} className="shrink-0 rounded-md px-2 py-1 text-xs font-bold hover:bg-white/10" aria-label="إغلاق التنبيه">إغلاق</button>
       </div>
     </div>
