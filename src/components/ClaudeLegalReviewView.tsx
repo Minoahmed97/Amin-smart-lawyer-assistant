@@ -42,6 +42,18 @@ export const ClaudeLegalReviewView: React.FC<Props> = ({ userId, caseContext, in
     if (transferredText) setDocumentText(transferredText);
   }, [initialDraftText, latestDraft]);
 
+  useEffect(() => {
+    if (!caseContext?.caseId) return;
+    setDocumentType(caseContext.selectedDocumentType || '');
+    setCourt(caseContext.court || '');
+    setCaseNumber(caseContext.caseNumber || '');
+    setClientName(caseContext.clientName || '');
+    setClientRole(caseContext.clientRole || '');
+    setOpponentName(caseContext.opponentName || '');
+    setDefenses(caseContext.defenses || '');
+    setRequests(caseContext.requests || '');
+  }, [caseContext?.caseId]);
+
   const report = output ? section(output.result, 'REVIEW_REPORT') : '';
   const changeLog = output ? section(output.result, 'CHANGELOG') : '';
   const revisedDocument = output ? section(output.result, 'REVISED_DOCUMENT') : '';
