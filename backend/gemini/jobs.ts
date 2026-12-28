@@ -816,7 +816,7 @@ async function retryDeadlineDeconstructionJob( jobId: string, userId: string, pa
   return true;
 }
 
-async function requeueDraftingStage(jobId: string, userId: string, partialText: string): Promise<void> {
+async function requeueDraftingStage(jobId: string, userId: string, partialText: string, delaySeconds = 0): Promise<void> {
   const currentResponse = await neonJobStore(
     `${JOB_TABLE}?select=payload,partial_result&id=eq.${encodeURIComponent(jobId)}&user_id=eq.${encodeURIComponent(userId)}&task_type=eq.counter-brief&status=eq.running&limit=1`,
   );
@@ -838,9 +838,9 @@ async function requeueDraftingStage(jobId: string, userId: string, partialText: 
   const changed = await updated.json().catch(() => []);
   if (!Array.isArray(changed) || !changed.length) return;
   try {
-    await enqueueDurableAiJob(jobId);
+    await enqueueDurableAiJob(jobId, delaySeconds);
   } catch (queueError: any) {
-    scheduleBackground(dispatchQueuedJob(jobId));
+    if (delaySeconds <= 45) scheduleBackground(dispatchQueuedJob(jobId));
     console.warn('Drafting stage continuation delivery deferred:', safeDiagnosticMessage(queueError?.message || queueError));
   }
   console.info('Drafting stage checkpoint queued:', JSON.stringify({
@@ -983,8 +983,32 @@ async function processJob(jobId: string, userId: string, token: string, taskType
           await patchJob(jobId, userId, { error: null });
         } catch (reviewError: any) {
           console.warn('[legal-review] failed', { jobId, taskType, durationMs: Date.now() - reviewStartedAt, error: safeDiagnosticMessage(reviewError?.message || reviewError) });
+          const reviewAttempts = Math.max(0, Number(payload._draftingReviewRetryCount || 0));
+          if (reviewAttempts < 5) {
+            const nextPayload = {
+              ...payload,
+              _draftingReviewPending: '1',
+              _draftingReviewRetryCount: String(reviewAttempts + 1),
+              _draftingReviewLastError: safeDiagnosticMessage(reviewError?.message || reviewError),
+            };
+            await patchJob(jobId, userId, {
+              payload: nextPayload,
+              partial_result: firstStageText,
+              error: 'legal-review-retry',
+            });
+            const retryDelaySeconds = Math.min(300, 20 * (2 ** reviewAttempts));
+            console.warn('[legal-review] retry queued', {
+              jobId,
+              taskType,
+              attempt: reviewAttempts + 1,
+              nextAttemptInSeconds: retryDelaySeconds,
+              preservedDraftCharacters: firstStageText.length,
+            });
+            await requeueDraftingStage(jobId, userId, firstStageText, retryDelaySeconds);
+            return;
+          }
           reviewFailed = true;
-          streamError = 'تعذر إكمال مراجعة المستند وتعديله في الجولة الثانية. احتُفظ بالتقرير والمرحلة الأولى ولم يُعتمد مستند غير مكتمل.';
+          streamError = 'تعذر إكمال المراجعة القانونية بعد خمس محاولات تلقائية. تم الاحتفاظ بالصياغة الأصلية وعرضها، ولم تُعتمد كمستند تمت مراجعته.';
         }
       } else if (!isDeconstructionReport) {
         reviewFailed = true;
@@ -1342,7 +1366,7 @@ export default async function handler(req: any, res: any) {
       return res.status(200).json({
         jobId: job.id,
         status: job.status,
-        stage: job.status === 'running' && job.error === 'legal-review' ? 'reviewing' : (job.status === 'running' ? 'drafting' : job.status),
+        stage: (job.status === 'running' && (job.error === 'legal-review' || job.error === 'legal-review-retry')) || (job.status === 'queued' && String(job.payload?._draftingReviewPending || '') === '1') ? 'reviewing' : (job.status === 'running' ? 'drafting' : job.status),
         partialResult: job.partial_result || '',
         result: job.result || '',
         error: job.error || null,
