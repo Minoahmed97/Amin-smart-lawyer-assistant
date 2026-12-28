@@ -10,7 +10,7 @@ import {
   getSavedDraftJobReference,
   clearSavedDraftJobReference,
 } from '../services/aiService.ts';
-import { findSimilarModels, getAllLawModels } from '../utils/legalVaultService.ts';
+import { findSimilarModels, findBestDraftingModel, getAllLawModels } from '../utils/legalVaultService.ts';
 import {
   FileText,
   Sparkles,
@@ -137,6 +137,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
   const [vaultModelsCount, setVaultModelsCount] = useState<number>(0);
   const [vaultModelChoices, setVaultModelChoices] = useState<LawModelItem[]>([]);
   const [recommendedVaultModelId, setRecommendedVaultModelId] = useState('');
+  const [vaultModelFallback, setVaultModelFallback] = useState(false);
   const [selectedVaultModelId, setSelectedVaultModelId] = useState('');
   const [vaultUseMode, setVaultUseMode] = useState<'exact' | 'structure' | 'style'>('structure');
   const [showVaultModelDialog, setShowVaultModelDialog] = useState(false);
@@ -514,23 +515,34 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
       const workType = formData.customJudicialWorkType?.trim()
         || (formData.judicialWorkType === '__custom__' ? '' : formData.judicialWorkType?.trim())
         || formData.briefType?.trim()
-        || String(formData.caseContext?.selectedDocumentType || '').trim();
-      const choices = getAllLawModels(userId)
-        .filter((model) => String(model.content || '').trim())
-        .length
-        ? findSimilarModels({
-            courtType: formData.courtType,
-            briefType: formData.briefType,
-            judicialWorkType: workType,
-            factsOrSubject: formData.facts,
-          }, userId).slice(0, 10)
-        : [];
+        || String(formData.caseContext?.selectedDocumentType || '').trim()
+        || String(formData.sourceDocumentType || '').trim();
+      const allModels = getAllLawModels(userId)
+        .filter((model) => String(model.content || '').trim());
+      const criteria = {
+        courtType: formData.courtType,
+        briefType: formData.briefType,
+        judicialWorkType: workType,
+        factsOrSubject: formData.facts,
+      };
+      // Never let subject-matter similarity override the requested document
+      // type. Prefer a type-compatible exemplar; expose the full vault only
+      // when no compatible model can be found.
+      const bestCompatibleModel = workType
+        ? findBestDraftingModel(criteria, userId)
+        : null;
+      const choices = bestCompatibleModel
+        ? [bestCompatibleModel]
+        : allModels.length
+          ? findSimilarModels(criteria, userId).slice(0, 10)
+          : [];
       if (!choices.length) {
         setDraftError('لا توجد نماذج محفوظة في الخزينة. أضف نموذجاً أولاً ثم ابدأ الصياغة.');
         return;
       }
+      setVaultModelFallback(!bestCompatibleModel);
       setVaultModelChoices(choices);
-      setRecommendedVaultModelId(choices[0].id);
+      setRecommendedVaultModelId(bestCompatibleModel?.id || '');
       setSelectedVaultModelId(choices[0].id);
       setVaultUseMode('structure');
       setShowVaultModelDialog(true);
@@ -742,9 +754,11 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
           <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-amber-500/50 bg-[#0f172a] p-4 sm:p-6 text-white shadow-2xl space-y-4" dir="rtl">
             <div className="flex items-center gap-2 text-amber-300">
               <FolderArchive className="w-5 h-5" />
-              <h3 id="vault-model-confirm-title" className="font-bold text-lg">تأكيد نموذج الخزينة قبل الصياغة</h3>
+              <h3 id="vault-model-confirm-title" className="font-bold text-lg">{vaultModelFallback ? 'اختيار يدوي لنموذج الخزينة' : 'النموذج المتوافق مع نوع المستند'}</h3>
             </div>
-            <p className="text-sm leading-7 text-slate-300">رشّح أمين النموذج الأقرب لموضوعك. راجع الاختيار، ويمكنك اختيار نموذج آخر. لن يُرسل أي طلب إلى Gemini قبل تأكيدك.</p>
+            <p className="text-sm leading-7 text-slate-300">{vaultModelFallback
+              ? 'لم يعثر أمين على نموذج متوافق مع نوع المستند المطلوب. لذلك أظهر لك نماذج الخزينة لتختار يدويًا نموذجًا بديلًا. لن يُرسل أي طلب إلى Gemini قبل تأكيدك.'
+              : 'حدد أمين نموذجًا متوافقًا مع نوع المستند المطلوب. يعرض لك النموذج المناسب فقط بدل خلط المذكرات بصحف الدعاوى. لن يُرسل أي طلب إلى Gemini قبل تأكيدك.'}</p>
             <div className="space-y-2">
               {vaultModelChoices.map((model) => (
                 <label key={model.id} className={`block rounded-xl border p-3 cursor-pointer transition-colors ${selectedVaultModelId === model.id ? 'border-amber-400 bg-amber-950/40' : 'border-slate-700 bg-slate-900/70'}`}>
