@@ -1592,9 +1592,8 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
                     املأ البيانات والوقائع على اليمين ثم اضغط زر الصياغة القضائية لإنشاء المذكرة كاملة.
                   </p>
                 </div>
-              )}
+              ) : null}
             </div>
-            <LegalStatuteVerificationReport raw={statuteVerification.report} />
 
             {generatedBrief && (
               <div className="bg-slate-900/90 border border-slate-700/80 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3 shadow-md">
