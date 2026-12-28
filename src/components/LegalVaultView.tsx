@@ -21,6 +21,7 @@ import {
   updateLawModel,
   deleteLawModel,
   clearAllLawModels,
+  getLawModelAnalyses,
 } from '../utils/legalVaultService.ts';
 import { FileUploadZone } from './FileUploadZone.tsx';
 import { saveLegalDocTemplate, getLegalDocTemplates, deleteLegalDocTemplate, classifyLegalDocument, LegalDocTemplate } from '../utils/legalTemplateService.ts';
@@ -40,6 +41,7 @@ export const LegalVaultView: React.FC<LegalVaultViewProps> = ({
   onModelsCountChanged,
 }) => {
   const [models, setModels] = useState<LawModelItem[]>([]);
+  const [modelAnalyses, setModelAnalyses] = useState<Record<string, { documentType: string; courtType: string; legalSubject: string; classificationConfidence: 'high' | 'medium' | 'low' }>>({});
   const [selectedModel, setSelectedModel] = useState<LawModelItem | null>(null);
   const [isAddingNew, setIsAddingNew] = useState(false);
   const [formTitle, setFormTitle] = useState('');
@@ -72,6 +74,7 @@ export const LegalVaultView: React.FC<LegalVaultViewProps> = ({
   const refreshModels = () => {
     const list = getAllLawModels(userId);
     setModels(list);
+    setModelAnalyses(getLawModelAnalyses(userId));
     if (onModelsCountChanged) {
       onModelsCountChanged(list.length);
     }
@@ -489,6 +492,18 @@ export const LegalVaultView: React.FC<LegalVaultViewProps> = ({
                       <p className="text-[11px] text-amber-200/80 bg-amber-950/30 px-2 py-1 rounded border border-amber-900/30 line-clamp-1">
                         {model.notes}
                       </p>
+                    )}
+
+                    {modelAnalyses[model.id] && (
+                      <div className="rounded-lg border border-emerald-900/50 bg-emerald-950/20 px-2 py-1.5 space-y-1">
+                        <div className="text-[10px] font-bold text-emerald-300">
+                          تحليل أمين: {modelAnalyses[model.id].documentType}
+                          {modelAnalyses[model.id].classificationConfidence === 'low' ? ' · يحتاج تحقق' : ''}
+                        </div>
+                        <div className="text-[10px] text-slate-300">
+                          المحكمة: {modelAnalyses[model.id].courtType} · الموضوع: {modelAnalyses[model.id].legalSubject}
+                        </div>
+                      </div>
                     )}
 
                     <p className="text-[11px] text-slate-400 line-clamp-2 leading-relaxed">
