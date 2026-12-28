@@ -24,16 +24,21 @@ type CachedVaultModelAnalysis = {
   id: string;
   searchableText: string;
   styleProfile: string;
+  documentType: string;
+  courtType: string;
+  legalSubject: string;
+  sections: string[];
+  classificationConfidence: 'high' | 'medium' | 'low';
 };
 
 type CachedVaultAnalysis = {
-  version: 2;
+  version: 3;
   vaultSignature: string;
   models: CachedVaultModelAnalysis[];
 };
 
 function getVaultAnalysisStorageKey(userId?: string): string {
-  return getScopedStorageKey(userId) + '_analysis_v2';
+  return getScopedStorageKey(userId) + '_analysis_v3';
 }
 
 function invalidateVaultAnalysis(userId?: string): void {
@@ -59,14 +64,81 @@ function getVaultSignature(models: LawModelItem[]): string {
   ].join(':')).join('|');
 }
 
+function inferVaultModelProfile(model: LawModelItem): Omit<CachedVaultModelAnalysis, 'id' | 'searchableText' | 'styleProfile'> {
+  const content = String(model.content || '').slice(0, 30000);
+  const normalized = normalizeVaultText(content);
+  const titleAndMetadata = normalizeVaultText(`${model.title || ''} ${model.judicialWorkType || ''} ${model.category || ''}`);
+  const has = (pattern: RegExp) => pattern.test(normalized);
+  const typeSignals: Array<{ type: string; pattern: RegExp; weight: number }> = [
+    { type: 'طعن بالنقض', pattern: /(?:صحيفه|اسباب)?\s*الطعن بالنقض|محكمه النقض/, weight: 12 },
+    { type: 'مذكرة تعقيب', pattern: /مذكره.{0,35}تعقيب|تعقيبا على المذكره/, weight: 12 },
+    { type: 'مذكرة رد', pattern: /مذكره.{0,35}(?:رد|جوابيه)|الرد على مذكره/, weight: 12 },
+    { type: 'مذكرة دفاع', pattern: /مذكره.{0,35}(?:بدفاع|دفاع)|مذكره مقدمه من/, weight: 11 },
+    { type: 'صحيفة دعوى صحة توقيع', pattern: /(?:صحيفه دعوي|دعوي) صحه توقيع|دعوى صحه التوقيع/, weight: 12 },
+    { type: 'صحيفة دعوى صحة ونفاذ', pattern: /(?:صحيفه دعوي|دعوي) صحه ونفاذ/, weight: 12 },
+    { type: 'صحيفة استئناف', pattern: /صحيفه استئناف|استئناف الحكم/, weight: 11 },
+    { type: 'صحيفة دعوى', pattern: /صحيفه دعوي|اقامه الدعوي|المدعي.{0,80}المدعي عليه/, weight: 9 },
+    { type: 'حافظة مستندات', pattern: /حافظه مستندات|حافظه مستند/, weight: 10 },
+    { type: 'إعلان قضائي', pattern: /اعلان على يد محضر|اعلان رسمي/, weight: 10 },
+    { type: 'إنذار', pattern: /انذار رسمي|انذار على يد محضر/, weight: 9 },
+  ];
+  const scored = typeSignals.map((signal) => {
+    const matches = normalized.match(new RegExp(signal.pattern.source, 'g')) || [];
+    return { type: signal.type, score: matches.length * signal.weight };
+  }).sort((a, b) => b.score - a.score);
+  let documentType = scored[0]?.score ? scored[0].type : '';
+  let classificationConfidence: 'high' | 'medium' | 'low' =
+    scored[0]?.score >= 22 ? 'high' : scored[0]?.score >= 10 ? 'medium' : 'low';
+  if (!documentType) {
+    const fallback = canonicalDocumentType(`${model.judicialWorkType || ''} ${model.title || ''} ${model.category || ''}`);
+    documentType = fallback || 'غير محدد';
+  }
+  // Explicit content evidence outranks a filename/title label; metadata is only a fallback.
+  if (scored[0]?.score && scored[0].score >= 10) classificationConfidence = scored[0].score >= 22 ? 'high' : 'medium';
+  else if (titleAndMetadata.includes('مذكره')) documentType = canonicalDocumentType(model.judicialWorkType || model.title || 'مذكرة');
+
+  let courtType = '';
+  if (has(/مجلس الدوله|محكمه القضاء الاداري|المحكمه الاداريه العليا|هيئه مفوضي الدوله|قضاء اداري/)) courtType = 'مجلس الدولة';
+  else if (has(/محكمه النقض|محكمه الاستئناف|المحكمه الابتدائيه|المحكمه الجزئيه|محكمه الاسره|محكمه مدنيه|محكمه الجنح|محكمه الجنايات/)) courtType = 'القضاء العادي';
+  if (!courtType) {
+    const meta = normalizeVaultText(`${model.category || ''} ${model.notes || ''} ${model.title || ''}`);
+    if (meta.includes('مجلس الدوله') || meta.includes('اداري')) courtType = 'مجلس الدولة';
+    else if (meta.includes('مدني') || meta.includes('جنائي') || meta.includes('اسره') || meta.includes('ابتدائي')) courtType = 'القضاء العادي';
+  }
+
+  const subjects = [
+    'صحة توقيع','صحة ونفاذ','تعويض','فسخ عقد','مطالبة مالية','إيجارات','طرد للغصب',
+    'أحوال شخصية','نفقة','طلاق','حضانة','ميراث','جنائي','تزوير','شيك','عمالي',
+    'قرار إداري','إلغاء قرار إداري','تسوية معاش','بدلات','إجازة مرضية','أقدمية',
+  ];
+  const subjectScores = subjects.map((subject) => {
+    const normalizedSubject = normalizeVaultText(subject);
+    const occurrences = normalized.split(normalizedSubject).length - 1;
+    return { subject, score: occurrences };
+  }).filter((item) => item.score > 0).sort((a, b) => b.score - a.score);
+  const legalSubject = subjectScores.slice(0, 4).map((item) => item.subject).join('، ') || 'غير محدد';
+
+  const sectionPatterns: Array<[RegExp, string]> = [
+    [/^(?:الوقائع|وقائع الدعوى|موجز الوقائع)/m, 'الوقائع'],
+    [/^(?:الدفاع|أوجه الدفاع|الدفوع|أسباب الدفاع)/m, 'الدفوع والدفاع'],
+    [/^(?:الأسانيد القانونية|السند القانوني|وحيث إن)/m, 'الأسانيد القانونية'],
+    [/^(?:الطلبات الختامية|الطلبات|بناء عليه|لهذه الأسباب)/m, 'الطلبات الختامية'],
+    [/^(?:الموضوع|موضوع الدعوى)/m, 'الموضوع'],
+    [/^(?:لدى محكمة|محكمة|السيد الأستاذ)/m, 'الافتتاح القضائي'],
+  ];
+  const sections = sectionPatterns.filter(([pattern]) => pattern.test(normalizeVaultText(content))).map(([, label]) => label);
+  return { documentType, courtType: courtType || 'غير محدد', legalSubject, sections, classificationConfidence };
+}
+
 function getCachedVaultAnalysis(models: LawModelItem[], userId?: string): CachedVaultAnalysis {
   const vaultSignature = getVaultSignature(models);
   const cacheKey = getVaultAnalysisStorageKey(userId);
   try {
     const raw = localStorage.getItem(cacheKey);
     const cached = raw ? JSON.parse(raw) as CachedVaultAnalysis : null;
-    if (cached?.version === 2 && cached.vaultSignature === vaultSignature &&
-        Array.isArray(cached.models) && cached.models.length === models.length) {
+    if (cached?.version === 3 && cached.vaultSignature === vaultSignature &&
+        Array.isArray(cached.models) && cached.models.length === models.length &&
+        cached.models.every((item) => typeof item.documentType === 'string' && typeof item.courtType === 'string')) {
       return cached;
     }
   } catch {}
@@ -74,7 +146,7 @@ function getCachedVaultAnalysis(models: LawModelItem[], userId?: string): Cached
   // This is the one-time local extraction for the current vault version.
   // Only compact descriptors are cached; source pleadings remain in the vault.
   const analysis: CachedVaultAnalysis = {
-    version: 2,
+    version: 3,
     vaultSignature,
     models: models.map((model) => ({
       id: model.id,
@@ -82,6 +154,7 @@ function getCachedVaultAnalysis(models: LawModelItem[], userId?: string): Cached
         `${model.title || ''} ${model.category || ''} ${model.judicialWorkType || ''} ${model.notes || ''} ${String(model.content || '').slice(0, 24000)}`,
       )].join(' '),
       styleProfile: deriveStyleProfile(String(model.content || ''), true),
+      ...inferVaultModelProfile(model),
     })),
   };
   try { localStorage.setItem(cacheKey, JSON.stringify(analysis)); } catch (error) {
