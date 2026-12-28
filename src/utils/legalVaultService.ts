@@ -163,6 +163,11 @@ function getCachedVaultAnalysis(models: LawModelItem[], userId?: string): Cached
   return analysis;
 }
 
+export function getLawModelAnalyses(userId?: string): Record<string, CachedVaultModelAnalysis> {
+  const models = getAllLawModels(userId).filter((model) => String(model.content || '').trim());
+  return Object.fromEntries(getCachedVaultAnalysis(models, userId).models.map((profile) => [profile.id, profile]));
+}
+
 async function sendVaultRequest(method:'GET'|'POST'|'DELETE',body?:any,id?:string){
  const token=getSessionToken();if(!token)return null;
  const headers:Record<string,string>={Authorization:`Bearer ${token}`};if(body)headers['Content-Type']='application/json';
