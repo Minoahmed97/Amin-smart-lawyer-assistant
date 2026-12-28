@@ -59,7 +59,7 @@ function hashVaultContent(value: string): string {
 function getVaultSignature(models: LawModelItem[]): string {
   return models.map((model) => [
     model.id, model.title || '', model.category || '',
-    model.judicialWorkType || '', model.notes || '',
+    model.judicialWorkType || '', model.notes || '', model.fileName || '',
     hashVaultContent(String(model.content || '')), model.createdAt || '',
   ].join(':')).join('|');
 }
@@ -82,11 +82,19 @@ function inferVaultModelProfile(model: LawModelItem): Omit<CachedVaultModelAnaly
     { type: 'إعلان قضائي', pattern: /اعلان على يد محضر|اعلان رسمي/, weight: 10 },
     { type: 'إنذار', pattern: /انذار رسمي|انذار على يد محضر/, weight: 9 },
   ];
+  const opening = normalizeVaultText(content.slice(0, 4500));
+  const openingMemoType = opening.includes('مذكره تعقيب') || opening.includes('مذكره تعقيبا')
+    ? 'مذكرة تعقيب'
+    : opening.includes('مذكره رد') || opening.includes('مذكره جوابيه')
+      ? 'مذكرة رد'
+      : opening.includes('مذكره بدفاع') || opening.includes('مذكره دفاع') || opening.includes('مذكره مقدمه من')
+        ? 'مذكرة دفاع'
+        : '';
   const scored = typeSignals.map((signal) => {
     const matches = normalized.match(new RegExp(signal.pattern.source, 'g')) || [];
     return { type: signal.type, score: matches.length * signal.weight };
   }).sort((a, b) => b.score - a.score);
-  let documentType = scored[0]?.score ? scored[0].type : '';
+  let documentType = openingMemoType || (scored[0]?.score ? scored[0].type : '');
   let classificationConfidence: 'high' | 'medium' | 'low' =
     scored[0]?.score >= 22 ? 'high' : scored[0]?.score >= 10 ? 'medium' : 'low';
   if (!documentType) {
@@ -126,7 +134,10 @@ function inferVaultModelProfile(model: LawModelItem): Omit<CachedVaultModelAnaly
     [/^(?:الموضوع|موضوع الدعوى)/m, 'الموضوع'],
     [/^(?:لدى محكمة|محكمة|السيد الأستاذ)/m, 'الافتتاح القضائي'],
   ];
-  const sections = sectionPatterns.filter(([pattern]) => pattern.test(normalizeVaultText(content))).map(([, label]) => label);
+  const normalizedLines = content.split(/\r?\n/).map((line) => normalizeVaultText(line)).filter(Boolean);
+  const sections = sectionPatterns
+    .filter(([pattern]) => normalizedLines.some((line) => pattern.test(line)))
+    .map(([, label]) => label);
   return { documentType, courtType: courtType || 'غير محدد', legalSubject, sections, classificationConfidence };
 }
 
