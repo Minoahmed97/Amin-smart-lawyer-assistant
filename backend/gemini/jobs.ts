@@ -984,29 +984,27 @@ async function processJob(jobId: string, userId: string, token: string, taskType
         } catch (reviewError: any) {
           console.warn('[legal-review] failed', { jobId, taskType, durationMs: Date.now() - reviewStartedAt, error: safeDiagnosticMessage(reviewError?.message || reviewError) });
           const reviewAttempts = Math.max(0, Number(payload._draftingReviewRetryCount || 0));
-          if (reviewAttempts < 5) {
-            const nextPayload = {
-              ...payload,
-              _draftingReviewPending: '1',
-              _draftingReviewRetryCount: String(reviewAttempts + 1),
-              _draftingReviewLastError: safeDiagnosticMessage(reviewError?.message || reviewError),
-            };
-            await patchJob(jobId, userId, {
-              payload: nextPayload,
-              partial_result: firstStageText,
-              error: 'legal-review-retry',
-            });
-            const retryDelaySeconds = Math.min(300, 20 * (2 ** reviewAttempts));
-            console.warn('[legal-review] retry queued', {
-              jobId,
-              taskType,
-              attempt: reviewAttempts + 1,
-              nextAttemptInSeconds: retryDelaySeconds,
-              preservedDraftCharacters: firstStageText.length,
-            });
-            await requeueDraftingStage(jobId, userId, firstStageText, retryDelaySeconds);
-            return;
-          }
+          const nextPayload = {
+            ...payload,
+            _draftingReviewPending: '1',
+            _draftingReviewRetryCount: String(reviewAttempts + 1),
+            _draftingReviewLastError: safeDiagnosticMessage(reviewError?.message || reviewError),
+          };
+          await patchJob(jobId, userId, {
+            payload: nextPayload,
+            partial_result: firstStageText,
+            error: 'legal-review-retry',
+          });
+          const retryDelaySeconds = Math.min(300, 20 * (2 ** Math.min(reviewAttempts, 4)));
+          console.warn('[legal-review] retry queued', {
+            jobId,
+            taskType,
+            attempt: reviewAttempts + 1,
+            nextAttemptInSeconds: retryDelaySeconds,
+            preservedDraftCharacters: firstStageText.length,
+          });
+          await requeueDraftingStage(jobId, userId, firstStageText, retryDelaySeconds);
+          return;
           reviewFailed = true;
           streamError = 'تعذر إكمال المراجعة القانونية بعد خمس محاولات تلقائية. تم الاحتفاظ بالصياغة الأصلية وعرضها، ولم تُعتمد كمستند تمت مراجعته.';
         }
