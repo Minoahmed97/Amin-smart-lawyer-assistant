@@ -142,6 +142,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
   const [selectedVaultModelId, setSelectedVaultModelId] = useState('');
   const [vaultUseMode, setVaultUseMode] = useState<'exact' | 'structure' | 'style'>('structure');
   const [showVaultModelDialog, setShowVaultModelDialog] = useState(false);
+  const [outputTab, setOutputTab] = useState<'document' | 'review'>('document');
   const [wordTemplates, setWordTemplates] = useState<LegalDocTemplate[]>([]);
   const [templateMode, setTemplateMode] = useState<'auto' | 'manual'>('auto');
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
@@ -1303,15 +1304,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
                 </div>
               </div>
 
-              {legalStrategyRecommendation && (
-                <div className="no-print mb-3 rounded-xl border border-amber-500/40 bg-amber-950/30 p-3 text-right">
-                  <div className="mb-2 flex items-center gap-2 text-sm font-bold text-amber-200">
-                    <Sparkles className="h-4 w-4" />
-                    <span>التوصية الاستراتيجية للمحامي — خارج المستند</span>
-                  </div>
-                  <div className="whitespace-pre-wrap text-xs leading-7 text-slate-200">{legalStrategyRecommendation}</div>
-                </div>
-              )}
+
               {generatedBrief && (
                 <div className="w-full flex flex-wrap items-center gap-2 rounded-lg border border-slate-700 bg-slate-950/60 p-2">
                   <label className="text-[11px] font-bold text-slate-300" htmlFor="word-template-mode">قالب الطباعة:</label>
@@ -1492,8 +1485,38 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
               </div>
             )}
 
+            {generatedBrief && (
+              <div className="flex gap-2 rounded-xl border border-slate-700 bg-slate-950/70 p-1 no-print" role="tablist" aria-label="أقسام مخرجات الصياغة">
+                <button type="button" role="tab" aria-selected={outputTab === 'document'} onClick={() => setOutputTab('document')} className={`flex-1 rounded-lg px-3 py-2 text-xs font-bold ${outputTab === 'document' ? 'bg-amber-600 text-white' : 'text-slate-300 hover:bg-slate-800'}`}>المستند النهائي</button>
+                <button type="button" role="tab" aria-selected={outputTab === 'review'} onClick={() => setOutputTab('review')} className={`flex-1 rounded-lg px-3 py-2 text-xs font-bold ${outputTab === 'review' ? 'bg-sky-700 text-white' : 'text-slate-300 hover:bg-slate-800'}`}>مراجعة ومصادر</button>
+              </div>
+            )}
             <div className="flex-1 bg-[#1e293b] border-2 border-slate-700/80 rounded-2xl p-4 sm:p-6 overflow-y-auto max-h-[850px] shadow-inner text-slate-100 relative">
-              {isLoading ? (
+              {outputTab === 'review' && generatedBrief ? (
+                <div className="space-y-4 text-right" dir="rtl">
+                  <div className="rounded-xl border border-sky-500/40 bg-sky-950/25 p-4">
+                    <h4 className="mb-2 flex items-center gap-2 text-sm font-bold text-sky-200"><Sparkles className="h-4 w-4" />مراجعة ومصادر — مخصصة للمحامي</h4>
+                    <p className="text-xs leading-6 text-slate-300">يعرض هذا القسم التوصيات والتحقق والنواقص خارج متن المستند. لا تُدرج ملاحظات هذا القسم تلقائيًا في المذكرة.</p>
+                  </div>
+                  {legalStrategyRecommendation ? (
+                    <div className="rounded-xl border border-amber-500/40 bg-amber-950/25 p-4">
+                      <h5 className="mb-2 text-sm font-bold text-amber-200">التوصية والتحليل القانوني</h5>
+                      <div className="whitespace-pre-wrap text-xs leading-7 text-slate-200">{legalStrategyRecommendation}</div>
+                    </div>
+                  ) : <p className="text-xs text-slate-400">لا توجد توصية استراتيجية منفصلة في هذه النتيجة.</p>}
+      
+                  <LegalFactsCompletenessReview
+                    sources={[
+                      { label: 'وقائع الصياغة الحالية', text: formData.facts || '' },
+                      { label: 'دفوع المحامي', text: formData.defenses || '' },
+                      { label: 'طلبات المحامي', text: formData.requests || '' },
+                      ...(formData.caseContext ? [{ label: 'ملف القضية والمستندات', text: JSON.stringify(formData.caseContext) }] : []),
+                    ].filter((source) => source.text.trim())}
+                    generatedText={generatedDocument}
+                    isComplete={!isLoading && !isRefining}
+                  />
+                </div>
+              ) : outputTab === 'document' && isLoading ? (
                 <div className="h-full flex flex-col items-center justify-center py-24 sm:py-28 text-center gap-4">
                   <div className="w-16 h-16 rounded-2xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400 animate-pulse">
                     <Scale className="w-8 h-8" />
@@ -1508,7 +1531,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
                   </div>
                   <Loader2 className="w-6 h-6 animate-spin text-amber-400 mt-2" />
                 </div>
-              ) : generatedDocument ? (
+              ) : outputTab === 'document' && generatedDocument ? (
                 isLiveEditing ? (
                   <textarea
                     rows={26}
@@ -1538,7 +1561,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
                     {generatedDocument}
                   </div>
                 )
-              ) : draftError ? (
+              ) : outputTab === 'document' && draftError ? (
                 <div className="h-full flex flex-col items-center justify-center py-16 sm:py-20 text-center gap-3 max-w-md mx-auto">
                   <div className="w-14 h-14 rounded-2xl bg-rose-950/60 border border-rose-500/50 flex items-center justify-center text-rose-400">
                     <AlertTriangle className="w-8 h-8" />
@@ -1558,7 +1581,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
                     <span>إعادة المحاولة</span>
                   </button>
                 </div>
-              ) : (
+              ) : outputTab === 'document' ? (
                 <div className="h-full flex flex-col items-center justify-center py-24 sm:py-28 text-center text-slate-400 gap-3">
                   <FileText className="w-14 h-14 text-slate-600" />
                   <h4 className="text-base font-bold text-slate-300">
@@ -1617,16 +1640,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
           </div>
         </div>
       </div>
-      {generatedBrief && <LegalFactsCompletenessReview
-        sources={[
-          { label: 'وقائع الصياغة الحالية', text: formData.facts || '' },
-          { label: 'دفوع المحامي', text: formData.defenses || '' },
-          { label: 'طلبات المحامي', text: formData.requests || '' },
-          ...(formData.caseContext ? [{ label: 'ملف القضية والمستندات', text: JSON.stringify(formData.caseContext) }] : []),
-        ].filter((source) => source.text.trim())}
-        generatedText={generatedDocument}
-        isComplete={!isLoading && !isRefining}
-      />}
+
       {generatedBrief && <LegalFollowupChat taskType="draft" userId={userId} originalContext={JSON.stringify(formData)} result={generatedDocument} onResultChange={(nextResult) => { const updated = combineLegalStrategyOutput(legalStrategyRecommendation, nextResult); setGeneratedBrief(updated); persistentStorage.setItem(draftResultStorageKey, updated); }} />}
     </div>
   );
