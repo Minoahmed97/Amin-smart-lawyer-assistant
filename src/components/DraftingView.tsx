@@ -565,6 +565,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
     setRefineNote('');
     setDraftError('');
     setGeneratedBrief('');
+    setOutputTab('document');
     try {
       const caseContextForPrompt = formData.caseContext ? {
         schemaVersion: formData.caseContext.schemaVersion,
@@ -1504,7 +1505,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
                       <div className="whitespace-pre-wrap text-xs leading-7 text-slate-200">{legalStrategyRecommendation}</div>
                     </div>
                   ) : <p className="text-xs text-slate-400">لا توجد توصية استراتيجية منفصلة في هذه النتيجة.</p>}
-      
+                  <LegalStatuteVerificationReport raw={statuteVerification.report} />
                   <LegalFactsCompletenessReview
                     sources={[
                       { label: 'وقائع الصياغة الحالية', text: formData.facts || '' },
