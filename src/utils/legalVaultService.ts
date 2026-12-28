@@ -256,10 +256,28 @@ function modelMatchesRequestedType(model: LawModelItem, requestedType: string): 
   // Match each metadata field independently. Do not inspect model.content or
   // case facts to choose a reference, because that can pull in another case's
   // document simply because its facts happen to be similar.
-  const metadata = [model.judicialWorkType, model.title, model.category]
+  const title = String(model.title || '').trim();
+  const titleType = canonicalDocumentType(title);
+  const genericTypes = new Set(['مذكرة', 'صحيفة دعوى', 'مستند عام', 'مستند']);
+  // A specific title is stronger evidence than broad category metadata.
+  // For example, "دعوى صحة توقيع" must never become a memo merely because
+  // its category was saved as "مذكرة / مستند عام".
+  if (titleType && !genericTypes.has(titleType)) {
+    if (requested === 'مذكرة') return titleType.startsWith('مذكرة');
+    if (requested.startsWith('مذكرة')) return titleType === requested || titleType === 'مذكرة';
+    return titleType === requested;
+  }
+
+  const metadata = [model.judicialWorkType, model.category]
     .map((value) => String(value || '').trim())
     .filter(Boolean);
-  if (metadata.some((value) => canonicalDocumentType(value) === requested)) return true;
+  if (metadata.some((value) => {
+    const type = canonicalDocumentType(value);
+    if (!type) return false;
+    if (requested === 'مذكرة') return type.startsWith('مذكرة');
+    if (requested.startsWith('مذكرة')) return type === requested || type === 'مذكرة';
+    return type === requested;
+  })) return true;
 
   const normalizedRequested = normalizeVaultText(requestedType);
   const requestedTokens = new Set(normalizedRequested.split(/\s+/).filter((token) => token.length >= 3));
@@ -395,7 +413,7 @@ export function findSimilarModels(criteria: LawVaultSearchCriteria, userId?: str
 export function findBestDraftingModel(criteria: LawVaultSearchCriteria, userId?: string): LawModelItem | null {
   const models = getAllLawModels(userId).filter((model) => String(model.content || '').trim());
   const best = rankVaultModels(models, criteria)
-    .find((item) => item.exactTypeMatch || item.sameDocumentFamily);
+    .find((item) => item.exactTypeMatch);
   return best?.model || null;
 }
 
