@@ -138,6 +138,7 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
   const [vaultModelChoices, setVaultModelChoices] = useState<LawModelItem[]>([]);
   const [recommendedVaultModelId, setRecommendedVaultModelId] = useState('');
   const [vaultModelFallback, setVaultModelFallback] = useState(false);
+  const [showAllVaultModels, setShowAllVaultModels] = useState(false);
   const [selectedVaultModelId, setSelectedVaultModelId] = useState('');
   const [vaultUseMode, setVaultUseMode] = useState<'exact' | 'structure' | 'style'>('structure');
   const [showVaultModelDialog, setShowVaultModelDialog] = useState(false);
@@ -531,19 +532,16 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
       const bestCompatibleModel = workType
         ? findBestDraftingModel(criteria, userId)
         : null;
-      const choices = bestCompatibleModel
-        ? [bestCompatibleModel]
-        : allModels.length
-          ? findSimilarModels(criteria, userId).slice(0, 10)
-          : [];
-      if (!choices.length) {
+      if (!allModels.length) {
         setDraftError('لا توجد نماذج محفوظة في الخزينة. أضف نموذجاً أولاً ثم ابدأ الصياغة.');
         return;
       }
+      const choices = bestCompatibleModel ? [bestCompatibleModel] : [];
       setVaultModelFallback(!bestCompatibleModel);
+      setShowAllVaultModels(false);
       setVaultModelChoices(choices);
       setRecommendedVaultModelId(bestCompatibleModel?.id || '');
-      setSelectedVaultModelId(choices[0].id);
+      setSelectedVaultModelId(bestCompatibleModel?.id || '');
       setVaultUseMode('structure');
       setShowVaultModelDialog(true);
       return;
@@ -757,8 +755,36 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
               <h3 id="vault-model-confirm-title" className="font-bold text-lg">{vaultModelFallback ? 'اختيار يدوي لنموذج الخزينة' : 'النموذج المتوافق مع نوع المستند'}</h3>
             </div>
             <p className="text-sm leading-7 text-slate-300">{vaultModelFallback
-              ? 'لم يعثر أمين على نموذج متوافق مع نوع المستند المطلوب. لذلك أظهر لك نماذج الخزينة لتختار يدويًا نموذجًا بديلًا. لن يُرسل أي طلب إلى Gemini قبل تأكيدك.'
-              : 'حدد أمين نموذجًا متوافقًا مع نوع المستند المطلوب. يعرض لك النموذج المناسب فقط بدل خلط المذكرات بصحف الدعاوى. لن يُرسل أي طلب إلى Gemini قبل تأكيدك.'}</p>
+              ? 'لم يتمكن أمين من إثبات وجود نموذج مطابق لنوع المستند. يمكنك اختيار نموذج يدويًا من الخزينة.'
+              : 'رشّح أمين نموذجًا بناءً على نوع المستند. يمكنك قبول الترشيح أو فتح الخزينة واختيار نموذج آخر بنفسك.'} لن يُرسل أي طلب إلى Gemini قبل تأكيدك.</p>
+            <button type="button" onClick={() => {
+              if (!showAllVaultModels) {
+                const criteria = {
+                  courtType: formData.courtType,
+                  briefType: formData.briefType,
+                  judicialWorkType: formData.customJudicialWorkType?.trim()
+                    || (formData.judicialWorkType === '__custom__' ? '' : formData.judicialWorkType?.trim())
+                    || formData.briefType?.trim()
+                    || String(formData.caseContext?.selectedDocumentType || '').trim()
+                    || String(formData.sourceDocumentType || '').trim(),
+                  factsOrSubject: formData.facts,
+                };
+                setVaultModelChoices(findSimilarModels(criteria, userId));
+                setSelectedVaultModelId('');
+                setShowAllVaultModels(true);
+              } else {
+                setShowAllVaultModels(false);
+                setVaultModelChoices(recommendedVaultModelId
+                  ? getAllLawModels(userId).filter((model) => model.id === recommendedVaultModelId && String(model.content || '').trim())
+                  : []);
+                setSelectedVaultModelId(recommendedVaultModelId);
+              }
+            }} className="rounded-xl border border-amber-500/60 px-4 py-2 text-sm font-bold text-amber-200 hover:bg-amber-950/40">
+              {showAllVaultModels ? 'العودة إلى ترشيح أمين' : 'اختيار نموذج من الخزينة'}
+            </button>
+            {vaultModelFallback && !showAllVaultModels && (
+              <p className="text-sm text-amber-200">لا يوجد ترشيح موثوق حاليًا. اضغط «اختيار نموذج من الخزينة» لعرض النماذج المتاحة.</p>
+            )}
             <div className="space-y-2">
               {vaultModelChoices.map((model) => (
                 <label key={model.id} className={`block rounded-xl border p-3 cursor-pointer transition-colors ${selectedVaultModelId === model.id ? 'border-amber-400 bg-amber-950/40' : 'border-slate-700 bg-slate-900/70'}`}>
