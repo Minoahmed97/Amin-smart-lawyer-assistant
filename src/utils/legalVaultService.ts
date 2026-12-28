@@ -322,9 +322,16 @@ function modelTypeText(model: LawModelItem): string {
   return `${model.judicialWorkType || ''} ${model.category || ''} ${model.title || ''}`;
 }
 
-function modelMatchesRequestedType(model: LawModelItem, requestedType: string): boolean {
+function modelMatchesRequestedType(model: LawModelItem, requestedType: string, profile?: CachedVaultModelAnalysis): boolean {
   const requested = canonicalDocumentType(requestedType);
   if (!requested) return false;
+
+  if (profile && profile.classificationConfidence !== 'low' && profile.documentType && profile.documentType !== 'غير محدد') {
+    const analyzedType = canonicalDocumentType(profile.documentType);
+    if (requested === 'مذكرة') return analyzedType.startsWith('مذكرة');
+    if (requested.startsWith('مذكرة')) return analyzedType === requested || analyzedType === 'مذكرة';
+    return analyzedType === requested;
+  }
 
   // Match each metadata field independently. Do not inspect model.content or
   // case facts to choose a reference, because that can pull in another case's
@@ -398,19 +405,22 @@ function topicTokens(value: string): Set<string> {
   return new Set(tokens);
 }
 
-function rankVaultModels(models: LawModelItem[], criteria: LawVaultSearchCriteria): Array<{ model: LawModelItem; score: number; index: number; modelDocFamily: string; modelLegalFamily: string; exactTypeMatch: boolean; sameLegalFamily: boolean; sameCourt: boolean; sameDocumentFamily: boolean }> {
+function rankVaultModels(models: LawModelItem[], criteria: LawVaultSearchCriteria, userId?: string): Array<{ model: LawModelItem; score: number; index: number; modelDocFamily: string; modelLegalFamily: string; exactTypeMatch: boolean; sameLegalFamily: boolean; sameCourt: boolean; sameDocumentFamily: boolean }> {
   const requestedType = criteria.judicialWorkType || criteria.briefType || '';
   const requestedDocFamily = documentFamily(requestedType);
   const requestedLegalFamily = legalFamily(`${criteria.courtType || ''} ${requestedType} ${criteria.factsOrSubject || ''}`);
   const normalizedCourt = normalizeVaultText(criteria.courtType || '');
   const courtTokens = topicTokens(criteria.courtType || '');
   const requestedTokens = topicTokens(String(criteria.factsOrSubject || '').slice(0, 16000));
+  const vaultAnalysis = getCachedVaultAnalysis(models, userId);
+  const profileById = new Map(vaultAnalysis.models.map((profile) => [profile.id, profile]));
 
   // Requested document/work type is the primary constraint. Court and legal
   // family follow; topic overlap distinguishes only otherwise suitable models.
-  const modelTokens = models.map((model) => topicTokens(
-    `${model.title || ''} ${model.category || ''} ${model.judicialWorkType || ''} ${model.notes || ''} ${String(model.content || '').slice(0, 24000)}`,
-  ));
+  const modelTokens = models.map((model) => {
+    const profile = profileById.get(model.id);
+    return topicTokens(`${profile?.searchableText || ''} ${profile?.legalSubject || ''} ${profile?.documentType || ''} ${profile?.courtType || ''}`);
+  });
   const documentFrequency = new Map<string, number>();
   modelTokens.forEach((tokens) => tokens.forEach((token) => documentFrequency.set(token, (documentFrequency.get(token) || 0) + 1)));
   const tokenWeight = (token: string) => 1 + Math.log((models.length + 1) / ((documentFrequency.get(token) || 0) + 1));
@@ -425,12 +435,13 @@ function rankVaultModels(models: LawModelItem[], criteria: LawVaultSearchCriteri
   };
 
   return models.map((model, index) => {
+    const profile = profileById.get(model.id);
     const meta = `${model.judicialWorkType || ''} ${model.title || ''} ${model.category || ''} ${model.notes || ''}`;
     const normalizedMeta = normalizeVaultText(meta);
     const normalizedContent = normalizeVaultText(String(model.content || '').slice(0, 12000));
-    const modelMetaTokens = topicTokens(meta);
-    const modelLegalFamily = legalFamily(`${meta} ${String(model.content || '').slice(0, 5000)}`);
-    const modelDocFamily = documentFamily(`${model.judicialWorkType || ''} ${model.title || ''} ${model.category || ''}`);
+    const modelMetaTokens = topicTokens(`${meta} ${profile?.documentType || ''} ${profile?.legalSubject || ''}`);
+    const modelLegalFamily = legalFamily(`${profile?.courtType || ''} ${profile?.legalSubject || ''} ${meta}`);
+    const modelDocFamily = documentFamily(profile?.documentType || `${model.judicialWorkType || ''} ${model.title || ''} ${model.category || ''}`);
     let score = 0;
 
     if (totalTopicWeight > 0) {
@@ -463,7 +474,7 @@ function rankVaultModels(models: LawModelItem[], criteria: LawVaultSearchCriteri
     if (requestedDocFamily) {
       if (modelDocFamily === requestedDocFamily) score += 55;
       else if (modelDocFamily && modelDocFamily !== requestedDocFamily) score -= 45;
-      if (modelMatchesRequestedType(model, requestedType)) score += 100;
+      if (modelMatchesRequestedType(model, requestedType, profile)) score += 100;
       else score -= 35;
     } else if (requestedType) {
       const requestedTypeTokens = topicTokens(requestedType);
@@ -473,19 +484,19 @@ function rankVaultModels(models: LawModelItem[], criteria: LawVaultSearchCriteri
     // Weight is a small tie-breaker only. It must never override a much closer
     // case subject, court, or judicial-work type.
     score += Math.max(1, Math.min(5, Number(model.weight) || 3));
-    return { model, score, index, modelDocFamily, modelLegalFamily, exactTypeMatch: modelMatchesRequestedType(model, requestedType), sameLegalFamily: Boolean(requestedLegalFamily && modelLegalFamily === requestedLegalFamily), sameCourt: Boolean(normalizedCourt && (normalizedMeta.includes(normalizedCourt) || normalizedContent.includes(normalizedCourt))), sameDocumentFamily: Boolean(requestedDocFamily && modelDocFamily === requestedDocFamily) };
+    return { model, score, index, modelDocFamily, modelLegalFamily, exactTypeMatch: modelMatchesRequestedType(model, requestedType, profile), sameLegalFamily: Boolean(requestedLegalFamily && modelLegalFamily === requestedLegalFamily), sameCourt: Boolean(normalizedCourt && (normalizeVaultText(profile?.courtType || '').includes(normalizedCourt) || normalizedMeta.includes(normalizedCourt) || normalizedContent.includes(normalizedCourt))), sameDocumentFamily: Boolean(requestedDocFamily && modelDocFamily === requestedDocFamily) };
   }).sort((a, b) => Number(b.exactTypeMatch) - Number(a.exactTypeMatch) || subjectHits(b.model) - subjectHits(a.model) || Number(b.sameDocumentFamily) - Number(a.sameDocumentFamily) || Number(b.sameLegalFamily) - Number(a.sameLegalFamily) || Number(b.sameCourt) - Number(a.sameCourt) || b.score - a.score || a.index - b.index);
 }
 
 export function findSimilarModels(criteria: LawVaultSearchCriteria, userId?: string): LawModelItem[] {
   const models = getAllLawModels(userId).filter((model) => String(model.content || '').trim());
-  return rankVaultModels(models, criteria).map((item) => item.model);
+  return rankVaultModels(models, criteria, userId).map((item) => item.model);
 }
 
 /** Return a drafting exemplar only when its document type is compatible. */
 export function findBestDraftingModel(criteria: LawVaultSearchCriteria, userId?: string): LawModelItem | null {
   const models = getAllLawModels(userId).filter((model) => String(model.content || '').trim());
-  const best = rankVaultModels(models, criteria)
+  const best = rankVaultModels(models, criteria, userId)
     .find((item) => item.exactTypeMatch);
   return best?.model || null;
 }
