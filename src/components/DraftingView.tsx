@@ -810,17 +810,17 @@ export const DraftingView: React.FC<DraftingViewProps> = ({
                 <label className={`rounded-xl border p-3 cursor-pointer ${vaultUseMode === 'exact' ? 'border-amber-400 bg-amber-950/40' : 'border-slate-700 bg-slate-900'}`}>
                   <input type="radio" name="vault-use-mode" checked={vaultUseMode === 'exact'} onChange={() => setVaultUseMode('exact')} className="ml-2 accent-amber-500" />
                   <span className="font-bold text-sm">استخدام حرفي</span>
-                  <p className="mt-2 text-xs leading-6 text-slate-300">الحفاظ على النص وترتيبه قدر الإمكان، مع استبدال بيانات القضية القديمة فقط. لا حذف أو إضافة موضوعية دون تنبيه.</p>
+                  <p className="mt-2 text-xs leading-6 text-slate-300">مستند جديد بالكامل، مع الالتزام الشديد بهيكل النموذج وتسلسله وديباجته وطريقته التعبيرية. لا تنتقل أي وقائع أو دفوع أو حجج أو طلبات من القضية القديمة.</p>
                 </label>
                 <label className={`rounded-xl border p-3 cursor-pointer ${vaultUseMode === 'structure' ? 'border-amber-400 bg-amber-950/40' : 'border-slate-700 bg-slate-900'}`}>
                   <input type="radio" name="vault-use-mode" checked={vaultUseMode === 'structure'} onChange={() => setVaultUseMode('structure')} className="ml-2 accent-amber-500" />
                   <span className="font-bold text-sm">بنائي وأسلوبي</span>
-                  <p className="mt-2 text-xs leading-6 text-slate-300">الحفاظ على الأقسام والترتيب والحجج والبناء القانوني، مع تكييف الصياغة لتناسب القضية الحالية.</p>
+                  <p className="mt-2 text-xs leading-6 text-slate-300">استخلاص هيكل النموذج وتسلسل أفكاره وبصمة المحامي: كيف يفتتح ويبني وينتقل ويشرح ويفند ويرد ويخاطب المحكمة ويعرض الطلبات؛ مع إنشاء دفوع وحجج ومضمون جديد للقضية الحالية.</p>
                 </label>
                 <label className={`rounded-xl border p-3 cursor-pointer ${vaultUseMode === 'style' ? 'border-amber-400 bg-amber-950/40' : 'border-slate-700 bg-slate-900'}`}>
                   <input type="radio" name="vault-use-mode" checked={vaultUseMode === 'style'} onChange={() => setVaultUseMode('style')} className="ml-2 accent-amber-500" />
                   <span className="font-bold text-sm">بصمة الأسلوب</span>
-                  <p className="mt-2 text-xs leading-6 text-slate-300">استخدام طريقة الكتابة واللغة والإيقاع فقط، دون نقل أقسام أو حجج أو وقائع النموذج.</p>
+                  <p className="mt-2 text-xs leading-6 text-slate-300">استخلاص اللغة والنبرة والإيقاع وطريقة تركيب الجمل والربط والتعبير فقط، دون استعارة هيكل النموذج أو ترتيب أقسامه أو نقل أي مضمون منه.</p>
                 </label>
               </div>
             </div>
