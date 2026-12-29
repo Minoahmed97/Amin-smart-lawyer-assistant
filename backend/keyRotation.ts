@@ -505,22 +505,28 @@ export async function executeWithDedicatedOCRKeyRotation<T>(
 
   let lastError: any = null;
   const startIndex = reserveStartIndex(usableOCRKeys.length, 'ocr');
+  const modelsByKey = usableOCRKeys.map((key) => selectModelsForKey(preferredModels, key, 'ocr'));
+  const maxModelRounds = Math.max(0, ...modelsByKey.map((models) => models.length));
 
-  // Keep OCR's dedicated key/model pool and OCR-specific shared-project quota
-  // handling, while matching the general rotation's sequential retry policy.
-  for (let offset = 0; offset < usableOCRKeys.length; offset++) {
-    const currentKeyIndex = (startIndex + offset) % usableOCRKeys.length;
-    const currentKey = usableOCRKeys[currentKeyIndex];
-    if (isCooling(ocrKeyCooldownUntil, currentKey) || permanentlyInvalidOCRKeys.has(currentKey)) continue;
+  // Fair, model-first rotation: give every OCR key its first model opportunity
+  // before spending the remaining deadline on second/third model fallbacks.
+  // Each provider call is bounded so one slow key/model cannot consume the whole
+  // OCR window. OCR keys and model preferences remain fully isolated from general rotation.
+  for (let modelRound = 0; modelRound < maxModelRounds; modelRound++) {
+    for (let offset = 0; offset < usableOCRKeys.length; offset++) {
+      const currentKeyIndex = (startIndex + offset) % usableOCRKeys.length;
+      const currentKey = usableOCRKeys[currentKeyIndex];
+      if (isCooling(ocrKeyCooldownUntil, currentKey) || permanentlyInvalidOCRKeys.has(currentKey)) continue;
 
-    const models = selectModelsForKey(preferredModels, currentKey, 'ocr');
-    for (let modelIndex = 0; modelIndex < models.length; modelIndex++) {
-      const model = models[modelIndex];
+      const models = modelsByKey[currentKeyIndex];
+      const model = models[modelRound];
+      if (!model) continue;
+
       const pair = rotationPairKey(currentKey, model);
       if (dedicatedOCRInFlightPairs.has(pair)) continue;
 
       const remainingMs = deadlineAt - Date.now();
-      if (remainingMs < 3000) {
+      if (remainingMs < 5000) {
         lastError = Object.assign(new Error('انتهت المهلة المتاحة لاستخراج النص عبر OCR.'), { status: 504, statusCode: 504 });
         break;
       }
@@ -529,13 +535,14 @@ export async function executeWithDedicatedOCRKeyRotation<T>(
       try {
         for (let attempt = 1; attempt <= 2; attempt++) {
           const attemptRemainingMs = deadlineAt - Date.now();
-          if (attemptRemainingMs < 3000) {
+          if (attemptRemainingMs < 5000) {
             lastError = Object.assign(new Error('انتهت المهلة المتاحة لاستخراج النص عبر OCR.'), { status: 504, statusCode: 504 });
             break;
           }
 
           try {
-            const ai = withAdaptiveAnswerLength(createGeminiClient(currentKey, Math.min(30000, attemptRemainingMs)));
+            const providerTimeoutMs = Math.min(20000, attemptRemainingMs - 1000);
+            const ai = withAdaptiveAnswerLength(createGeminiClient(currentKey, providerTimeoutMs));
             const result = await action(ai, currentKey, model);
             if (Date.now() >= deadlineAt) {
               throw Object.assign(new Error('انتهت المهلة المتاحة لاستخراج النص عبر OCR.'), { status: 504, statusCode: 504 });
@@ -545,7 +552,7 @@ export async function executeWithDedicatedOCRKeyRotation<T>(
               keyPosition: currentKeyIndex + 1,
               totalKeys: usableOCRKeys.length,
               model,
-              modelPosition: modelIndex + 1,
+              modelPosition: modelRound + 1,
               modelsForKey: models.length,
               attempt,
             });
@@ -560,18 +567,23 @@ export async function executeWithDedicatedOCRKeyRotation<T>(
               keyPosition: currentKeyIndex + 1,
               totalKeys: usableOCRKeys.length,
               model,
-              modelPosition: modelIndex + 1,
+              modelPosition: modelRound + 1,
               modelsForKey: models.length,
               attempt,
               kind,
               status,
+              providerTimeoutMs: Math.min(20000, Math.max(0, attemptRemainingMs - 1000)),
               reason: safeGeminiDiagnostic(error),
             });
 
-            // Match general rotation: briefly retry a transient failure on the
-            // same pair, except rate limits and unavailable/high-demand models.
-            if (kind === 'temporary' && status !== 429 && !isGeminiModelUnavailable(error, status) &&
-                attempt === 1 && deadlineAt - Date.now() > 5000) {
+            // Do not spend another full provider window on upstream overload or
+            // deadline expiry. Retry once only for recoverable connection errors.
+            const connectionFailure = status !== 429 && status !== 503 && status !== 504 &&
+              !isGeminiModelUnavailable(error, status) &&
+              /network|fetch failed|connection|socket|econn|connection reset|connection refused/i
+                .test(String(error?.message || error));
+            if (kind === 'temporary' && connectionFailure && attempt === 1 &&
+                deadlineAt - Date.now() > 25000) {
               await new Promise((resolve) => setTimeout(resolve, 350));
               continue;
             }
@@ -584,8 +596,13 @@ export async function executeWithDedicatedOCRKeyRotation<T>(
         dedicatedOCRInFlightPairs.delete(pair);
       }
 
-      if (permanentlyInvalidOCRKeys.has(currentKey) || isCooling(ocrKeyCooldownUntil, currentKey)) break;
+      if (permanentlyInvalidOCRKeys.has(currentKey) || isCooling(ocrKeyCooldownUntil, currentKey)) {
+        // A key-level exclusion (invalid credential/shared quota) applies to all
+        // later model rounds; pair-only busy/timeout cooldowns do not.
+        continue;
+      }
     }
+    if (deadlineAt - Date.now() < 5000) break;
   }
 
   if (Date.now() >= deadlineAt) {
