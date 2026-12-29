@@ -451,8 +451,6 @@ export async function testGeminiKey(apiKey: string, timeoutMs = 15000): Promise<
   return { success: false, message: lastFailure || 'تعذر التحقق من مفتاح Gemini أو الوصول إلى أي نموذج متاح.' };
 }
 
-let dedicatedOCRActiveKey = '';
-let dedicatedOCRActiveModel = '';
 const dedicatedOCRInFlightPairs = new Set<string>();
 
 export async function checkDedicatedOCRGeminiReadiness(totalTimeoutMs = 9000): Promise<{ ready: boolean; keyCount: number; checkedKeys: number; message: string }> {
@@ -506,12 +504,7 @@ export async function executeWithDedicatedOCRKeyRotation<T>(
   }
 
   let lastError: any = null;
-  const rememberedKeyIndex = dedicatedOCRActiveKey ? usableOCRKeys.indexOf(dedicatedOCRActiveKey) : -1;
-  const startIndex = rememberedKeyIndex >= 0 &&
-    !isCooling(ocrKeyCooldownUntil, dedicatedOCRActiveKey) &&
-    !permanentlyInvalidOCRKeys.has(dedicatedOCRActiveKey)
-      ? rememberedKeyIndex
-      : reserveStartIndex(usableOCRKeys.length, 'ocr');
+  const startIndex = reserveStartIndex(usableOCRKeys.length, 'ocr');
 
   // Keep OCR's dedicated key/model pool and OCR-specific shared-project quota
   // handling, while matching the general rotation's sequential retry policy.
@@ -521,11 +514,6 @@ export async function executeWithDedicatedOCRKeyRotation<T>(
     if (isCooling(ocrKeyCooldownUntil, currentKey) || permanentlyInvalidOCRKeys.has(currentKey)) continue;
 
     const models = selectModelsForKey(preferredModels, currentKey, 'ocr');
-    if (currentKey === dedicatedOCRActiveKey && dedicatedOCRActiveModel) {
-      const rememberedModelIndex = models.indexOf(dedicatedOCRActiveModel);
-      if (rememberedModelIndex > 0) models.unshift(...models.splice(rememberedModelIndex, 1));
-    }
-
     for (let modelIndex = 0; modelIndex < models.length; modelIndex++) {
       const model = models[modelIndex];
       const pair = rotationPairKey(currentKey, model);
@@ -552,8 +540,6 @@ export async function executeWithDedicatedOCRKeyRotation<T>(
             if (Date.now() >= deadlineAt) {
               throw Object.assign(new Error('انتهت المهلة المتاحة لاستخراج النص عبر OCR.'), { status: 504, statusCode: 504 });
             }
-            dedicatedOCRActiveKey = currentKey;
-            dedicatedOCRActiveModel = model;
             console.info('[Gemini OCR rotation] attempt succeeded', {
               key: maskGeminiKey(currentKey),
               keyPosition: currentKeyIndex + 1,
