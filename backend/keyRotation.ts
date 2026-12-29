@@ -498,72 +498,118 @@ export async function executeWithDedicatedOCRKeyRotation<T>(
     console.warn('تعذر جلب مفاتيح OCR من Supabase:', error?.message);
   }
 
+  const usableOCRKeys = keys.filter((candidate) => !permanentlyInvalidOCRKeys.has(candidate));
+  if (usableOCRKeys.length === 0) {
+    throw new Error(keys.length
+      ? 'لا توجد مفاتيح OCR صالحة متاحة حالياً بعد استبعاد المفاتيح غير الصالحة.'
+      : 'تعذر تحميل مفاتيح Gemini المخصصة لـ OCR.');
+  }
+
   let lastError: any = null;
-  const overallStart = Date.now();
-  const totalBudget = Math.max(0, deadlineAt - overallStart);
+  const rememberedKeyIndex = dedicatedOCRActiveKey ? usableOCRKeys.indexOf(dedicatedOCRActiveKey) : -1;
+  const startIndex = rememberedKeyIndex >= 0 &&
+    !isCooling(ocrKeyCooldownUntil, dedicatedOCRActiveKey) &&
+    !permanentlyInvalidOCRKeys.has(dedicatedOCRActiveKey)
+      ? rememberedKeyIndex
+      : reserveStartIndex(usableOCRKeys.length, 'ocr');
 
-  for (let round = 0; round < 2; round++) {
-    const roundStart = overallStart + Math.floor(totalBudget * round / 2);
-    const roundEnd = overallStart + Math.floor(totalBudget * (round + 1) / 2);
-    // Use the complete round budget for Gemini key/model rotation only.
-    const geminiDeadlineAt = roundEnd;
-    if (round > 0) await new Promise((r) => setTimeout(r, 1000));
+  // Keep OCR's dedicated key/model pool and OCR-specific shared-project quota
+  // handling, while matching the general rotation's sequential retry policy.
+  for (let offset = 0; offset < usableOCRKeys.length; offset++) {
+    const currentKeyIndex = (startIndex + offset) % usableOCRKeys.length;
+    const currentKey = usableOCRKeys[currentKeyIndex];
+    if (isCooling(ocrKeyCooldownUntil, currentKey) || permanentlyInvalidOCRKeys.has(currentKey)) continue;
 
-    if (keys.length > 0) {
-      const usableOCRKeys = keys.filter((candidate) => !permanentlyInvalidOCRKeys.has(candidate));
-      const rememberedKeyIndex = dedicatedOCRActiveKey ? usableOCRKeys.indexOf(dedicatedOCRActiveKey) : -1;
-      const startIndex = rememberedKeyIndex >= 0 &&
-        !isCooling(ocrKeyCooldownUntil, dedicatedOCRActiveKey) &&
-        !permanentlyInvalidOCRKeys.has(dedicatedOCRActiveKey)
-          ? rememberedKeyIndex
-          : (usableOCRKeys.length ? reserveStartIndex(usableOCRKeys.length, 'ocr') : 0);
+    const models = selectModelsForKey(preferredModels, currentKey, 'ocr');
+    if (currentKey === dedicatedOCRActiveKey && dedicatedOCRActiveModel) {
+      const rememberedModelIndex = models.indexOf(dedicatedOCRActiveModel);
+      if (rememberedModelIndex > 0) models.unshift(...models.splice(rememberedModelIndex, 1));
+    }
 
-      ocrKeyLoop: for (let offset = 0; offset < usableOCRKeys.length; offset++) {
-        const keyIndex = (startIndex + offset) % usableOCRKeys.length;
-        const key = usableOCRKeys[keyIndex];
-        if (isCooling(ocrKeyCooldownUntil, key) || permanentlyInvalidOCRKeys.has(key)) continue;
-        const selectedModels = selectModelsForKey(preferredModels, key, 'ocr');
-        if (key === dedicatedOCRActiveKey && dedicatedOCRActiveModel) {
-          const rememberedModelIndex = selectedModels.indexOf(dedicatedOCRActiveModel);
-          if (rememberedModelIndex > 0) {
-            selectedModels.splice(rememberedModelIndex, 1);
-            selectedModels.unshift(dedicatedOCRActiveModel);
+    for (let modelIndex = 0; modelIndex < models.length; modelIndex++) {
+      const model = models[modelIndex];
+      const pair = rotationPairKey(currentKey, model);
+      if (dedicatedOCRInFlightPairs.has(pair)) continue;
+
+      const remainingMs = deadlineAt - Date.now();
+      if (remainingMs < 3000) {
+        lastError = Object.assign(new Error('انتهت المهلة المتاحة لاستخراج النص عبر OCR.'), { status: 504, statusCode: 504 });
+        break;
+      }
+
+      dedicatedOCRInFlightPairs.add(pair);
+      try {
+        for (let attempt = 1; attempt <= 2; attempt++) {
+          const attemptRemainingMs = deadlineAt - Date.now();
+          if (attemptRemainingMs < 3000) {
+            lastError = Object.assign(new Error('انتهت المهلة المتاحة لاستخراج النص عبر OCR.'), { status: 504, statusCode: 504 });
+            break;
           }
-        }
-        const keyModels = selectedModels.filter((model) => !dedicatedOCRInFlightPairs.has(rotationPairKey(key, model)));
 
-        for (let modelIndex = 0; modelIndex < keyModels.length; modelIndex++) {
-          const remainingMs = geminiDeadlineAt - Date.now();
-          if (remainingMs < 10000) break ocrKeyLoop;
-          const model = keyModels[modelIndex];
-          const pair = rotationPairKey(key, model);
-          if (dedicatedOCRInFlightPairs.has(pair)) continue;
-          dedicatedOCRInFlightPairs.add(pair);
           try {
-            const ai = withAdaptiveAnswerLength(createGeminiClient(key, Math.min(25000, remainingMs)));
-            const result = await action(ai, key, model);
-            if (Date.now() >= geminiDeadlineAt) throw Object.assign(new Error('انتهت مهلة محاولة OCR عبر Gemini.'), { status: 504, statusCode: 504 });
-            dedicatedOCRActiveKey = key;
+            const ai = withAdaptiveAnswerLength(createGeminiClient(currentKey, Math.min(30000, attemptRemainingMs)));
+            const result = await action(ai, currentKey, model);
+            if (Date.now() >= deadlineAt) {
+              throw Object.assign(new Error('انتهت المهلة المتاحة لاستخراج النص عبر OCR.'), { status: 504, statusCode: 504 });
+            }
+            dedicatedOCRActiveKey = currentKey;
             dedicatedOCRActiveModel = model;
+            console.info('[Gemini OCR rotation] attempt succeeded', {
+              key: maskGeminiKey(currentKey),
+              keyPosition: currentKeyIndex + 1,
+              totalKeys: usableOCRKeys.length,
+              model,
+              modelPosition: modelIndex + 1,
+              modelsForKey: models.length,
+              attempt,
+            });
             return result;
           } catch (error: any) {
             lastError = error;
-            markRotationFailure(key, model, error, 'ocr');
-          } finally {
-            dedicatedOCRInFlightPairs.delete(pair);
+            const kind = getGeminiErrorKind(error);
+            const status = Number(error?.status || error?.statusCode || error?.response?.status ||
+              error?.response?.statusCode || error?.code || error?.error?.code || 0);
+            console.warn('[Gemini OCR rotation] attempt failed', {
+              key: maskGeminiKey(currentKey),
+              keyPosition: currentKeyIndex + 1,
+              totalKeys: usableOCRKeys.length,
+              model,
+              modelPosition: modelIndex + 1,
+              modelsForKey: models.length,
+              attempt,
+              kind,
+              status,
+              reason: safeGeminiDiagnostic(error),
+            });
+
+            // Match general rotation: briefly retry a transient failure on the
+            // same pair, except rate limits and unavailable/high-demand models.
+            if (kind === 'temporary' && status !== 429 && !isGeminiModelUnavailable(error, status) &&
+                attempt === 1 && deadlineAt - Date.now() > 5000) {
+              await new Promise((resolve) => setTimeout(resolve, 350));
+              continue;
+            }
+
+            markRotationFailure(currentKey, model, error, 'ocr', kind);
+            break;
           }
         }
+      } finally {
+        dedicatedOCRInFlightPairs.delete(pair);
       }
-    }
 
-    if (Date.now() >= deadlineAt || deadlineAt - Date.now() < 10000) break;
+      if (permanentlyInvalidOCRKeys.has(currentKey) || isCooling(ocrKeyCooldownUntil, currentKey)) break;
+    }
   }
 
-  const finalError: any = new Error(`فشلت محاولات Gemini بمفاتيحها ونماذجها المخصصة لاستخراج النص. ${String(lastError?.message || '')}`);
-  finalError.status = lastError?.status || lastError?.statusCode || 503;
-  finalError.statusCode = finalError.status;
-  finalError.cause = lastError;
-  throw finalError;
+  if (Date.now() >= deadlineAt) {
+    throw Object.assign(new Error('انتهت المهلة المتاحة لاستخراج النص عبر OCR.'), { status: 504, statusCode: 504, cause: lastError });
+  }
+  if (lastError) throw lastError;
+  throw Object.assign(
+    new Error('لا توجد حالياً مفاتيح ونماذج OCR متاحة للمحاولة؛ حاول مجدداً بعد انتهاء فترة التهدئة.'),
+    { status: 503, statusCode: 503 },
+  );
 }
 
 export function getVercelGeminiKeys(): string[] {
