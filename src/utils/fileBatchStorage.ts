@@ -8,6 +8,8 @@ export interface StoredFileBatchItem {
   order: number;
   fileName: string;
   mimeType: string;
+  handwritingMode?: boolean;
+  handwritingStripCount?: number;
   size: number;
   lastModified: number;
   createdAt: string;
