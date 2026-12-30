@@ -109,13 +109,18 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
   // Saved-case panels show only after an explicit selection, not on auto-save.
   const [viewedCaseId, setViewedCaseId] = useState('');
   const restoreCaseIntoDrafting = (context: LegalCaseContext) => {
-    const preferredFacts = [...(context.materials || [])].reverse().find((item) => item.kind === 'drafting_snapshot')
-      || [...(context.materials || [])].reverse().find((item) => item.kind === 'case_facts' || item.kind === 'opponent_pleading');
+    const orderedMaterials = [...(context.materials || [])].sort((a, b) =>
+      new Date(a.capturedAt || 0).getTime() - new Date(b.capturedAt || 0).getTime()
+    );
+    const completeCaseFacts = orderedMaterials.map((item, index) => [
+      `[المادة ${index + 1} — ${item.title || item.kind} — ${item.kind} — ${item.capturedAt || 'تاريخ غير محدد'}]`,
+      item.content,
+    ].join('\n')).join('\n\n========================================\n\n');
     const caseAnalysisContext = [
-      '[ملف القضية المستعاد — البيانات المنظمة]:',
+      '[ملف القضية المستعاد — كامل البيانات والسجل الزمني دون اختصار]:',
       JSON.stringify(context, null, 2),
       ...(context.priorAnalysis || []).map((item) => `[تحليل سابق - ${item.type}]:\n${item.content}`),
-    ].join('\n\n').slice(0, 28000);
+    ].join('\n\n');
     setDraftingData({
       caseTitle: context.caseTitle || '',
       courtType: context.court || '',
@@ -127,7 +132,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
       sessionDate: context.sessionDate || '',
       briefType: context.selectedDocumentType || '',
       judicialWorkType: context.selectedDocumentType || '',
-      facts: preferredFacts?.content || '',
+      facts: completeCaseFacts,
       defenses: context.defenses || '',
       requests: context.requests || '',
       caseAnalysisContext,
@@ -196,7 +201,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
     const nextContext: LegalCaseContext = {
       ...currentContext,
       updatedAt: new Date().toISOString(),
-      results: [nextResult, ...existingResults.filter((item) => item.id !== result.id)].slice(0, 100),
+      results: [nextResult, ...existingResults.filter((item) => item.id !== result.id)],
     };
     setDraftingData((prev) => prev.caseContext?.caseId === currentContext.caseId ? { ...prev, caseContext: nextContext } : prev);
   };
@@ -210,7 +215,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
     const nextContext: LegalCaseContext = {
       ...currentContext,
       updatedAt: new Date().toISOString(),
-      materials: [...materials, material].slice(-200),
+      materials: [...materials, material],
     };
     setDraftingData((previous) => previous.caseContext?.caseId === currentContext.caseId
       ? { ...previous, caseContext: nextContext }
@@ -593,7 +598,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
             <span className="text-xs text-slate-400">
               {caseStorageStatus === 'cloud' ? 'محفوظ سحابيًا' : caseStorageStatus === 'local' ? 'حفظ محلي مؤقت' : caseStorageStatus === 'loading' ? 'جارٍ تحميل الملفات…' : 'تعذر تحميل التخزين'}
             </span>
-            <span className="w-full text-[11px] text-slate-400">أنشئ أو اختر ملف قضية قبل إجراء التفنيد أو الصياغة أو التكييف؛ النتائج تُحفظ تلقائيًا بعد اكتمالها، ويمكنك الضغط على زر الحفظ لحفظ القضية والنتائج والمستندات فورًا.</span>
+            <span className="w-full text-[11px] text-slate-400">أنشئ أو اختر ملف القضية أولاً. تتجمع مواد القضية ونتائج العمل من واجهاتها، ويكون الحفظ الدائم لملف القضية ومستنداته ونتائجه من واجهة التفنيد فقط.</span>
           </div>
           {selectedLegalCase && (
             <div className="mt-2 text-xs">
