@@ -110,9 +110,12 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
   useEffect(() => {
     if (!caseContext?.caseId) return;
     const materials = Array.isArray(caseContext.materials) ? caseContext.materials : [];
+    // Restore an original uploaded/submitted document first. Extracted facts and
+    // prior analysis remain in the full case context, but must never replace the source.
     const latestSource = [...materials].reverse().find((item) =>
-      item.kind === 'opponent_pleading' || item.kind === 'case_facts' || item.kind === 'supporting_document'
-    ) || [...materials].reverse().find((item) => item.kind === 'drafting_snapshot');
+      item.kind === 'supporting_document' || item.kind === 'opponent_pleading'
+    ) || [...materials].reverse().find((item) => item.kind === 'case_facts')
+      || [...materials].reverse().find((item) => item.kind === 'drafting_snapshot');
     const expectedResultKind = taskMode === 'reply' ? 'reply' : 'deconstruction';
     const latestResult = [...(caseContext.results || [])].reverse().find((item) => item.kind === expectedResultKind);
     setOpponentBriefText(latestSource?.content || latestResult?.sourceText || '');
@@ -124,30 +127,6 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
     persistentStorage.setItem('judicial_deconstruct_docname', latestSource?.title || '');
     persistentStorage.setItem(resultStorageKey, latestResult?.content || '');
   }, [caseContext?.caseId, caseSelectionRevision, taskMode]);
-
-  const caseHistoryEntries = [
-    ...(caseContext?.materials || []).map((item) => ({
-      id: `material-${item.id}`,
-      date: item.capturedAt,
-      category: 'مستند / واقعة',
-      title: item.title || item.kind,
-      content: item.content,
-    })),
-    ...(caseContext?.results || []).map((item) => ({
-      id: `result-${item.id}`,
-      date: item.createdAt,
-      category: 'نتيجة عمل سابقة',
-      title: item.title || item.kind,
-      content: item.content,
-    })),
-    ...(caseContext?.priorAnalysis || []).map((item, index) => ({
-      id: `prior-${index}-${item.capturedAt}`,
-      date: item.capturedAt,
-      category: 'تحليل سابق',
-      title: item.type === 'qualification' ? 'تكييف قانوني سابق' : 'تفنيد سابق',
-      content: item.content,
-    })),
-  ].sort((a, b) => new Date(a.date || 0).getTime() - new Date(b.date || 0).getTime());
 
   const statuteVerification = splitStatuteVerificationReport(analysisResult);
   const deconstructOutput = splitLegalStrategyOutput(statuteVerification.document);
@@ -489,73 +468,18 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
           <div className="flex items-center justify-between pb-3 border-b border-slate-800">
             <h3 className="font-bold text-white text-sm flex items-center gap-2">
               <ShieldAlert className="w-4 h-4 text-[#b45309]" />
-              <span>المستند المقدم للفحص وبيانات القضية</span>
+              <span>المستندات الأصلية وبيانات القضية</span>
             </h3>
             <span className="text-[11px] text-amber-300 bg-amber-950/60 px-2 py-0.5 rounded border border-amber-500/30">
               بيانات الإدخال
             </span>
           </div>
 
+          {/* Full saved-case history is available in the single case panel above; do not duplicate it here. */}
           {caseContext?.caseId && (
-            <details className="rounded-xl border border-sky-500/30 bg-slate-950/70 p-3 space-y-3">
-              <summary className="cursor-pointer list-none flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-sky-200">
-                <span>سجل القضية المحفوظ — {caseContext.caseTitle || 'قضية محددة'}</span>
-                <span className="text-[10px] font-normal text-slate-400">{caseHistoryEntries.length} مادة ونتيجة · اضغط لعرض السجل الكامل</span>
-              </summary>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h4 className="text-xs font-bold text-sky-200">السجل الكامل للقضية — من أول مستند حتى آخر إجراء</h4>
-                <span className="text-[10px] text-slate-400">
-                  {caseHistoryEntries.length} مادة ونتيجة محفوظة
-                </span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-lg bg-slate-900/80 p-3 text-[11px] text-slate-300">
-                <div>القضية: <b>{caseContext.caseTitle || 'غير محدد'}</b></div>
-                <div>رقم الدعوى: <b>{caseContext.caseNumber || 'غير محدد'}</b></div>
-                <div>المحكمة والدائرة: <b>{[caseContext.court, caseContext.circuit].filter(Boolean).join(' — ') || 'غير محدد'}</b></div>
-                <div>الموكل: <b>{caseContext.clientName || 'غير محدد'}</b></div>
-                <div>الخصم: <b>{caseContext.opponentName || 'غير محدد'}</b></div>
-                <div>الجلسة القادمة: <b>{caseContext.sessionDate || 'غير محددة'}</b></div>
-                <div className="sm:col-span-2">طبيعة الدعوى: <b>{caseContext.caseNature || 'غير محددة'}</b></div>
-                <div>صفة الموكل: <b>{caseContext.clientRole || 'غير محددة'}</b></div>
-                <div>نوع المستند المطلوب: <b>{caseContext.selectedDocumentType || 'غير محدد'}</b></div>
-                <div>مرحلة الدعوى: <b>{caseContext.proceduralStage || 'غير محددة'}</b></div>
-                <div>هدف الموكل: <b>{caseContext.clientGoals || 'غير محدد'}</b></div>
-              </div>
-              <div className="space-y-2 rounded-lg border border-white/10 bg-slate-900/80 p-3">
-                <div>
-                  <h5 className="text-[11px] font-bold text-sky-200">الدفوع المحفوظة</h5>
-                  <pre className="mt-1 whitespace-pre-wrap break-words text-[11px] leading-6 text-slate-200">{caseContext.defenses || 'لا توجد دفوع محفوظة.'}</pre>
-                </div>
-                <div>
-                  <h5 className="text-[11px] font-bold text-sky-200">الطلبات المحفوظة</h5>
-                  <pre className="mt-1 whitespace-pre-wrap break-words text-[11px] leading-6 text-slate-200">{caseContext.requests || 'لا توجد طلبات محفوظة.'}</pre>
-                </div>
-                {(caseContext.verificationNotes || []).length > 0 && (
-                  <div>
-                    <h5 className="text-[11px] font-bold text-amber-200">ملاحظات التحقق</h5>
-                    <pre className="mt-1 whitespace-pre-wrap break-words text-[11px] leading-6 text-slate-200">{caseContext.verificationNotes.join('\n')}</pre>
-                  </div>
-                )}
-              </div>
-              <p className="text-[11px] text-slate-400">
-                السجل مرتب زمنيًا، ومحتوياته كاملة ظاهرة هنا. عند إجراء تفنيد جديد يُرسل ملف القضية السابق كله مع المستند الحالي، حتى يستمر العمل على القضية نفسها ولا يبدأ من الصفر.
-              </p>
-              <div className="space-y-3">
-                {caseHistoryEntries.map((entry, index) => (
-                  <article key={entry.id} className="rounded-lg border border-white/10 bg-slate-900/80 p-3">
-                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                      <span className="font-bold text-sky-200">#{index + 1} — {entry.category}</span>
-                      <span className="text-slate-300">{entry.title}</span>
-                      <span className="text-slate-500">{entry.date ? new Date(entry.date).toLocaleString('ar-EG') : 'تاريخ غير محدد'}</span>
-                    </div>
-                    <pre className="mt-2 whitespace-pre-wrap break-words text-[11px] leading-6 text-slate-200">{entry.content}</pre>
-                  </article>
-                ))}
-              </div>
-              {!caseHistoryEntries.length && (
-                <p className="text-[11px] text-slate-500">لا توجد مستندات أو نتائج سابقة في ملف القضية حتى الآن.</p>
-              )}
-            </details>
+            <div className="rounded-lg border border-sky-500/20 bg-slate-950/50 px-3 py-2 text-[11px] text-sky-200">
+              ملف القضية مرتبط — {caseContext.materials?.length || 0} مستند/واقعة أصلية محفوظة، و{caseContext.results?.length || 0} نتيجة سابقة. يستخدم التفنيد كامل السجل دون عرضه مرة ثانية هنا.
+            </div>
           )}
 
           {/* Immediate Auto-Paste File Upload Zone */}
