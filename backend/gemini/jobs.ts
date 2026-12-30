@@ -193,8 +193,21 @@ function safePayload(input: any, taskType: string) {
       }
       const batchMime = String(input?.mimeType || '').toLowerCase();
       const batchName = String(input?.fileName || '').trim();
-      if (!Array.isArray(images) || images.length < 1 || images.length > 100 || batchMime !== 'application/pdf' || !/\.pdf$/i.test(batchName)) {
-        const error: any = new Error('مجموعة صور صفحات PDF غير صالحة.'); error.statusCode = 400; throw error;
+      const handwritingMime = String(input?.handwritingFileMimeType || '').toLowerCase();
+      const isHandwritingImageBatch =
+        input?.handwritingMode === '1' &&
+        ['image/jpeg', 'image/png', 'image/webp', 'image/bmp'].includes(handwritingMime) &&
+        /\.(jpe?g|png|webp|bmp)$/i.test(batchName);
+      const isPdfPageBatch = batchMime === 'application/pdf' && /\.pdf$/i.test(batchName);
+      if (
+        !Array.isArray(images) ||
+        images.length < 1 ||
+        images.length > 100 ||
+        batchMime !== 'application/pdf' ||
+        (!isPdfPageBatch && !isHandwritingImageBatch) ||
+        (isHandwritingImageBatch && (images.length < 2 || images.length > 3))
+      ) {
+        const error: any = new Error('مجموعة صور OCR غير صالحة.'); error.statusCode = 400; throw error;
       }
       let totalBytes = 0;
       const normalizedImages = images.map((image: any) => {
@@ -415,7 +428,7 @@ function startClaimedJob(job: any) {
   const jobId = String(job?.id || '');
   const storedTaskType = String(job?.task_type || '');
   const payload = toPayload(job?.payload);
-  delete payload._resumePartialText;
+  if (!(storedTaskType === 'ocr' && payload.handwritingMode === '1')) delete payload._resumePartialText;
   if (storedTaskType !== 'ocr' && typeof job?.partial_result === 'string' && job.partial_result.trim()) {
     payload._resumePartialText = job.partial_result;
   }
@@ -472,7 +485,7 @@ export async function runDurableQueuedJob(jobId: string): Promise<void> {
   const userId = String(claimed.user_id || '');
   const storedTaskType = String(claimed.task_type || '');
   const payload = toPayload(claimed.payload);
-  delete payload._resumePartialText;
+  if (!(storedTaskType === 'ocr' && payload.handwritingMode === '1')) delete payload._resumePartialText;
   if (storedTaskType !== 'ocr' && typeof claimed?.partial_result === 'string' && claimed.partial_result.trim()) {
     payload._resumePartialText = claimed.partial_result;
   }
@@ -604,12 +617,31 @@ async function retryTransientOcrJob(jobId: string, userId: string, payload: Reco
   if (!response.ok) throw new Error(`تعذر إعادة مهمة OCR إلى الطابور (${response.status}).`);
   const rows = await response.json().catch(() => []);
   if (!Array.isArray(rows) || !rows.length) return false;
+  const handwritingRetry = payload.handwritingMode === '1';
+  const retryDelaySeconds = handwritingRetry ? Math.min(12, 2 ** (attempts + 1)) : 0;
   try {
-    await send('amin-ai-jobs', { jobId });
+    if (handwritingRetry) {
+      await enqueueDurableAiJob(jobId, retryDelaySeconds);
+      console.warn('[Handwriting OCR] retry queued after transient failure', {
+        jobId,
+        retry: attempts + 1,
+        retryDelaySeconds,
+        preservedPartialCharacters: partialText.length,
+      });
+    } else {
+      // Keep the existing printed-image/PDF OCR retry dispatch unchanged.
+      await send('amin-ai-jobs', { jobId });
+    }
   } catch (queueError: any) {
-    // The job is already safely queued in the database; use the existing
-    // dispatcher rather than turning a queue transport hiccup into failure.
-    scheduleBackground(dispatchQueuedJob(jobId));
+    // Keep progressive backoff for handwriting jobs if queue delivery needs the dispatcher fallback.
+    if (handwritingRetry) {
+      scheduleBackground((async () => {
+        await new Promise((resolve) => setTimeout(resolve, retryDelaySeconds * 1000));
+        await dispatchQueuedJob(jobId);
+      })());
+    } else {
+      scheduleBackground(dispatchQueuedJob(jobId));
+    }
     console.warn('OCR retry queue delivery deferred:', safeDiagnosticMessage(queueError?.message || queueError));
   }
   return true;
