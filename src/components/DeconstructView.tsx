@@ -505,6 +505,26 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
                 <div>الخصم: <b>{caseContext.opponentName || 'غير محدد'}</b></div>
                 <div>الجلسة القادمة: <b>{caseContext.sessionDate || 'غير محددة'}</b></div>
                 <div className="sm:col-span-2">طبيعة الدعوى: <b>{caseContext.caseNature || 'غير محددة'}</b></div>
+                <div>صفة الموكل: <b>{caseContext.clientRole || 'غير محددة'}</b></div>
+                <div>نوع المستند المطلوب: <b>{caseContext.selectedDocumentType || 'غير محدد'}</b></div>
+                <div>مرحلة الدعوى: <b>{caseContext.proceduralStage || 'غير محددة'}</b></div>
+                <div>هدف الموكل: <b>{caseContext.clientGoals || 'غير محدد'}</b></div>
+              </div>
+              <div className="space-y-2 rounded-lg border border-white/10 bg-slate-900/80 p-3">
+                <div>
+                  <h5 className="text-[11px] font-bold text-sky-200">الدفوع المحفوظة</h5>
+                  <pre className="mt-1 whitespace-pre-wrap break-words text-[11px] leading-6 text-slate-200">{caseContext.defenses || 'لا توجد دفوع محفوظة.'}</pre>
+                </div>
+                <div>
+                  <h5 className="text-[11px] font-bold text-sky-200">الطلبات المحفوظة</h5>
+                  <pre className="mt-1 whitespace-pre-wrap break-words text-[11px] leading-6 text-slate-200">{caseContext.requests || 'لا توجد طلبات محفوظة.'}</pre>
+                </div>
+                {(caseContext.verificationNotes || []).length > 0 && (
+                  <div>
+                    <h5 className="text-[11px] font-bold text-amber-200">ملاحظات التحقق</h5>
+                    <pre className="mt-1 whitespace-pre-wrap break-words text-[11px] leading-6 text-slate-200">{caseContext.verificationNotes.join('\n')}</pre>
+                  </div>
+                )}
               </div>
               <p className="text-[11px] text-slate-400">
                 السجل مرتب زمنيًا، ومحتوياته كاملة ظاهرة هنا. عند إجراء تفنيد جديد يُرسل ملف القضية السابق كله مع المستند الحالي، حتى يستمر العمل على القضية نفسها ولا يبدأ من الصفر.
