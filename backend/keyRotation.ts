@@ -582,9 +582,10 @@ export async function executeWithDedicatedOCRKeyRotation<T>(
               reason: safeGeminiDiagnostic(error),
             });
 
-            // Match general rotation: briefly retry a transient failure on the
-            // same pair, except rate limits and unavailable/high-demand models.
-            if (kind === 'temporary' && status !== 429 && !isGeminiModelUnavailable(error, status) &&
+            // Briefly retry transient failures on the same pair, but a 504
+            // DEADLINE_EXCEEDED must immediately advance to the next model/key
+            // so one slow OCR pair cannot consume the shared request deadline.
+            if (kind === 'temporary' && status !== 429 && status !== 504 && !isGeminiModelUnavailable(error, status) &&
                 attempt === 1 && deadlineAt - Date.now() > 5000) {
               await new Promise((resolve) => setTimeout(resolve, 350));
               continue;
