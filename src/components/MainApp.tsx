@@ -239,6 +239,17 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
       : 'تم حفظ القضية والنتائج والمستندات على هذا الجهاز مؤقتًا؛ تعذر الاتصال بالتخزين السحابي.');
   };
 
+  const handleClearCaseSelection = () => {
+    const selectedId = activeCaseId;
+    setActiveCaseId('');
+    setViewedCaseId('');
+    persistentStorage.removeItem(`amin_active_legal_case_${String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`);
+    setDraftingData((previous) => previous.caseContext?.caseId === selectedId
+      ? { ...previous, caseTitle: '', caseContext: undefined, facts: '', caseAnalysisContext: '' }
+      : previous);
+    setCaseSelectionRevision((value) => value + 1);
+  };
+
   const handleDeleteCurrentCase = async () => {
     if (!activeCaseId || !selectedLegalCase) return;
     const caseName = String(selectedLegalCase.case_data.caseTitle || 'القضية المحددة').trim();
@@ -682,6 +693,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
                 onSaveCaseResult={saveCaseResult}
                 onSaveCaseMaterial={saveCaseMaterial}
                 onSaveCase={() => void handleSaveCurrentCase()}
+                onClearCaseSelection={handleClearCaseSelection}
               />
             </div>
 
