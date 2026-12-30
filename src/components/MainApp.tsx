@@ -120,7 +120,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
       '[ملف القضية المستعاد — كامل البيانات والسجل الزمني دون اختصار]:',
       JSON.stringify(context, null, 2),
       ...(context.priorAnalysis || []).map((item) => `[تحليل سابق - ${item.type}]:\n${item.content}`),
-    ].join('\n\n');
+    ].join('\n\n').slice(0, 28000);
     setDraftingData({
       caseTitle: context.caseTitle || '',
       courtType: context.court || '',
