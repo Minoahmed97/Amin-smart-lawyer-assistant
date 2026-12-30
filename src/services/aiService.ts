@@ -59,6 +59,7 @@ export interface SavedOcrJob {
 
 export interface SavedOcrTaskLifecycle {
   onStatus?: (status: 'queued' | 'processing' | 'completed' | 'failed') => void | Promise<void>;
+  onProgress?: (partialText: string) => void | Promise<void>;
   onStage?: (stage: 'drafting' | 'reviewing' | 'completed' | 'failed') => void;
   signal?: AbortSignal;
   enqueueOnly?: boolean;
@@ -662,6 +663,7 @@ async function requestSavedJob<T extends Record<string, any>>(
       const currentText = String(data?.partialResult || data?.result || '');
       // Keep checkpoints masked on-device/server; only restore values for the visible UI.
       const restoredCurrentText = restorePrivacyText(currentText, privacyEntries);
+      let progressChanged = false;
       if (currentText.length > lastText.length && currentText.startsWith(lastText)) {
         const delta = restoredCurrentText.startsWith(lastDisplayedText)
           ? restoredCurrentText.slice(lastDisplayedText.length)
@@ -670,11 +672,17 @@ async function requestSavedJob<T extends Record<string, any>>(
         lastText = currentText;
         lastDisplayedText = restoredCurrentText;
         saveTaskPartial(type, userId, lastText, recoveryScopeKey);
+        progressChanged = true;
       } else if (currentText && !lastText) {
         if (onChunk) onChunk(restoredCurrentText);
         lastText = currentText;
         lastDisplayedText = restoredCurrentText;
         saveTaskPartial(type, userId, lastText, recoveryScopeKey);
+        progressChanged = true;
+      }
+      if (type === 'ocr' && progressChanged && lifecycle?.onProgress) {
+        try { await lifecycle.onProgress(restoredCurrentText); }
+        catch (progressError) { console.warn('Could not update OCR progress locally:', progressError); }
       }
 
       if (data.status === 'completed') {
@@ -842,11 +850,12 @@ export async function runSavedOcrBatchTask(
   userId?: string,
   requestedJobId?: string,
   lifecycle?: SavedOcrTaskLifecycle,
+  extraPayload: Record<string, unknown> = {},
 ): Promise<{ text: string; jobId: string }> {
   const jobId = requestedJobId || makeJobId();
   const text = await requestSavedJob(
     'ocr',
-    { images: JSON.stringify(images), pageTexts: JSON.stringify(pageTexts), mimeType: 'application/pdf', fileName, recoveryScope: sanitizeStoragePart(storageScope) },
+    { images: JSON.stringify(images), pageTexts: JSON.stringify(pageTexts), mimeType: 'application/pdf', fileName, recoveryScope: sanitizeStoragePart(storageScope), ...extraPayload },
     undefined, userId, undefined, storageScope, { fileName, mimeType: 'application/pdf' }, jobId, lifecycle,
   );
   return { text, jobId };
