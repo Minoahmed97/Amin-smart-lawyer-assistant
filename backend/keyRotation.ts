@@ -489,6 +489,7 @@ export async function executeWithDedicatedOCRKeyRotation<T>(
   action: (ai: GoogleGenAI, key: string, model: string) => Promise<T>,
   preferredModels: string[] = GEMINI_MODELS,
   timeoutMs = 240000,
+  rotationOptions: { advanceKeyOnTimeoutOr429?: boolean; backoffBaseMs?: number } = {},
 ): Promise<T> {
   const deadlineAt = Date.now() + Math.max(15000, timeoutMs);
   let keys: string[] = [];
@@ -526,6 +527,7 @@ export async function executeWithDedicatedOCRKeyRotation<T>(
       if (rememberedModelIndex > 0) models.unshift(...models.splice(rememberedModelIndex, 1));
     }
 
+    let advanceToNextKey = false;
     for (let modelIndex = 0; modelIndex < models.length; modelIndex++) {
       const model = models[modelIndex];
       const pair = rotationPairKey(currentKey, model);
@@ -582,9 +584,19 @@ export async function executeWithDedicatedOCRKeyRotation<T>(
               reason: safeGeminiDiagnostic(error),
             });
 
-            // Briefly retry transient failures on the same pair, but a 504
-            // DEADLINE_EXCEEDED must immediately advance to the next model/key
-            // so one slow OCR pair cannot consume the shared request deadline.
+            const timedOutOrRateLimited =
+              status === 408 || status === 429 || status === 504 ||
+              /deadline.?exceeded|deadline expired|timed?\s*out|timeout/i.test(String(error?.message || ''));
+            if (rotationOptions.advanceKeyOnTimeoutOr429 && timedOutOrRateLimited) {
+              // Handwriting strips move to a different dedicated OCR key after
+              // timeout/429 instead of spending the remaining strip deadline on
+              // another model attempt under the same key.
+              markRotationFailure(currentKey, model, error, 'ocr', kind);
+              advanceToNextKey = true;
+              break;
+            }
+
+            // Preserve the existing retry behavior for every non-handwriting OCR path.
             if (kind === 'temporary' && status !== 429 && !isGeminiModelUnavailable(error, status) &&
                 attempt === 1 && deadlineAt - Date.now() > 5000) {
               await new Promise((resolve) => setTimeout(resolve, 350));
@@ -599,7 +611,13 @@ export async function executeWithDedicatedOCRKeyRotation<T>(
         dedicatedOCRInFlightPairs.delete(pair);
       }
 
-      if (permanentlyInvalidOCRKeys.has(currentKey) || isCooling(ocrKeyCooldownUntil, currentKey)) break;
+      if (advanceToNextKey || permanentlyInvalidOCRKeys.has(currentKey) || isCooling(ocrKeyCooldownUntil, currentKey)) break;
+    }
+    if (advanceToNextKey && offset < usableOCRKeys.length - 1) {
+      const baseDelay = Math.max(200, Number(rotationOptions.backoffBaseMs || 350));
+      const delayMs = Math.min(1200, baseDelay * (2 ** Math.min(offset, 2)));
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      continue;
     }
   }
 
