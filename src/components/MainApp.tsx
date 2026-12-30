@@ -153,23 +153,6 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
     return () => { active = false; };
   }, [userId]);
 
-  useEffect(() => {
-    const context = draftingData.caseContext;
-    if (!context?.caseId) return;
-    let active = true;
-    const timer = window.setTimeout(() => {
-      void saveLegalCase(userId, context).then(({ cases, cloudSaved }) => {
-        if (!active) return;
-        setLegalCases(cases);
-        setCaseStorageStatus(cloudSaved ? 'cloud' : 'local');
-        setActiveCaseId(context.caseId);
-        persistentStorage.setItem(`amin_active_legal_case_${String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`, context.caseId);
-      });
-    }, 650);
-    return () => { active = false; window.clearTimeout(timer); };
-  }, [userId, draftingData.caseContext]);
-
-
   const handleChangeRoleRequest = () => {
     setActiveTab('deconstruct');
   };
@@ -234,7 +217,20 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
       ? { ...previous, caseTitle, caseContext: updatedContext }
       : previous);
     const { cases, cloudSaved } = await saveLegalCase(userId, updatedContext);
-    setLegalCases(cases);
+    if (cloudSaved) {
+      setLegalCases(cases);
+    } else {
+      setLegalCases((previous) => {
+        const existing = previous.find((row) => row.case_id === updatedContext.caseId);
+        const localRecord = {
+          case_id: updatedContext.caseId,
+          case_data: updatedContext,
+          created_at: existing?.created_at || updatedContext.updatedAt,
+          updated_at: updatedContext.updatedAt,
+        };
+        return [localRecord, ...previous.filter((row) => row.case_id !== updatedContext.caseId)];
+      });
+    }
     setCaseStorageStatus(cloudSaved ? 'cloud' : 'local');
     setActiveCaseId(updatedContext.caseId);
     persistentStorage.setItem(`amin_active_legal_case_${String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`, updatedContext.caseId);
@@ -279,10 +275,13 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
     persistentStorage.setItem('amin_active_legal_case_' + String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_'), caseId);
     setDraftingData({ caseTitle: context.caseTitle, caseContext: context, facts: '', defenses: '', requests: '', caseAnalysisContext: '' });
     setCaseSelectionRevision((value) => value + 1);
-    void saveLegalCase(userId, context).then(({ cases, cloudSaved }) => {
-      setLegalCases(cases);
-      setCaseStorageStatus(cloudSaved ? 'cloud' : 'local');
-    });
+    setLegalCases((previous) => [{
+      case_id: caseId,
+      case_data: context,
+      created_at: now,
+      updated_at: now,
+    }, ...previous.filter((row) => row.case_id !== caseId)]);
+    setCaseStorageStatus('local');
   };
 
 
@@ -596,7 +595,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
               ))}
             </select>
             <span className="text-xs text-slate-400">
-              {caseStorageStatus === 'cloud' ? 'محفوظ سحابيًا' : caseStorageStatus === 'local' ? 'حفظ محلي مؤقت' : caseStorageStatus === 'loading' ? 'جارٍ تحميل الملفات…' : 'تعذر تحميل التخزين'}
+              {caseStorageStatus === 'cloud' ? 'محفوظ سحابيًا' : caseStorageStatus === 'local' ? 'مسودة غير محفوظة — احفظ من التفنيد' : caseStorageStatus === 'loading' ? 'جارٍ تحميل الملفات…' : 'تعذر تحميل التخزين'}
             </span>
             <span className="w-full text-[11px] text-slate-400">أنشئ أو اختر ملف القضية أولاً. تتجمع مواد القضية ونتائج العمل من واجهاتها، ويكون الحفظ الدائم لملف القضية ومستنداته ونتائجه من واجهة التفنيد فقط.</span>
           </div>
