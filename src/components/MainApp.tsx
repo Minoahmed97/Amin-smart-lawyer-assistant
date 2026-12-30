@@ -240,13 +240,19 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
   };
 
   const handleClearCaseSelection = () => {
-    const selectedId = activeCaseId;
+    // "تفريغ الوقائع" means leave the saved-case workflow entirely, not delete its record.
     setActiveCaseId('');
     setViewedCaseId('');
     persistentStorage.removeItem(`amin_active_legal_case_${String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`);
-    setDraftingData((previous) => previous.caseContext?.caseId === selectedId
-      ? { ...previous, caseTitle: '', caseContext: undefined, facts: '', caseAnalysisContext: '' }
-      : previous);
+    setDraftingData((previous) => ({
+      ...previous,
+      caseTitle: '',
+      caseContext: undefined,
+      facts: '',
+      defenses: '',
+      requests: '',
+      caseAnalysisContext: '',
+    }));
     setCaseSelectionRevision((value) => value + 1);
   };
 
@@ -584,7 +590,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
             {selectedLegalCase && <button type="button" onClick={() => void handleDeleteCurrentCase()} className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-900 px-3 py-2 text-xs font-bold text-white hover:bg-rose-800"><Trash2 className="h-3.5 w-3.5" /> حذف القضية</button>}
             <select
               id="amin-active-legal-case"
-              value={viewedCaseId === activeCaseId ? activeCaseId : ''}
+              value={activeCaseId && viewedCaseId === activeCaseId ? activeCaseId : ''}
               onChange={(event) => {
                 const selectedId = event.target.value;
                 setActiveCaseId(selectedId);
@@ -630,7 +636,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
               />
             </div>
           )}
-          {viewedCaseId === activeCaseId && selectedLegalCase && (
+          {Boolean(activeCaseId) && viewedCaseId === activeCaseId && selectedLegalCase && (
             <div className="mt-2 rounded-xl border border-amber-500/30 bg-slate-950/60 p-3">
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-bold text-amber-300">نص القضية المحفوظ</span>
@@ -642,7 +648,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
             </div>
           )}
         </div>
-        {viewedCaseId === activeCaseId && selectedLegalCase && (selectedLegalCase.case_data.materials || []).length > 1 && (
+        {Boolean(activeCaseId) && viewedCaseId === activeCaseId && selectedLegalCase && (selectedLegalCase.case_data.materials || []).length > 1 && (
           <div className="mt-2 rounded-xl border border-white/10 bg-slate-950/60 p-3">
             <div className="mb-2 text-xs font-bold text-slate-300">باقي مستندات ومواد القضية</div>
             {(selectedLegalCase.case_data.materials || []).map((material) => (
@@ -653,7 +659,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
             ))}
           </div>
         )}
-        {viewedCaseId === activeCaseId && selectedLegalCase && (
+        {Boolean(activeCaseId) && viewedCaseId === activeCaseId && selectedLegalCase && (
           <div className="mt-3 space-y-2 rounded-xl border border-emerald-500/25 bg-slate-950/60 p-3">
             <div className="text-sm font-bold text-emerald-300">النتائج المحفوظة لهذه القضية ({selectedLegalCase.case_data.results?.length || 0})</div>
             {!(selectedLegalCase.case_data.results || []).length && <p className="text-xs text-slate-400">لم تُحفظ نتائج لهذه القضية بعد. شغّل العملية بعد اختيار هذا الملف.</p>}
