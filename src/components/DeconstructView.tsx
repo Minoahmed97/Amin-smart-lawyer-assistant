@@ -45,6 +45,7 @@ interface DeconstructViewProps {
   onSwitchTab?: (tab: 'draft' | 'deconstruct' | 'qualify' | 'defenses' | 'vault') => void;
   onTransferToDrafting?: (transfer: DeconstructionDraftingTransfer) => void;
   onSaveCaseResult?: (result: LegalCaseResult) => void;
+  onClearCaseSelection?: () => void;
 }
 
 export const DeconstructView: React.FC<DeconstructViewProps> = ({
@@ -57,6 +58,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
   onSwitchTab,
   onTransferToDrafting,
   onSaveCaseResult,
+  onClearCaseSelection,
 }) => {
   const [opponentBriefText, setOpponentBriefText] = useState<string>(() => {
     return persistentStorage.getItem('judicial_deconstruct_brief', '');
@@ -234,6 +236,11 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
     persistentStorage.removeItem('judicial_deconstruct_docname');
     try { localStorage.removeItem(`amin_ai_job_deconstruct_${String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`); localStorage.removeItem(`amin_ai_job_reply_${String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`); } catch {}
     try { const prefix = `amin_legal_followup_deconstruct_` + (String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')) + '_'; for (let i = localStorage.length - 1; i >= 0; i -= 1) { const key = localStorage.key(i); if (key && key.startsWith(prefix)) { localStorage.removeItem(key); localStorage.removeItem(`${key}_pending_job`); } } } catch {}
+    resultCaseIdRef.current = null;
+    caseResultIdRef.current = null;
+    setActiveOutputTab('full');
+    setCopied(false);
+    onClearCaseSelection?.();
   };
 
   const [deconstructError, setDeconstructError] = useState<string>('');
@@ -490,7 +497,11 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
           </div>
 
           {caseContext?.caseId && (
-            <section className="rounded-xl border border-sky-500/30 bg-slate-950/70 p-3 space-y-3">
+            <details className="rounded-xl border border-sky-500/30 bg-slate-950/70 p-3 space-y-3">
+              <summary className="cursor-pointer list-none flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-sky-200">
+                <span>سجل القضية المحفوظ — {caseContext.caseTitle || 'قضية محددة'}</span>
+                <span className="text-[10px] font-normal text-slate-400">{caseHistoryEntries.length} مادة ونتيجة · اضغط لعرض السجل الكامل</span>
+              </summary>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h4 className="text-xs font-bold text-sky-200">السجل الكامل للقضية — من أول مستند حتى آخر إجراء</h4>
                 <span className="text-[10px] text-slate-400">
@@ -544,7 +555,7 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
               {!caseHistoryEntries.length && (
                 <p className="text-[11px] text-slate-500">لا توجد مستندات أو نتائج سابقة في ملف القضية حتى الآن.</p>
               )}
-            </section>
+            </details>
           )}
 
           {/* Immediate Auto-Paste File Upload Zone */}
