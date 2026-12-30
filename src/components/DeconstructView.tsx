@@ -28,16 +28,20 @@ import {
   Share2,
   AlertTriangle,
   RefreshCw,
+  Save,
 } from 'lucide-react';
 import { copyTextSafely, shareLegalDoc } from '../utils/clipboardHelper.ts';
 import { exportLegalDocToWord } from '../utils/exportHelper.ts';
 import { combineLegalStrategyOutput, splitLegalStrategyOutput, splitDeconstructionTransferOutput } from '../utils/legalStrategyOutput.ts';
-import type { DeconstructionDraftingTransfer, LegalCaseContext, LegalCaseResult } from '../types.ts';
+import type { DeconstructionDraftingTransfer, LegalCaseContext, LegalCaseResult, LegalCaseMaterial } from '../types.ts';
 
 interface DeconstructViewProps {
   userId: string;
   taskMode?: 'deconstruct' | 'reply';
   caseContext?: LegalCaseContext;
+  caseSelectionRevision?: number;
+  onSaveCase?: () => void;
+  onSaveCaseMaterial?: (material: LegalCaseMaterial) => void;
   onSwitchTab?: (tab: 'draft' | 'deconstruct' | 'qualify' | 'defenses' | 'vault') => void;
   onTransferToDrafting?: (transfer: DeconstructionDraftingTransfer) => void;
   onSaveCaseResult?: (result: LegalCaseResult) => void;
@@ -47,6 +51,9 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
   userId,
   taskMode = 'deconstruct',
   caseContext,
+  caseSelectionRevision = 0,
+  onSaveCase,
+  onSaveCaseMaterial,
   onSwitchTab,
   onTransferToDrafting,
   onSaveCaseResult,
@@ -97,6 +104,24 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
   const caseResultIdRef = useRef<string | null>(null);
   const resultOperationRef = useRef(0);
   const clearPersistenceRef = useRef(false);
+
+  useEffect(() => {
+    if (!caseContext?.caseId) return;
+    const materials = Array.isArray(caseContext.materials) ? caseContext.materials : [];
+    const latestSource = [...materials].reverse().find((item) =>
+      item.kind === 'opponent_pleading' || item.kind === 'case_facts' || item.kind === 'supporting_document'
+    ) || [...materials].reverse().find((item) => item.kind === 'drafting_snapshot');
+    const expectedResultKind = taskMode === 'reply' ? 'reply' : 'deconstruction';
+    const latestResult = [...(caseContext.results || [])].reverse().find((item) => item.kind === expectedResultKind);
+    setOpponentBriefText(latestSource?.content || latestResult?.sourceText || '');
+    setUploadedDocName(latestSource?.title || '');
+    setAnalysisResult(latestResult?.content || '');
+    resultCaseIdRef.current = null;
+    caseResultIdRef.current = latestResult?.id || null;
+    persistentStorage.setItem('judicial_deconstruct_brief', latestSource?.content || latestResult?.sourceText || '');
+    persistentStorage.setItem('judicial_deconstruct_docname', latestSource?.title || '');
+    persistentStorage.setItem(resultStorageKey, latestResult?.content || '');
+  }, [caseContext?.caseId, caseSelectionRevision, taskMode]);
 
   const statuteVerification = splitStatuteVerificationReport(analysisResult);
   const deconstructOutput = splitLegalStrategyOutput(statuteVerification.document);
@@ -231,6 +256,19 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
 
     resultCaseIdRef.current = caseContext?.caseId || null;
     caseResultIdRef.current = caseContext?.caseId ? `result-${caseContext.caseId}-${taskMode}-${Date.now()}` : null;
+    if (caseContext?.caseId && opponentBriefText.trim()) {
+      const alreadyStored = (caseContext.materials || []).some((item) => item.content === opponentBriefText.trim());
+      if (!alreadyStored) {
+        onSaveCaseMaterial?.({
+          id: `material-${caseContext.caseId}-${Date.now()}`,
+          kind: 'opponent_pleading',
+          title: uploadedDocName || (taskMode === 'reply' ? 'مستند مقدم للرد' : 'مستند مقدم للتفنيد'),
+          content: opponentBriefText.trim(),
+          sourceView: 'deconstruction',
+          capturedAt: new Date().toISOString(),
+        });
+      }
+    }
     const operationId = ++resultOperationRef.current;
     setIsLoading(true);
     setGenerationStage('drafting');
@@ -390,6 +428,17 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
             </div>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
+            {caseContext?.caseId && (
+              <button
+                type="button"
+                onClick={() => onSaveCase?.()}
+                className="px-3.5 py-2 rounded-xl bg-sky-800 hover:bg-sky-700 text-white text-xs font-bold flex items-center gap-1.5 border border-sky-500/40 transition-colors whitespace-nowrap cursor-pointer"
+                title="حفظ ملف القضية ومستنداته ونتائجه"
+              >
+                <Save className="w-4 h-4" />
+                <span>حفظ ملف القضية</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={clearAllFields}
@@ -416,6 +465,39 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
             </span>
           </div>
 
+          {caseContext?.caseId && (
+            <section className="rounded-xl border border-sky-500/30 bg-slate-950/70 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-xs font-bold text-sky-200">ذاكرة القضية — مرجع التفنيد</h4>
+                <span className="text-[10px] text-slate-400">
+                  {(caseContext.materials || []).length} مستند · {(caseContext.results || []).length} نتيجة
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-400">
+                جميع المواد والنتائج السابقة متاحة ضمن سياق التفنيد، ويمكن فتح محتواها ومراجعته قبل إعداد المهمة الجديدة.
+              </p>
+              {[...(caseContext.materials || [])].reverse().map((material) => (
+                <details key={material.id} className="rounded-lg border border-white/10 bg-slate-900/80 p-2">
+                  <summary className="cursor-pointer text-xs font-semibold text-slate-200">
+                    {material.title || 'مستند محفوظ'} — {material.kind}
+                  </summary>
+                  <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words text-[11px] leading-6 text-slate-300">{material.content}</pre>
+                </details>
+              ))}
+              {[...(caseContext.results || [])].reverse().map((result) => (
+                <details key={result.id} className="rounded-lg border border-amber-500/20 bg-slate-900/80 p-2">
+                  <summary className="cursor-pointer text-xs font-semibold text-amber-200">
+                    {result.title || 'نتيجة محفوظة'} — {result.kind}
+                  </summary>
+                  <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words text-[11px] leading-6 text-slate-300">{result.content}</pre>
+                </details>
+              ))}
+              {!(caseContext.materials || []).length && !(caseContext.results || []).length && (
+                <p className="text-[11px] text-slate-500">لا توجد مستندات أو نتائج سابقة في ملف القضية حتى الآن.</p>
+              )}
+            </section>
+          )}
+
           {/* Immediate Auto-Paste File Upload Zone */}
           <FileUploadZone
             userId={userId}
@@ -434,6 +516,16 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
                 persistentStorage.setItem('judicial_deconstruct_docname', updatedDoc);
                 return updatedDoc;
               });
+              if (caseContext?.caseId) {
+                onSaveCaseMaterial?.({
+                  id: `material-${caseContext.caseId}-${Date.now()}`,
+                  kind: 'supporting_document',
+                  title: fileName || 'مستند مرفوع',
+                  content: trimmed,
+                  sourceView: 'deconstruction',
+                  capturedAt: new Date().toISOString(),
+                });
+              }
             }}
             title="رفع المستند المقدم للفحص (وورد / بي دي إف / صور)"
             description="ارفع أي مستند قضائي أو رسمي أو عقد أو محضر أو صحيفة أو حافظة أو إنذار؛ وسيُصنّف نوعه من محتواه ما لم تحدده."
