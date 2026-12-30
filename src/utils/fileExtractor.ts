@@ -372,7 +372,6 @@ async function runQueuedOcrBatchTask(
       images, pageTexts, fileName, recoveryScope,
       options.userId || getActiveLawyerUserId(), options.jobId,
       { onStatus: options.onJobStatus, signal: options.signal, enqueueOnly: options.enqueueOnly, deferQueue: options.deferQueue },
-      options.handwritingMode ? { handwritingMode: '1' } : {},
     );
   } finally {
     lastOcrUploadFinishedAt = Date.now();
