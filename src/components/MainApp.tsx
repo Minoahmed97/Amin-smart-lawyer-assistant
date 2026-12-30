@@ -9,7 +9,7 @@ import { CommunityWallView } from './CommunityWallView.tsx';
 import { ClaudeLegalReviewView } from './ClaudeLegalReviewView.tsx';
 import { BroadcastBanner } from './BroadcastBanner.tsx';
 import { AdminApiModal } from './AdminApiModal.tsx';
-import { DraftingFormData, LegalCaseContext, LegalCaseResult, DeconstructionDraftingTransfer } from '../types.ts';
+import { DraftingFormData, LegalCaseContext, LegalCaseResult, LegalCaseMaterial, DeconstructionDraftingTransfer } from '../types.ts';
 import { listLegalCases, saveLegalCase, deleteLegalCase, LegalCaseRecord } from '../services/legalCaseService.ts';
 import { getAllLawModels, syncLegalVaultWithNeon } from '../utils/legalVaultService.ts';
 import { UserRole } from '../utils/deviceFingerprint.ts';
@@ -199,6 +199,22 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
       results: [nextResult, ...existingResults.filter((item) => item.id !== result.id)].slice(0, 100),
     };
     setDraftingData((prev) => prev.caseContext?.caseId === currentContext.caseId ? { ...prev, caseContext: nextContext } : prev);
+  };
+
+  const saveCaseMaterial = (material: LegalCaseMaterial) => {
+    const currentContext = draftingData.caseContext;
+    if (!currentContext || currentContext.caseId !== activeCaseId || !material.content.trim()) return;
+    const materials = Array.isArray(currentContext.materials) ? currentContext.materials : [];
+    const duplicate = materials.some((item) => item.kind === material.kind && item.content === material.content);
+    if (duplicate) return;
+    const nextContext: LegalCaseContext = {
+      ...currentContext,
+      updatedAt: new Date().toISOString(),
+      materials: [...materials, material].slice(-200),
+    };
+    setDraftingData((previous) => previous.caseContext?.caseId === currentContext.caseId
+      ? { ...previous, caseContext: nextContext }
+      : previous);
   };
 
   const handleSaveCurrentCase = async () => {
@@ -550,7 +566,6 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
           <div className="flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-black/10 p-3">
             <label htmlFor="amin-active-legal-case" className="text-sm font-semibold">ملف القضية النشط</label>
             <button type="button" onClick={createNewCase} className="rounded-lg border border-emerald-500/40 bg-emerald-800 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700">إنشاء ملف قضية</button>
-            <button type="button" onClick={() => void handleSaveCurrentCase()} disabled={!draftingData.caseContext || draftingData.caseContext.caseId !== activeCaseId} className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-800 px-3 py-2 text-xs font-bold text-white hover:bg-sky-700 disabled:opacity-40"><Save className="h-3.5 w-3.5" /> حفظ القضية والنتائج والمستندات</button>
             {selectedLegalCase && <button type="button" onClick={() => void handleDeleteCurrentCase()} className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-900 px-3 py-2 text-xs font-bold text-white hover:bg-rose-800"><Trash2 className="h-3.5 w-3.5" /> حذف القضية</button>}
             <select
               id="amin-active-legal-case"
@@ -661,6 +676,8 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
                 onSwitchTab={handleTabChange}
                 onTransferToDrafting={handleTransferFromDeconstruct}
                 onSaveCaseResult={saveCaseResult}
+                onSaveCaseMaterial={saveCaseMaterial}
+                onSaveCase={() => void handleSaveCurrentCase()}
               />
             </div>
 
