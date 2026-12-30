@@ -12,7 +12,6 @@ export interface ExtractTextOptions {
   onJobStatus?: SavedOcrTaskLifecycle['onStatus'];
   enqueueOnly?: boolean;
   deferQueue?: boolean;
-  handwritingMode?: boolean;
 }
 
 export interface ExtractedFileResult {
@@ -43,7 +42,7 @@ export function fileToBase64(file: File | Blob): Promise<string> {
  * handwriting, dots and fine pen strokes can disappear during lossy resizing.
  * The server accepts a 20 MB base64 payload, so keep the raw file below 14 MB.
  */
-export async function compressAndResizeImage( file: File, maxDimension = 1800, quality = 0.82, handwritingMode = false, ): Promise<{ base64Data: string; mimeType: string }> {
+export async function compressAndResizeImage( file: File, maxDimension = 1800, quality = 0.82, ): Promise<{ base64Data: string; mimeType: string }> {
   const MAX_IMAGE_BYTES = 1024 * 1024;
   const encodeCanvas = (canvas: HTMLCanvasElement, q: number) =>
     new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', q));
@@ -89,10 +88,7 @@ export async function compressAndResizeImage( file: File, maxDimension = 1800, q
         if (!ctx) throw new Error('تعذر تجهيز الصورة للضغط.');
         ctx.fillStyle = '#FFFFFF';
         ctx.fillRect(0, 0, width, height);
-        // Mild local-only enhancement; avoid thresholding/cropping Arabic dots and fine strokes.
-        ctx.filter = handwritingMode ? 'grayscale(1) contrast(1.12) brightness(1.02)' : 'none';
         ctx.drawImage(image.source, 0, 0, width, height);
-        ctx.filter = 'none';
 
         for (const q of [Math.max(0.86, quality), 0.82, 0.78, 0.74, 0.70, 0.66]) {
           const candidate = await encodeCanvas(canvas, q);
@@ -343,7 +339,6 @@ async function runQueuedOcrTask(
       options.userId || getActiveLawyerUserId(),
       options.jobId,
       { onStatus: options.onJobStatus, signal: options.signal, enqueueOnly: options.enqueueOnly, deferQueue: options.deferQueue },
-      options.handwritingMode ? { handwritingMode: '1' } : {},
     );
   } finally {
     lastOcrUploadFinishedAt = Date.now();
@@ -554,7 +549,7 @@ export async function extractTextFromAnyFile(file: File, recoveryScope = 'genera
     lowerName.endsWith('.bmp') ||
     file.type.startsWith('image/')
   ) {
-    const compressed = await compressAndResizeImage(file, 1800, 0.82, options.handwritingMode === true);
+    const compressed = await compressAndResizeImage(file, 1800, 0.82);
     const savedTask = await runQueuedOcrTask(
       compressed.base64Data,
       compressed.mimeType,
