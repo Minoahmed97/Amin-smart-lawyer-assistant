@@ -123,6 +123,30 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
     persistentStorage.setItem(resultStorageKey, latestResult?.content || '');
   }, [caseContext?.caseId, caseSelectionRevision, taskMode]);
 
+  const caseHistoryEntries = [
+    ...(caseContext?.materials || []).map((item) => ({
+      id: `material-${item.id}`,
+      date: item.capturedAt,
+      category: 'مستند / واقعة',
+      title: item.title || item.kind,
+      content: item.content,
+    })),
+    ...(caseContext?.results || []).map((item) => ({
+      id: `result-${item.id}`,
+      date: item.createdAt,
+      category: 'نتيجة عمل سابقة',
+      title: item.title || item.kind,
+      content: item.content,
+    })),
+    ...(caseContext?.priorAnalysis || []).map((item, index) => ({
+      id: `prior-${index}-${item.capturedAt}`,
+      date: item.capturedAt,
+      category: 'تحليل سابق',
+      title: item.type === 'qualification' ? 'تكييف قانوني سابق' : 'تفنيد سابق',
+      content: item.content,
+    })),
+  ].sort((a, b) => new Date(a.date || 0).getTime() - new Date(b.date || 0).getTime());
+
   const statuteVerification = splitStatuteVerificationReport(analysisResult);
   const deconstructOutput = splitLegalStrategyOutput(statuteVerification.document);
   const legalStrategyRecommendation = deconstructOutput.strategy;
@@ -466,33 +490,38 @@ export const DeconstructView: React.FC<DeconstructViewProps> = ({
           </div>
 
           {caseContext?.caseId && (
-            <section className="rounded-xl border border-sky-500/30 bg-slate-950/70 p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <h4 className="text-xs font-bold text-sky-200">ذاكرة القضية — مرجع التفنيد</h4>
+            <section className="rounded-xl border border-sky-500/30 bg-slate-950/70 p-3 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-xs font-bold text-sky-200">السجل الكامل للقضية — من أول مستند حتى آخر إجراء</h4>
                 <span className="text-[10px] text-slate-400">
-                  {(caseContext.materials || []).length} مستند · {(caseContext.results || []).length} نتيجة
+                  {caseHistoryEntries.length} مادة ونتيجة محفوظة
                 </span>
               </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-lg bg-slate-900/80 p-3 text-[11px] text-slate-300">
+                <div>القضية: <b>{caseContext.caseTitle || 'غير محدد'}</b></div>
+                <div>رقم الدعوى: <b>{caseContext.caseNumber || 'غير محدد'}</b></div>
+                <div>المحكمة والدائرة: <b>{[caseContext.court, caseContext.circuit].filter(Boolean).join(' — ') || 'غير محدد'}</b></div>
+                <div>الموكل: <b>{caseContext.clientName || 'غير محدد'}</b></div>
+                <div>الخصم: <b>{caseContext.opponentName || 'غير محدد'}</b></div>
+                <div>الجلسة القادمة: <b>{caseContext.sessionDate || 'غير محددة'}</b></div>
+                <div className="sm:col-span-2">طبيعة الدعوى: <b>{caseContext.caseNature || 'غير محددة'}</b></div>
+              </div>
               <p className="text-[11px] text-slate-400">
-                جميع المواد والنتائج السابقة متاحة ضمن سياق التفنيد، ويمكن فتح محتواها ومراجعته قبل إعداد المهمة الجديدة.
+                السجل مرتب زمنيًا، ومحتوياته كاملة ظاهرة هنا. عند إجراء تفنيد جديد يُرسل ملف القضية السابق كله مع المستند الحالي، حتى يستمر العمل على القضية نفسها ولا يبدأ من الصفر.
               </p>
-              {[...(caseContext.materials || [])].reverse().map((material) => (
-                <details key={material.id} className="rounded-lg border border-white/10 bg-slate-900/80 p-2">
-                  <summary className="cursor-pointer text-xs font-semibold text-slate-200">
-                    {material.title || 'مستند محفوظ'} — {material.kind}
-                  </summary>
-                  <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words text-[11px] leading-6 text-slate-300">{material.content}</pre>
-                </details>
-              ))}
-              {[...(caseContext.results || [])].reverse().map((result) => (
-                <details key={result.id} className="rounded-lg border border-amber-500/20 bg-slate-900/80 p-2">
-                  <summary className="cursor-pointer text-xs font-semibold text-amber-200">
-                    {result.title || 'نتيجة محفوظة'} — {result.kind}
-                  </summary>
-                  <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words text-[11px] leading-6 text-slate-300">{result.content}</pre>
-                </details>
-              ))}
-              {!(caseContext.materials || []).length && !(caseContext.results || []).length && (
+              <div className="space-y-3">
+                {caseHistoryEntries.map((entry, index) => (
+                  <article key={entry.id} className="rounded-lg border border-white/10 bg-slate-900/80 p-3">
+                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                      <span className="font-bold text-sky-200">#{index + 1} — {entry.category}</span>
+                      <span className="text-slate-300">{entry.title}</span>
+                      <span className="text-slate-500">{entry.date ? new Date(entry.date).toLocaleString('ar-EG') : 'تاريخ غير محدد'}</span>
+                    </div>
+                    <pre className="mt-2 whitespace-pre-wrap break-words text-[11px] leading-6 text-slate-200">{entry.content}</pre>
+                  </article>
+                ))}
+              </div>
+              {!caseHistoryEntries.length && (
                 <p className="text-[11px] text-slate-500">لا توجد مستندات أو نتائج سابقة في ملف القضية حتى الآن.</p>
               )}
             </section>
