@@ -201,21 +201,44 @@ export default async function handler(req: any, res: any) {
           : ocrPrompt + '\n\nهذه صورة الصفحة رقم ' + image.pageNumber + ' من ملف PDF. استخرج نص هذه الصفحة وحدها كاملاً، ولا تنتقل إلى صفحة أخرى. لا تلخص ولا تسقط أي جزء مقروء.' + pageTextContext;
         const sliceStartedAt = Date.now();
 
-        // A separate key/model rotation and deadline for every individual page.
-        const pageTextResult = await executeWithDedicatedOCRKeyRotation(async (ai, _key, model) => {
-          const response = await ai.models.generateContent({
-            skipAdaptiveAnswerLength: true,
-            model,
-            contents: [{ role: 'user', parts: [
-              { text: pagePrompt },
-              { inlineData: { mimeType: image.mimeType, data: image.base64Data } },
-            ] }],
-            config: { temperature: 0.2, maxOutputTokens: isHandwritingOcr ? 8192 : 32768 },
-          } as any);
-          const text = response.text?.trim() || '';
-          if (!text) throw Object.assign(new Error('لم يُرجع النموذج ' + model + ' نصاً صالحاً للصفحة ' + image.pageNumber + ' من PDF.'), { status: 503, statusCode: 503 });
-          return text;
-        }, GEMINI_MODELS, isHandwritingOcr ? 65000 : 240000, isHandwritingOcr ? { advanceKeyOnTimeoutOr429: true, backoffBaseMs: 350 } : {});
+        // A separate key/model rotation and deadline for every individual strip.
+        if (isHandwritingOcr) {
+          console.info('[Handwriting OCR] strip started', {
+            jobId: String(body?._jobId || ''),
+            strip: image.pageNumber,
+            totalStrips: orderedImages.length,
+            imageBytes: Math.floor(image.base64Data.length * 3 / 4),
+          });
+        }
+        let pageTextResult = '';
+        try {
+          pageTextResult = await executeWithDedicatedOCRKeyRotation(async (ai, _key, model) => {
+            const response = await ai.models.generateContent({
+              skipAdaptiveAnswerLength: true,
+              model,
+              contents: [{ role: 'user', parts: [
+                { text: pagePrompt },
+                { inlineData: { mimeType: image.mimeType, data: image.base64Data } },
+              ] }],
+              config: { temperature: 0.2, maxOutputTokens: isHandwritingOcr ? 8192 : 32768 },
+            } as any);
+            const text = response.text?.trim() || '';
+            if (!text) throw Object.assign(new Error('لم يُرجع النموذج ' + model + ' نصاً صالحاً للصفحة ' + image.pageNumber + ' من PDF.'), { status: 503, statusCode: 503 });
+            return text;
+          }, GEMINI_MODELS, isHandwritingOcr ? 65000 : 240000, isHandwritingOcr ? { advanceKeyOnTimeoutOr429: true, backoffBaseMs: 350 } : {});
+        } catch (stripError: any) {
+          if (isHandwritingOcr) {
+            console.warn('[Handwriting OCR] strip failed', {
+              jobId: String(body?._jobId || ''),
+              strip: image.pageNumber,
+              totalStrips: orderedImages.length,
+              durationMs: Date.now() - sliceStartedAt,
+              status: Number(stripError?.status || stripError?.statusCode || 0),
+              reason: String(stripError?.message || stripError).slice(0, 240),
+            });
+          }
+          throw stripError;
+        }
 
         if (isHandwritingOcr) {
           console.info('[Handwriting OCR] strip completed', {
