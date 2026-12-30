@@ -266,7 +266,7 @@ const task = (async () => {
   try {  
     if (shouldResumeExistingJob && jobId) {  
       try {  
-        const text = await resumeSavedOcrTask(jobId, recoveryScope, effectiveUserId, { onStatus: onJobStatus, onProgress: onJobProgress, signal: taskController.signal });  
+        const text = await resumeSavedOcrTask(jobId, recoveryScope, effectiveUserId, { onStatus: onJobStatus, onProgress: item.handwritingMode ? onJobProgress : undefined, signal: taskController.signal });  
         extracted = {  
           fileName: item.fileName,  
           fileType: item.mimeType || item.fileName.split('.').pop() || 'unknown',  
@@ -287,7 +287,7 @@ const task = (async () => {
           jobId,  
           signal: taskController.signal,
           handwritingMode: item.handwritingMode === true,
-          onOcrProgress: onJobProgress,
+          onOcrProgress: item.handwritingMode ? onJobProgress : undefined,
           onStage: async (stage) => {  
             await updateRecord(item.id, {  
               status: stage,  
@@ -311,7 +311,7 @@ const task = (async () => {
         jobId,  
         signal: taskController.signal,
         handwritingMode: item.handwritingMode === true,
-        onOcrProgress: onJobProgress,
+        onOcrProgress: item.handwritingMode ? onJobProgress : undefined,
         onStage: async (stage) => {  
           await updateRecord(item.id, {  
             status: stage,  
