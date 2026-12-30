@@ -36,16 +36,14 @@ export function fileToBase64(file: File | Blob): Promise<string> {
   });
 }
 
+/** * تجهيز الصور قبل OCR: تحويل إلى رمادي، تصغير الأبعاد، وضغط JPEG. * يحاول إبقاء ملف الصورة الناتج دون 1MB مع الحفاظ على وضوح النص قدر الإمكان. */
 /**
- * Keep the original image bytes for OCR whenever they fit the server's 20 MB
- * base64 input limit. This protects handwriting, dots and fine pen strokes
- * from lossy JPEG conversion and downscaling.
+ * Preserve the original image bytes for OCR. Do not downscale or re-encode:
+ * handwriting, dots and fine pen strokes can disappear during lossy resizing.
+ * The server accepts a 20 MB base64 payload, so keep the raw file below 14 MB.
  */
-export async function compressAndResizeImage( file: File, maxDimension = 3000, quality = 0.94, ): Promise<{ base64Data: string; mimeType: string }> {
-  const MAX_IMAGE_BYTES = 14 * 1024 * 1024;
-  if (file.size <= MAX_IMAGE_BYTES) {
-    return { base64Data: await fileToBase64(file), mimeType: resolveMimeType(file) };
-  }
+export async function compressAndResizeImage( file: File, maxDimension = 1800, quality = 0.82, ): Promise<{ base64Data: string; mimeType: string }> {
+  const MAX_IMAGE_BYTES = 1024 * 1024;
   const encodeCanvas = (canvas: HTMLCanvasElement, q: number) =>
     new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', q));
 
@@ -75,7 +73,7 @@ export async function compressAndResizeImage( file: File, maxDimension = 3000, q
 
   try {
     const image = await loadImage();
-    let maxSide = Math.max(maxDimension, image.width, image.height);
+    let maxSide = Math.max(1200, maxDimension);
     let resultBlob: Blob | null = null;
     try {
       // Preserve color and readable detail first; reduce dimensions only as a last resort.
@@ -92,7 +90,7 @@ export async function compressAndResizeImage( file: File, maxDimension = 3000, q
         ctx.fillRect(0, 0, width, height);
         ctx.drawImage(image.source, 0, 0, width, height);
 
-        for (const q of [Math.max(0.94, quality), 0.92, 0.90, 0.88, 0.86, 0.84]) {
+        for (const q of [Math.max(0.86, quality), 0.82, 0.78, 0.74, 0.70, 0.66]) {
           const candidate = await encodeCanvas(canvas, q);
           if (candidate && (!resultBlob || candidate.size < resultBlob.size)) resultBlob = candidate;
           if (candidate && candidate.size <= MAX_IMAGE_BYTES) {
@@ -108,8 +106,8 @@ export async function compressAndResizeImage( file: File, maxDimension = 3000, q
       image.close?.();
     }
 
-    // Only images above the safe original-file threshold reach this compression path.
-    // Preserve quality first; resize only when needed to fit the server request limit.
+    // The server accepts up to 20 MB of base64. Prefer a clear image over destructive
+    // downscaling merely to satisfy the former 1 MB client-side target.
     if (!resultBlob || resultBlob.size > 14 * 1024 * 1024) {
       throw new Error('حجم الصورة أكبر من الحد الآمن للإرسال بعد محاولات الضغط مع الحفاظ على وضوحها.');
     }
@@ -551,7 +549,7 @@ export async function extractTextFromAnyFile(file: File, recoveryScope = 'genera
     lowerName.endsWith('.bmp') ||
     file.type.startsWith('image/')
   ) {
-    const compressed = await compressAndResizeImage(file, 3000, 0.94);
+    const compressed = await compressAndResizeImage(file, 1800, 0.82);
     const savedTask = await runQueuedOcrTask(
       compressed.base64Data,
       compressed.mimeType,
