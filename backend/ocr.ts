@@ -11,6 +11,34 @@ export const config = {
   },
 };
 
+function mergeOverlappingHandwritingStripText(stripTexts: string[]): string {
+  const mergedLines: string[] = [];
+  for (const stripText of stripTexts) {
+    let lines = String(stripText || '').replace(/\r/g, '').split('\n');
+    const previousIndexed = mergedLines
+      .map((line, index) => ({ line, index, key: line.normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '') }))
+      .filter((entry) => entry.key)
+      .slice(-8);
+    const nextIndexed = lines
+      .map((line, index) => ({ line, index, key: line.normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '') }))
+      .filter((entry) => entry.key)
+      .slice(0, 8);
+    let overlap = 0;
+    const maximum = Math.min(previousIndexed.length, nextIndexed.length);
+    for (let count = maximum; count > 0; count--) {
+      const previousTail = previousIndexed.slice(-count);
+      const nextHead = nextIndexed.slice(0, count);
+      if (previousTail.every((entry, index) => entry.key === nextHead[index].key)) {
+        overlap = count;
+        break;
+      }
+    }
+    if (overlap > 0) lines = lines.slice(nextIndexed[overlap - 1].index + 1);
+    mergedLines.push(...lines);
+  }
+  return mergedLines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 export default async function handler(req: any, res: any) {
   if (req.method === 'GET') {
     try {
@@ -132,7 +160,15 @@ export default async function handler(req: any, res: any) {
       safeGeminiMime = 'image/bmp';
     }
 
-    const ocrPrompt = `استخرج النص من المستند القضائي (${fileName || 'المستند'}) بأعلى أمانة ممكنة للمصدر. هذه مهمة استخراج حرفي وليست مهمة تلخيص أو تحليل قانوني. قواعد الاستخراج الإلزامية: - حافظ على ترتيب الصفحات والفقرات والأسطر والجداول والعناوين قدر الإمكان. - حافظ على الأسماء والأرقام والتواريخ وعلامات الترقيم كما تظهر في الأصل، ولا تطبع الأرقام أو تغيّر صيغتها. - تعليمات خاصة بالخط اليدوي: افحص شكل الحروف واتصالها والنقاط والمسافات والكلمات المحيطة، خصوصاً في محاضر الشرطة المصرية وتحقيقات النيابة. استخدم سياق الجملة القانونية وموضوع المحضر لترجيح قراءة بين احتمالات تدعمها العلامات المرئية في الصورة فقط؛ لا تستكمل عبارة متوقعة لمجرد شيوعها، ولا تجعل السياق بديلاً عن الحروف غير الظاهرة. - لا تصحح الإملاء أو النحو، ولا تعِد الصياغة، ولا تستبدل التعبير الأصلي بصياغة قانونية مألوفة. - إذا بقيت كلمة غير مؤكدة بعد فحص الصورة والسياق، فاكتب حرفياً [كلمة غير واضحة] مكانها، ولا تخمّنها ولا تخترع أي كلمة. حافظ على الكلمات المقروءة قبلها وبعدها ولا تستبدل الجملة كلها بعلامة واحدة إذا كانت بعض كلماتها واضحة. - لا تضف وقائع أو أسماء أو أرقاماً أو تواريخ أو مواد قانونية أو أحكاماً غير ظاهرة في المستند. - إذا وجدت توقيعاً أو ختماً لا يمكن قراءة محتواه، فاذكر وجوده بإيجاز من دون نسبة اسم أو مضمون إليه. - أخرج النص المستخرج فقط دون مقدمة أو تعليق أو تحليل، ولا تدّعِ دقة مطلقة.`;
+    const isHandwritingOcr =
+      String(body?.handwritingMode || '') === '1' &&
+      batchImages.length >= 2 &&
+      batchImages.length <= 3 &&
+      /\.(jpe?g|png|webp|bmp)$/i.test(lowerName) &&
+      batchImages.every((image) => String(image.mimeType || '').toLowerCase().startsWith('image/'));
+    const ocrPrompt = isHandwritingOcr
+      ? 'استخرج النص العربي المكتوب بخط اليد من الشريحة المعروضة فقط. اقرأ الأسطر من اليمين إلى اليسار، وحافظ على ترتيبها والأسماء والأرقام والتواريخ كما تظهر. ميّز الحروف المتشابهة اعتماداً على شكلها ونقاطها واتصالها الظاهر فقط. لا تصحح اللغة أو الصياغة القانونية، ولا تلخص ولا تضف عنواناً أو ترقيم صفحات أو شرحاً. أخرج النص الخام فقط. ضع [كلمة غير واضحة] مكان الكلمة التي لا يمكن قراءتها بصرياً، ولا تخمّنها.'
+      : `استخرج النص من المستند القضائي (${fileName || 'المستند'}) بأعلى أمانة ممكنة للمصدر. هذه مهمة استخراج حرفي وليست مهمة تلخيص أو تحليل قانوني. قواعد الاستخراج الإلزامية: - حافظ على ترتيب الصفحات والفقرات والأسطر والجداول والعناوين قدر الإمكان. - حافظ على الأسماء والأرقام والتواريخ وعلامات الترقيم كما تظهر في الأصل، ولا تطبع الأرقام أو تغيّر صيغتها. - تعليمات خاصة بالخط اليدوي: افحص شكل الحروف واتصالها والنقاط والمسافات والكلمات المحيطة، خصوصاً في محاضر الشرطة المصرية وتحقيقات النيابة. استخدم سياق الجملة القانونية وموضوع المحضر لترجيح قراءة بين احتمالات تدعمها العلامات المرئية في الصورة فقط؛ لا تستكمل عبارة متوقعة لمجرد شيوعها، ولا تجعل السياق بديلاً عن الحروف غير الظاهرة. - لا تصحح الإملاء أو النحو، ولا تعِد الصياغة، ولا تستبدل التعبير الأصلي بصياغة قانونية مألوفة. - إذا بقيت كلمة غير مؤكدة بعد فحص الصورة والسياق، فاكتب حرفياً [كلمة غير واضحة] مكانها، ولا تخمّنها ولا تخترع أي كلمة. حافظ على الكلمات المقروءة قبلها وبعدها ولا تستبدل الجملة كلها بعلامة واحدة إذا كانت بعض كلماتها واضحة. - لا تضف وقائع أو أسماء أو أرقاماً أو تواريخ أو مواد قانونية أو أحكاماً غير ظاهرة في المستند. - إذا وجدت توقيعاً أو ختماً لا يمكن قراءة محتواه، فاذكر وجوده بإيجاز من دون نسبة اسم أو مضمون إليه. - أخرج النص المستخرج فقط دون مقدمة أو تعليق أو تحليل، ولا تدّعِ دقة مطلقة.`;;
     let extractedText = '';
     if (batchImages.length) {
       // Keep a durable checkpoint per page. A retry skips pages already completed
@@ -152,13 +188,18 @@ export default async function handler(req: any, res: any) {
         }
       }
 
-      for (const image of batchImages.sort((a, b) => a.pageNumber - b.pageNumber)) {
+      const orderedImages = batchImages.sort((a, b) => a.pageNumber - b.pageNumber);
+      for (let imageIndex = 0; imageIndex < orderedImages.length; imageIndex++) {
+        const image = orderedImages[imageIndex];
         if (completedImagePages.has(image.pageNumber)) continue;
         const pageText = batchPageTexts.find((page) => page.pageNumber === image.pageNumber)?.text || '';
         const pageTextContext = pageText
           ? '\n\nنص قابل للتحديد استخرجه PDF.js من الصفحة نفسها. حافظ عليه حرفياً، واستخدمه لمراجعة قراءة الصورة، وادمجه مع النص المستخرج دون تكرار:\n' + pageText
           : '';
-        const pagePrompt = ocrPrompt + '\n\nهذه صورة الصفحة رقم ' + image.pageNumber + ' من ملف PDF. استخرج نص هذه الصفحة وحدها كاملاً، ولا تنتقل إلى صفحة أخرى. لا تلخص ولا تسقط أي جزء مقروء.' + pageTextContext;
+        const pagePrompt = isHandwritingOcr
+          ? ocrPrompt + '\n\nهذه الشريحة ' + image.pageNumber + ' من ' + orderedImages.length + ' شرائح أفقية متداخلة للصفحة نفسها. استخرج السطور الظاهرة في هذه الشريحة فقط كنص خام، دون وصف للصورة أو تقرير.'
+          : ocrPrompt + '\n\nهذه صورة الصفحة رقم ' + image.pageNumber + ' من ملف PDF. استخرج نص هذه الصفحة وحدها كاملاً، ولا تنتقل إلى صفحة أخرى. لا تلخص ولا تسقط أي جزء مقروء.' + pageTextContext;
+        const sliceStartedAt = Date.now();
 
         // A separate key/model rotation and deadline for every individual page.
         const pageTextResult = await executeWithDedicatedOCRKeyRotation(async (ai, _key, model) => {
@@ -169,12 +210,22 @@ export default async function handler(req: any, res: any) {
               { text: pagePrompt },
               { inlineData: { mimeType: image.mimeType, data: image.base64Data } },
             ] }],
-            config: { temperature: 0.2, maxOutputTokens: 32768 },
+            config: { temperature: 0.2, maxOutputTokens: isHandwritingOcr ? 8192 : 32768 },
           } as any);
           const text = response.text?.trim() || '';
           if (!text) throw Object.assign(new Error('لم يُرجع النموذج ' + model + ' نصاً صالحاً للصفحة ' + image.pageNumber + ' من PDF.'), { status: 503, statusCode: 503 });
           return text;
-        }, GEMINI_MODELS, 240000);
+        }, GEMINI_MODELS, isHandwritingOcr ? 65000 : 240000, isHandwritingOcr ? { advanceKeyOnTimeoutOr429: true, backoffBaseMs: 350 } : {});
+
+        if (isHandwritingOcr) {
+          console.info('[Handwriting OCR] strip completed', {
+            jobId: String(body?._jobId || ''),
+            strip: image.pageNumber,
+            totalStrips: orderedImages.length,
+            durationMs: Date.now() - sliceStartedAt,
+            outputCharacters: pageTextResult.length,
+          });
+        }
 
         const mergedPageText = pageText && !pageTextResult.includes(pageText)
           ? pageTextResult + '\n\n[النص القابل للتحديد من الصفحة]\n' + pageText
@@ -186,12 +237,15 @@ export default async function handler(req: any, res: any) {
         if (body?.stream === true && typeof res.write === 'function') {
           res.write('data: ' + JSON.stringify({ type: 'chunk', text: '\n[[OCR_PAGE:' + image.pageNumber + ']]\n' + mergedPageText }) + '\n\n');
         }
+        if (isHandwritingOcr && imageIndex < orderedImages.length - 1) {
+          await new Promise((resolve) => setTimeout(resolve, 450));
+        }
       }
 
-      extractedText = [...pageResults.entries()]
-        .sort((a, b) => a[0] - b[0])
-        .map(([pageNumber, text]) => '[الصفحة رقم ' + pageNumber + ']\n' + text)
-        .join('\n\n');
+      const orderedPageResults = [...pageResults.entries()].sort((a, b) => a[0] - b[0]);
+      extractedText = isHandwritingOcr
+        ? mergeOverlappingHandwritingStripText(orderedPageResults.map(([, text]) => text))
+        : orderedPageResults.map(([pageNumber, text]) => '[الصفحة رقم ' + pageNumber + ']\n' + text).join('\n\n');
     } else {
       extractedText = await executeWithDedicatedOCRKeyRotation(async (ai, _key, model) => {
         const response = await ai.models.generateContent({
