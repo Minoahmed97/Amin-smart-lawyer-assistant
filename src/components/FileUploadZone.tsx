@@ -106,6 +106,7 @@ const [currentFileId, setCurrentFileId] = useState('');
 const [isProcessing, setIsProcessing] = useState(false);
 const [isRestoring, setIsRestoring] = useState(true);
 const [isDragging, setIsDragging] = useState(false);
+const [imageOcrMode, setImageOcrMode] = useState<'printed' | 'handwritten'>('printed');
 const [successInfo, setSuccessInfo] = useState<{ processedCount: number; totalChars: number } | null>(null);
 const [warnings, setWarnings] = useState<string[]>([]);
 const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -274,6 +275,7 @@ const task = (async () => {
           userId: effectiveUserId,  
           jobId,  
           signal: taskController.signal,
+          handwritingMode: item.handwritingMode === true,
           onStage: async (stage) => {  
             await updateRecord(item.id, {  
               status: stage,  
@@ -296,6 +298,7 @@ const task = (async () => {
         userId: effectiveUserId,  
         jobId,  
         signal: taskController.signal,
+          handwritingMode: item.handwritingMode === true,
         onStage: async (stage) => {  
           await updateRecord(item.id, {  
             status: stage,  
@@ -426,6 +429,7 @@ for (const original of eligible) {
       userId: effectiveUserId,
       jobId,
       enqueueOnly: true,
+      handwritingMode: original.handwritingMode === true,
       onStage: async () => {
         await updateRecord(original.id, {
           status: 'preparing',
@@ -618,6 +622,7 @@ const newItems: StoredFileBatchItem[] = filesToStore.map((file, index) => {
     order: index,  
     fileName: file.name,  
     mimeType,  
+    handwritingMode: mimeType.startsWith('image/') && imageOcrMode === 'handwritten',
     size: file.size,  
     lastModified: file.lastModified || Date.now(),  
     createdAt,  
@@ -776,6 +781,11 @@ className="hidden"
 </div>
 </div>
 <p className="text-[11px] text-slate-400 mt-0.5 leading-relaxed">{description}</p>
+<div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]" dir="rtl">
+  <span className="text-slate-300 font-bold">نوع الكتابة في الصور:</span>
+  <button type="button" disabled={isProcessing || isRestoring} onClick={() => setImageOcrMode('printed')} aria-pressed={imageOcrMode === 'printed'} className={`px-2.5 py-1.5 rounded-lg border font-bold ${imageOcrMode === 'printed' ? 'bg-emerald-950/70 border-emerald-500 text-emerald-200' : 'bg-slate-900 border-slate-700 text-slate-400'}`}>مطبوعة (الافتراضي)</button>
+  <button type="button" disabled={isProcessing || isRestoring} onClick={() => setImageOcrMode('handwritten')} aria-pressed={imageOcrMode === 'handwritten'} className={`px-2.5 py-1.5 rounded-lg border font-bold ${imageOcrMode === 'handwritten' ? 'bg-amber-950/70 border-amber-500 text-amber-200' : 'bg-slate-900 border-slate-700 text-slate-400'}`}>خط يدوي</button>
+</div>
 </div>
 </div>
 
