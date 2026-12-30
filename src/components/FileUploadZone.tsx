@@ -106,6 +106,7 @@ const [currentFileId, setCurrentFileId] = useState('');
 const [isProcessing, setIsProcessing] = useState(false);
 const [isRestoring, setIsRestoring] = useState(true);
 const [isDragging, setIsDragging] = useState(false);
+const [imageOcrMode, setImageOcrMode] = useState<'printed' | 'handwritten'>('printed');
 const [successInfo, setSuccessInfo] = useState<{ processedCount: number; totalChars: number } | null>(null);
 const [warnings, setWarnings] = useState<string[]>([]);
 const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -249,12 +250,23 @@ const task = (async () => {
       serverJobCreated: true,  
     });  
   };  
+  const onJobProgress = async (partialText: string) => {
+    if (!item.handwritingMode || isCancelled()) return;
+    const total = Math.max(2, Math.min(3, Number(item.handwritingStripCount || 2)));
+    const completed = Math.min(total, [...partialText.matchAll(/\[\[OCR_PAGE:(\d+)\]\]/g)].length);
+    if (!completed) return;
+    await updateRecord(item.id, {
+      status: 'processing',
+      progressPercent: Math.min(95, Math.round(completed / total * 95)),
+      stageLabel: `استخراج الخط اليدوي: الشريحة ${completed} من ${total}`,
+    });
+  };
 
   let extracted: Awaited<ReturnType<typeof extractTextFromAnyFile>> | null = null;  
   try {  
     if (shouldResumeExistingJob && jobId) {  
       try {  
-        const text = await resumeSavedOcrTask(jobId, recoveryScope, effectiveUserId, { onStatus: onJobStatus, signal: taskController.signal });  
+        const text = await resumeSavedOcrTask(jobId, recoveryScope, effectiveUserId, { onStatus: onJobStatus, onProgress: onJobProgress, signal: taskController.signal });  
         extracted = {  
           fileName: item.fileName,  
           fileType: item.mimeType || item.fileName.split('.').pop() || 'unknown',  
@@ -274,6 +286,8 @@ const task = (async () => {
           userId: effectiveUserId,  
           jobId,  
           signal: taskController.signal,
+          handwritingMode: item.handwritingMode === true,
+          onOcrProgress: onJobProgress,
           onStage: async (stage) => {  
             await updateRecord(item.id, {  
               status: stage,  
@@ -296,6 +310,8 @@ const task = (async () => {
         userId: effectiveUserId,  
         jobId,  
         signal: taskController.signal,
+        handwritingMode: item.handwritingMode === true,
+        onOcrProgress: onJobProgress,
         onStage: async (stage) => {  
           await updateRecord(item.id, {  
             status: stage,  
@@ -426,6 +442,7 @@ for (const original of eligible) {
       userId: effectiveUserId,
       jobId,
       enqueueOnly: true,
+      handwritingMode: original.handwritingMode === true,
       onStage: async () => {
         await updateRecord(original.id, {
           status: 'preparing',
@@ -446,7 +463,8 @@ for (const original of eligible) {
     if (staged.backgroundJobId) {
       await updateRecord(original.id, {
         status: 'processing',
-        stageLabel: 'المهمة محفوظة بالخادم؛ في انتظار النتيجة',
+        stageLabel: original.handwritingMode ? `تم تجهيز ${staged.handwritingStripCount || 2} شرائح؛ في انتظار OCR الخلفي` : 'المهمة محفوظة بالخادم؛ في انتظار النتيجة',
+        ...(staged.handwritingStripCount ? { handwritingStripCount: staged.handwritingStripCount } : {}),
         jobId: staged.backgroundJobId,
         serverJobCreated: true,
         error: undefined,
@@ -618,6 +636,7 @@ const newItems: StoredFileBatchItem[] = filesToStore.map((file, index) => {
     order: index,  
     fileName: file.name,  
     mimeType,  
+    handwritingMode: mimeType.startsWith('image/') && imageOcrMode === 'handwritten',
     size: file.size,  
     lastModified: file.lastModified || Date.now(),  
     createdAt,  
@@ -776,6 +795,11 @@ className="hidden"
 </div>
 </div>
 <p className="text-[11px] text-slate-400 mt-0.5 leading-relaxed">{description}</p>
+<div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]" dir="rtl">
+  <span className="text-slate-300 font-bold">نوع الكتابة في الصور:</span>
+  <button type="button" disabled={isProcessing || isRestoring} onClick={() => setImageOcrMode('printed')} aria-pressed={imageOcrMode === 'printed'} className={`px-2.5 py-1.5 rounded-lg border font-bold ${imageOcrMode === 'printed' ? 'bg-emerald-950/70 border-emerald-500 text-emerald-200' : 'bg-slate-900 border-slate-700 text-slate-400'}`}>مطبوعة (الافتراضي)</button>
+  <button type="button" disabled={isProcessing || isRestoring} onClick={() => setImageOcrMode('handwritten')} aria-pressed={imageOcrMode === 'handwritten'} className={`px-2.5 py-1.5 rounded-lg border font-bold ${imageOcrMode === 'handwritten' ? 'bg-amber-950/70 border-amber-500 text-amber-200' : 'bg-slate-900 border-slate-700 text-slate-400'}`}>خط يدوي</button>
+</div>
 </div>
 </div>
 
