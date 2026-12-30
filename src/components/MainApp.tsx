@@ -205,7 +205,7 @@ export const MainApp: React.FC<MainAppProps> = ({ user, onLogout }) => {
     const currentContext = draftingData.caseContext;
     if (!currentContext || currentContext.caseId !== activeCaseId || !material.content.trim()) return;
     const materials = Array.isArray(currentContext.materials) ? currentContext.materials : [];
-    const duplicate = materials.some((item) => item.kind === material.kind && item.content === material.content);
+    const duplicate = materials.some((item) => item.content === material.content);
     if (duplicate) return;
     const nextContext: LegalCaseContext = {
       ...currentContext,
