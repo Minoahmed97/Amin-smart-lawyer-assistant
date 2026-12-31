@@ -39,7 +39,6 @@ const keyModelCooldownUntil = new Map<string, number>();
 const modelCooldownUntil = new Map<string, number>();
 const ocrKeyCooldownUntil = new Map<string, number>();
 const ocrKeyModelCooldownUntil = new Map<string, number>();
-const ocrModelCooldownUntil = new Map<string, number>();
 let nextGeneralKeyStart = 0;
 let nextOCRKeyStart = 0;
 const KEY_QUOTA_COOLDOWN_MS = 60_000;
@@ -75,29 +74,10 @@ function markRotationFailure(
   const pair = rotationPairKey(key, model);
   const message = String(error?.message || error?.error?.message || '').toLowerCase();
   const now = Date.now();
-  // OCR quota can be shared by every API key in the same Google project.
-  // A confirmed model quota must therefore cool down the model across the OCR pool,
-  // rather than merely cooling the individual key/model pair.
+  // OCR follows the same sequential key/model quota rotation as the general pool:
+  // a quota response cools this key and this key/model pair only. Never cool a
+  // model across every OCR key, because keys may belong to different Google projects.
   const kind = kindOverride || getGeminiErrorKind(error);
-  if (pool === 'ocr' && status === 429 && kind === 'quota') {
-    const detailsText = (() => {
-      try { return JSON.stringify(error); } catch { return message; }
-    })().toLowerCase();
-    const retryDelayMatch = detailsText.match(/(?:retrydelay|retry_delay)[^0-9]{0,40}(\d+(?:\\.\d+)?)s/i);
-    const retryInMatch = message.match(/retry in\s+(?:(\d+)h\s*)?(?:(\d+)m\s*)?(?:(\d+)s)?/i);
-    const retryMs = Math.max(
-      retryDelayMatch ? Number(retryDelayMatch[1]) * 1000 : 0,
-      retryInMatch ? ((Number(retryInMatch[1]) || 0) * 3600 +
-        (Number(retryInMatch[2]) || 0) * 60 +
-        (Number(retryInMatch[3]) || 0)) * 1000 : 0,
-    );
-    const dailyQuota = /per day|daily|requests per day|quota exceeded for metric|limit: *0/.test(message);
-    const modelCooldownMs = retryMs > 0 ? Math.min(retryMs, 24 * 60 * 60 * 1000) : (dailyQuota ? 24 * 60 * 60 * 1000 : KEY_QUOTA_COOLDOWN_MS);
-    ocrModelCooldownUntil.set(model, Math.max(ocrModelCooldownUntil.get(model) || 0, now + modelCooldownMs));
-    pairCooldowns.set(pair, now + modelCooldownMs);
-    keyCooldowns.set(key, now + Math.min(modelCooldownMs, KEY_QUOTA_COOLDOWN_MS));
-    return kind;
-  }
   if (kind === 'invalid') {
     // Drafting must not blacklist a key because one model/request rejected it;
     // keep rotating through its other models and the remaining configured keys.
@@ -135,10 +115,10 @@ function reserveStartIndex(count: number, pool: 'general' | 'ocr'): number {
 
 function selectModelsForKey( models: string[], key: string, pool: 'general' | 'ocr' = 'general', now = Date.now(), avoidPairs?: Set<string>, quotaOnlyMode = false, ): string[] {
   const pairCooldowns = pool === 'ocr' ? ocrKeyModelCooldownUntil : keyModelCooldownUntil;
-  const modelCooldowns = pool === 'ocr' ? ocrModelCooldownUntil : modelCooldownUntil;
+  const modelCooldowns = modelCooldownUntil;
   const available = models.filter((model) =>
     !isCooling(draftingModelQuotaCooldownUntil, model, now) &&
-    (quotaOnlyMode || !isCooling(modelCooldowns, model, now)) &&
+    (pool === 'ocr' || quotaOnlyMode || !isCooling(modelCooldowns, model, now)) &&
     (quotaOnlyMode
       ? !isCooling(draftingQuotaKeyCooldownUntil, key, now) &&
         !isCooling(pairCooldowns, rotationPairKey(key, model), now)
