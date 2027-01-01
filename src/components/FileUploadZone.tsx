@@ -49,10 +49,10 @@ const makeFileTaskAbortError = () => {
 };
 
 const isImageFile = (item: Pick<StoredFileBatchItem, 'fileName' | 'mimeType'>) =>
-item.mimeType.toLowerCase().startsWith('image/') || /\\.(jpe?g|png|webp|bmp)$/i.test(item.fileName);
+item.mimeType.toLowerCase().startsWith('image/') || /\.(jpe?g|png|webp|bmp)$/i.test(item.fileName);
 
 const isServerOcrFile = (item: Pick<StoredFileBatchItem, 'fileName' | 'mimeType'>) =>
-/\\.(pdf|doc|docx|jpe?g|png|webp|bmp)$/i.test(item.fileName) || item.mimeType.toLowerCase().startsWith('image/');
+/\.(pdf|doc|docx|jpe?g|png|webp|bmp)$/i.test(item.fileName) || item.mimeType.toLowerCase().startsWith('image/');
 
 const isDirectOcrFile = (item: Pick<StoredFileBatchItem, 'fileName' | 'mimeType'>) =>
 /.pdf$/i.test(item.fileName) || isImageFile(item);
