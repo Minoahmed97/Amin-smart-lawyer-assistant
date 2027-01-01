@@ -1060,7 +1060,7 @@ async function processJob(jobId: string, userId: string, token: string, taskType
       if (taskType === 'deconstruct' && await retryDeadlineDeconstructionJob(jobId, userId, payload, fullText, error)) return;
       console.error('AI job handler returned failure:', JSON.stringify({ jobId, taskType, phase, statusCode: fakeRes.statusCode, error: safeDiagnosticMessage(error), hasPartialResult: Boolean(fullText.trim()) }));
       if (taskType === 'ocr') {
-        if (await retryTransientOcrJob(jobId, userId, payload, fullText, error)) return;
+        if (await retryTransientOcrJob(jobId, userId, payload, fullText, { statusCode: fakeRes.statusCode, message: error })) return;
         const finalized = await finalizeOcrJob(jobId, userId, {
           status: 'failed', error, partial_result: fullText, payload: {}, completed_at: new Date().toISOString(),
         });
