@@ -469,23 +469,32 @@ export async function executeWithDedicatedOCRKeyRotation<T>(
   action: (ai: GoogleGenAI, key: string, model: string) => Promise<T>,
   preferredModels: string[] = GEMINI_MODELS,
   timeoutMs = 240000,
-  rotationOptions: { advanceKeyOnTimeoutOr429?: boolean; backoffBaseMs?: number } = {},
+  rotationOptions: {
+    advanceKeyOnTimeoutOr429?: boolean;
+    backoffBaseMs?: number;
+    maxAttemptMs?: number;
+    maxAttemptsPerPair?: number;
+    roundRobinKeys?: boolean;
+  } = {},
 ): Promise<T> {
-  // Keep the legacy options accepted for call-site compatibility. Rotation now
-  // follows the general sequential retry policy for every OCR request.
-  void rotationOptions;
+  // OCR stays on its dedicated key pool. Handwriting can opt into short,
+  // fair key/model attempts so one slow provider pair cannot consume the
+  // entire per-strip deadline before other keys are tried.
   const deadlineAt = Date.now() + Math.max(15000, timeoutMs);
   const timeoutError = () => Object.assign(
     new Error('انتهت المهلة المتاحة لاستخراج النص عبر OCR.'),
     { status: 504, statusCode: 504 },
   );
 
-  // OCR must continue using its dedicated managed key pool, never the general pool.
   let keys: string[] = [];
   try {
-    keys = await fetchServerCloudOCRGeminiKeys(Math.min(8000, Math.max(1000, deadlineAt - Date.now() - 2000)));
+    const shortBudget = timeoutMs <= 65000;
+    const fetchBudget = shortBudget ? 2500 : 8000;
+    keys = await fetchServerCloudOCRGeminiKeys(
+      Math.min(fetchBudget, Math.max(1000, deadlineAt - Date.now() - 2000)),
+    );
   } catch (error: any) {
-    console.warn('تعذر جلب مفاتيح OCR من Supabase:', error?.message);
+    console.warn('تعذر جلب مفاتيح OCR من مخزن المفاتيح المخصص:', error?.message);
   }
   const usableOCRKeys = keys.filter((key) => !permanentlyInvalidOCRKeys.has(key));
   if (usableOCRKeys.length === 0) {
@@ -508,106 +517,142 @@ export async function executeWithDedicatedOCRKeyRotation<T>(
       ? rememberedKeyIndex
       : reserveStartIndex(usableOCRKeys.length, 'ocr');
 
-  for (let offset = 0; offset < usableOCRKeys.length; offset++) {
-    const currentKeyIndex = (startIndex + offset) % usableOCRKeys.length;
-    const currentKey = usableOCRKeys[currentKeyIndex];
-    if (isCooling(ocrKeyCooldownUntil, currentKey) || permanentlyInvalidOCRKeys.has(currentKey)) continue;
-
-    const models = selectModelsForKey(preferredModels, currentKey, 'ocr');
-    if (currentKey === dedicatedOCRActiveKey && dedicatedOCRActiveModel) {
+  const candidates: Array<{
+    key: string;
+    keyIndex: number;
+    model: string;
+    modelIndex: number;
+    modelsForKey: number;
+  }> = [];
+  const modelsByKey = usableOCRKeys.map((key) => {
+    const models = selectModelsForKey(preferredModels, key, 'ocr');
+    if (key === dedicatedOCRActiveKey && dedicatedOCRActiveModel) {
       const rememberedModelIndex = models.indexOf(dedicatedOCRActiveModel);
       if (rememberedModelIndex > 0) models.unshift(...models.splice(rememberedModelIndex, 1));
     }
+    return models;
+  });
 
-    for (let modelIndex = 0; modelIndex < models.length; modelIndex++) {
-      const model = models[modelIndex];
-      const pair = rotationPairKey(currentKey, model);
-      if (dedicatedOCRInFlightPairs.has(pair)) continue;
-
-      const remainingMs = deadlineAt - Date.now();
-      if (remainingMs < 3000) {
-        lastError = timeoutError();
-        break;
+  const maxModelSlots = Math.max(0, ...modelsByKey.map((models) => models.length));
+  if (rotationOptions.roundRobinKeys === true) {
+    // Try the first available model across every key before moving to each
+    // key's next model. This prevents one key's model list monopolizing 65s.
+    for (let modelIndex = 0; modelIndex < maxModelSlots; modelIndex++) {
+      for (let offset = 0; offset < usableOCRKeys.length; offset++) {
+        const keyIndex = (startIndex + offset) % usableOCRKeys.length;
+        const model = modelsByKey[keyIndex][modelIndex];
+        if (model) candidates.push({
+          key: usableOCRKeys[keyIndex],
+          keyIndex,
+          model,
+          modelIndex,
+          modelsForKey: modelsByKey[keyIndex].length,
+        });
       }
-
-      attemptedModelCount++;
-      dedicatedOCRInFlightPairs.add(pair);
-      console.info('[Gemini OCR rotation] trying key/model', {
-        key: maskGeminiKey(currentKey),
-        keyPosition: currentKeyIndex + 1,
-        totalKeys: usableOCRKeys.length,
+    }
+  } else {
+    for (let offset = 0; offset < usableOCRKeys.length; offset++) {
+      const keyIndex = (startIndex + offset) % usableOCRKeys.length;
+      modelsByKey[keyIndex].forEach((model, modelIndex) => candidates.push({
+        key: usableOCRKeys[keyIndex],
+        keyIndex,
         model,
-        modelPosition: modelIndex + 1,
-        modelsForKey: models.length,
-        attemptedModelCount,
-      });
+        modelIndex,
+        modelsForKey: modelsByKey[keyIndex].length,
+      }));
+    }
+  }
 
-      let pairSucceeded = false;
-      try {
-        for (let attempt = 1; attempt <= 2; attempt++) {
-          const attemptRemainingMs = deadlineAt - Date.now();
-          if (attemptRemainingMs < 3000) {
-            lastError = timeoutError();
-            break;
-          }
-          try {
-            const ai = withAdaptiveAnswerLength(createGeminiClient(currentKey, Math.min(30000, attemptRemainingMs)));
-            const result = await action(ai, currentKey, model);
-            if (Date.now() >= deadlineAt) throw timeoutError();
+  const maxAttempts = Math.max(1, Math.min(2, Number(rotationOptions.maxAttemptsPerPair) || 2));
+  const maxAttemptMs = Math.max(1000, Number(rotationOptions.maxAttemptMs) || 30000);
 
-            dedicatedOCRActiveKey = currentKey;
-            dedicatedOCRActiveModel = model;
-            pairSucceeded = true;
-            console.info('[Gemini OCR rotation] attempt succeeded', {
-              key: maskGeminiKey(currentKey),
-              keyPosition: currentKeyIndex + 1,
-              totalKeys: usableOCRKeys.length,
-              model,
-              modelPosition: modelIndex + 1,
-              modelsForKey: models.length,
-              attempt,
-            });
-            return result;
-          } catch (error: any) {
-            lastError = error;
-            const kind = getGeminiErrorKind(error);
-            const status = Number(error?.status || error?.statusCode || error?.response?.status ||
-              error?.response?.statusCode || error?.code || error?.error?.code || 0);
-            if (kind === 'temporary') lastTemporaryError = error;
+  for (const candidate of candidates) {
+    const { key: currentKey, keyIndex: currentKeyIndex, model, modelIndex, modelsForKey } = candidate;
+    if (isCooling(ocrKeyCooldownUntil, currentKey) || permanentlyInvalidOCRKeys.has(currentKey)) continue;
 
-            console.warn('[Gemini OCR rotation] attempt failed', {
-              key: maskGeminiKey(currentKey),
-              keyPosition: currentKeyIndex + 1,
-              totalKeys: usableOCRKeys.length,
-              model,
-              modelPosition: modelIndex + 1,
-              modelsForKey: models.length,
-              attempt,
-              kind,
-              status,
-              reason: safeGeminiDiagnostic(error),
-            });
+    const pair = rotationPairKey(currentKey, model);
+    if (dedicatedOCRInFlightPairs.has(pair)) continue;
+    const remainingMs = deadlineAt - Date.now();
+    if (remainingMs < 3000) {
+      lastError = timeoutError();
+      break;
+    }
 
-            if (kind === 'temporary' && status !== 429 && !isGeminiModelUnavailable(error, status) &&
-                attempt === 1 && deadlineAt - Date.now() > 5000) {
-              await new Promise((resolve) => setTimeout(resolve, 350));
-              continue;
-            }
+    attemptedModelCount++;
+    dedicatedOCRInFlightPairs.add(pair);
+    console.info('[Gemini OCR rotation] trying key/model', {
+      key: maskGeminiKey(currentKey),
+      keyPosition: currentKeyIndex + 1,
+      totalKeys: usableOCRKeys.length,
+      model,
+      modelPosition: modelIndex + 1,
+      modelsForKey,
+      attemptedModelCount,
+      attemptBudgetMs: Math.min(maxAttemptMs, remainingMs),
+      roundRobinKeys: rotationOptions.roundRobinKeys === true,
+    });
 
-            markRotationFailure(currentKey, model, error, 'ocr', kind);
-            if (kind === 'quota' && isCooling(ocrKeyCooldownUntil, currentKey)) {
-              quotaExhaustedKeys.add(currentKey);
-            }
-            if (permanentlyInvalidOCRKeys.has(currentKey) || isCooling(ocrKeyCooldownUntil, currentKey)) break;
-            break;
-          }
+    try {
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        const attemptRemainingMs = deadlineAt - Date.now();
+        if (attemptRemainingMs < 3000) {
+          lastError = timeoutError();
+          break;
         }
-      } finally {
-        dedicatedOCRInFlightPairs.delete(pair);
-      }
+        try {
+          const ai = withAdaptiveAnswerLength(
+            createGeminiClient(currentKey, Math.min(maxAttemptMs, attemptRemainingMs)),
+          );
+          const result = await action(ai, currentKey, model);
+          if (Date.now() >= deadlineAt) throw timeoutError();
 
-      if (pairSucceeded) break;
-      if (permanentlyInvalidOCRKeys.has(currentKey) || isCooling(ocrKeyCooldownUntil, currentKey)) break;
+          dedicatedOCRActiveKey = currentKey;
+          dedicatedOCRActiveModel = model;
+          console.info('[Gemini OCR rotation] attempt succeeded', {
+            key: maskGeminiKey(currentKey),
+            keyPosition: currentKeyIndex + 1,
+            totalKeys: usableOCRKeys.length,
+            model,
+            modelPosition: modelIndex + 1,
+            modelsForKey,
+            attempt,
+          });
+          return result;
+        } catch (error: any) {
+          lastError = error;
+          const kind = getGeminiErrorKind(error);
+          const status = Number(error?.status || error?.statusCode || error?.response?.status ||
+            error?.response?.statusCode || error?.code || error?.error?.code || 0);
+          if (kind === 'temporary') lastTemporaryError = error;
+
+          console.warn('[Gemini OCR rotation] attempt failed', {
+            key: maskGeminiKey(currentKey),
+            keyPosition: currentKeyIndex + 1,
+            totalKeys: usableOCRKeys.length,
+            model,
+            modelPosition: modelIndex + 1,
+            modelsForKey,
+            attempt,
+            kind,
+            status,
+            reason: safeGeminiDiagnostic(error),
+          });
+
+          if (kind === 'temporary' && status !== 429 && !isGeminiModelUnavailable(error, status) &&
+              attempt < maxAttempts && deadlineAt - Date.now() > 5000) {
+            await new Promise((resolve) => setTimeout(resolve, rotationOptions.backoffBaseMs ?? 350));
+            continue;
+          }
+
+          markRotationFailure(currentKey, model, error, 'ocr', kind);
+          if (kind === 'quota' && isCooling(ocrKeyCooldownUntil, currentKey)) {
+            quotaExhaustedKeys.add(currentKey);
+          }
+          break;
+        }
+      }
+    } finally {
+      dedicatedOCRInFlightPairs.delete(pair);
     }
   }
 
