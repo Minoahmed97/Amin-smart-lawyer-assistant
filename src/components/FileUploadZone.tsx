@@ -49,17 +49,20 @@ const makeFileTaskAbortError = () => {
 };
 
 const isImageFile = (item: Pick<StoredFileBatchItem, 'fileName' | 'mimeType'>) =>
-item.mimeType.startsWith('image/') || /.(jpe?g|png|webp|bmp)$/i.test(item.fileName);
+item.mimeType.toLowerCase().startsWith('image/') || /\\.(jpe?g|png|webp|bmp)$/i.test(item.fileName);
 
 const isServerOcrFile = (item: Pick<StoredFileBatchItem, 'fileName' | 'mimeType'>) =>
-/.(pdf|doc|docx|jpe?g|png|webp|bmp)$/i.test(item.fileName) || item.mimeType.startsWith('image/');
+/\\.(pdf|doc|docx|jpe?g|png|webp|bmp)$/i.test(item.fileName) || item.mimeType.toLowerCase().startsWith('image/');
 
 const isDirectOcrFile = (item: Pick<StoredFileBatchItem, 'fileName' | 'mimeType'>) =>
 /.pdf$/i.test(item.fileName) || isImageFile(item);
 
 const inferFileMimeType = (file: File): string => {
-if (file.type) return file.type;
+const declaredType = String(file.type || '').toLowerCase();
 const name = file.name.toLowerCase();
+// Trust a real image MIME type, but do not let generic Android picker MIME
+// values hide a recognizable image extension from the selected OCR mode.
+if (declaredType.startsWith('image/')) return declaredType;
 if (name.endsWith('.pdf')) return 'application/pdf';
 if (name.endsWith('.docx')) return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 if (name.endsWith('.doc')) return 'application/msword';
@@ -68,7 +71,7 @@ if (name.endsWith('.jpg') || name.endsWith('.jpeg')) return 'image/jpeg';
 if (name.endsWith('.webp')) return 'image/webp';
 if (name.endsWith('.bmp')) return 'image/bmp';
 if (name.endsWith('.txt')) return 'text/plain';
-return 'application/octet-stream';
+return declaredType || 'application/octet-stream';
 };
 
 const statusLabel = (item: StoredFileBatchItem): string => {
@@ -636,7 +639,7 @@ const newItems: StoredFileBatchItem[] = filesToStore.map((file, index) => {
     order: index,  
     fileName: file.name,  
     mimeType,  
-    handwritingMode: mimeType.startsWith('image/') && imageOcrMode === 'handwritten',
+    handwritingMode: isImageFile({ fileName: file.name, mimeType }) && imageOcrMode === 'handwritten',
     size: file.size,  
     lastModified: file.lastModified || Date.now(),  
     createdAt,  
