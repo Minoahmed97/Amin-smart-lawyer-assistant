@@ -594,7 +594,13 @@ async function retryTransientOcrJob(jobId: string, userId: string, payload: Reco
   const retryable = [408, 429, 500, 502, 503, 504].includes(status) ||
     /deadline.?exceeded|deadline expired|timed?\s*out|temporarily unavailable|network|fetch failed|econnreset|socket hang up/i.test(message);
   const attempts = Math.max(0, Number(payload._ocrRetryCount || 0));
-  if (!retryable || attempts >= 2) return false;
+  // Handwriting OCR retries only the unfinished strip: successful strips are
+  // carried in _resumePartialText and skipped by the OCR handler on resume.
+  // Allow more transient recovery attempts for handwriting without changing
+  // the existing printed-image/PDF retry limit.
+  const handwritingRetry = payload.handwritingMode === '1';
+  const maxRetries = handwritingRetry ? 5 : 2;
+  if (!retryable || attempts >= maxRetries) return false;
 
   const nextPayload = {
     ...payload,
@@ -617,7 +623,6 @@ async function retryTransientOcrJob(jobId: string, userId: string, payload: Reco
   if (!response.ok) throw new Error(`تعذر إعادة مهمة OCR إلى الطابور (${response.status}).`);
   const rows = await response.json().catch(() => []);
   if (!Array.isArray(rows) || !rows.length) return false;
-  const handwritingRetry = payload.handwritingMode === '1';
   const retryDelaySeconds = handwritingRetry ? Math.min(12, 2 ** (attempts + 1)) : 0;
   try {
     if (handwritingRetry) {
@@ -627,6 +632,8 @@ async function retryTransientOcrJob(jobId: string, userId: string, payload: Reco
         retry: attempts + 1,
         retryDelaySeconds,
         preservedPartialCharacters: partialText.length,
+        preservedCompletedStrips: (partialText.match(/\\[\\[OCR_PAGE:\\d+\\]\\]/g) || []).length,
+        maxRetries,
       });
     } else {
       // Keep the existing printed-image/PDF OCR retry dispatch unchanged.
