@@ -165,7 +165,7 @@ export default async function handler(req: any, res: any) {
       handwritingRequested &&
       batchImages.length >= 2 &&
       batchImages.length <= 3 &&
-      /\\.(jpe?g|png|webp|bmp)$/i.test(lowerName) &&
+      /\.(jpe?g|png|webp|bmp)$/i.test(lowerName) &&
       batchImages.every((image) => String(image.mimeType || '').toLowerCase().startsWith('image/'));
 
     // Never silently reinterpret a selected handwritten upload as printed OCR.
