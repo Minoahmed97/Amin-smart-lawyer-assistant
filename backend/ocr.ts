@@ -160,12 +160,27 @@ export default async function handler(req: any, res: any) {
       safeGeminiMime = 'image/bmp';
     }
 
+    const handwritingRequested = String(body?.handwritingMode || '') === '1';
     const isHandwritingOcr =
-      String(body?.handwritingMode || '') === '1' &&
+      handwritingRequested &&
       batchImages.length >= 2 &&
       batchImages.length <= 3 &&
-      /\.(jpe?g|png|webp|bmp)$/i.test(lowerName) &&
+      /\\.(jpe?g|png|webp|bmp)$/i.test(lowerName) &&
       batchImages.every((image) => String(image.mimeType || '').toLowerCase().startsWith('image/'));
+
+    // Never silently reinterpret a selected handwritten upload as printed OCR.
+    if (handwritingRequested && !isHandwritingOcr) {
+      return res.status(400).json({
+        error: 'تعذر تأكيد وضع الخط اليدوي: لم تصل شرائح الصورة اليدوية بالشكل المتوقع. أعد رفع الصورة مع اختيار «خط يدوي».',
+      });
+    }
+    console.info('[OCR request] image mode confirmed', {
+      jobId: String(body?._jobId || ''),
+      handwritingRequested,
+      handwritingMode: isHandwritingOcr,
+      batchImageCount: batchImages.length,
+      mimeType: lowerMime,
+    });
     const ocrPrompt = isHandwritingOcr
       ? 'استخرج النص العربي المكتوب بخط اليد من الشريحة المعروضة فقط. اقرأ الأسطر من اليمين إلى اليسار، وحافظ على ترتيبها والأسماء والأرقام والتواريخ كما تظهر. ميّز الحروف المتشابهة اعتماداً على شكلها ونقاطها واتصالها الظاهر فقط. لا تصحح اللغة أو الصياغة القانونية، ولا تلخص ولا تضف عنواناً أو ترقيم صفحات أو شرحاً. أخرج النص الخام فقط. ضع [كلمة غير واضحة] مكان الكلمة التي لا يمكن قراءتها بصرياً، ولا تخمّنها.'
       : `استخرج النص من المستند القضائي (${fileName || 'المستند'}) بأعلى أمانة ممكنة للمصدر. هذه مهمة استخراج حرفي وليست مهمة تلخيص أو تحليل قانوني. قواعد الاستخراج الإلزامية: - حافظ على ترتيب الصفحات والفقرات والأسطر والجداول والعناوين قدر الإمكان. - حافظ على الأسماء والأرقام والتواريخ وعلامات الترقيم كما تظهر في الأصل، ولا تطبع الأرقام أو تغيّر صيغتها. - تعليمات خاصة بالخط اليدوي: افحص شكل الحروف واتصالها والنقاط والمسافات والكلمات المحيطة، خصوصاً في محاضر الشرطة المصرية وتحقيقات النيابة. استخدم سياق الجملة القانونية وموضوع المحضر لترجيح قراءة بين احتمالات تدعمها العلامات المرئية في الصورة فقط؛ لا تستكمل عبارة متوقعة لمجرد شيوعها، ولا تجعل السياق بديلاً عن الحروف غير الظاهرة. - لا تصحح الإملاء أو النحو، ولا تعِد الصياغة، ولا تستبدل التعبير الأصلي بصياغة قانونية مألوفة. - إذا بقيت كلمة غير مؤكدة بعد فحص الصورة والسياق، فاكتب حرفياً [كلمة غير واضحة] مكانها، ولا تخمّنها ولا تخترع أي كلمة. حافظ على الكلمات المقروءة قبلها وبعدها ولا تستبدل الجملة كلها بعلامة واحدة إذا كانت بعض كلماتها واضحة. - لا تضف وقائع أو أسماء أو أرقاماً أو تواريخ أو مواد قانونية أو أحكاماً غير ظاهرة في المستند. - إذا وجدت توقيعاً أو ختماً لا يمكن قراءة محتواه، فاذكر وجوده بإيجاز من دون نسبة اسم أو مضمون إليه. - أخرج النص المستخرج فقط دون مقدمة أو تعليق أو تحليل، ولا تدّعِ دقة مطلقة.`;;
@@ -225,7 +240,9 @@ export default async function handler(req: any, res: any) {
             const text = response.text?.trim() || '';
             if (!text) throw Object.assign(new Error('لم يُرجع النموذج ' + model + ' نصاً صالحاً للصفحة ' + image.pageNumber + ' من PDF.'), { status: 503, statusCode: 503 });
             return text;
-          }, GEMINI_MODELS, isHandwritingOcr ? 65000 : 240000, isHandwritingOcr ? { advanceKeyOnTimeoutOr429: true, backoffBaseMs: 350 } : {});
+          }, GEMINI_MODELS, isHandwritingOcr ? 65000 : 240000, isHandwritingOcr
+            ? { advanceKeyOnTimeoutOr429: true, backoffBaseMs: 350, maxAttemptMs: 7500, maxAttemptsPerPair: 1, roundRobinKeys: true }
+            : {});
         } catch (stripError: any) {
           if (isHandwritingOcr) {
             console.warn('[Handwriting OCR] strip failed', {
