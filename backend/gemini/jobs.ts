@@ -632,7 +632,7 @@ async function retryTransientOcrJob(jobId: string, userId: string, payload: Reco
         retry: attempts + 1,
         retryDelaySeconds,
         preservedPartialCharacters: partialText.length,
-        preservedCompletedStrips: (partialText.match(/\\[\\[OCR_PAGE:\\d+\\]\\]/g) || []).length,
+        preservedCompletedStrips: (partialText.match(/\[\[OCR_PAGE:\d+\]\]/g) || []).length,
         maxRetries,
       });
     } else {
