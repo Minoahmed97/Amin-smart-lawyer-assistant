@@ -203,7 +203,6 @@ function safePayload(input: any, taskType: string) {
         !Array.isArray(images) ||
         images.length < 1 ||
         images.length > 100 ||
-        batchMime !== 'application/pdf' ||
         (!isPdfPageBatch && !isHandwritingImageBatch) ||
         (isHandwritingImageBatch && (images.length < 2 || images.length > 3))
       ) {
